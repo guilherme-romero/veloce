@@ -419,13 +419,15 @@ function calcularTempo() {
 /* ── Previsão do tempo (Open-Meteo) — modal expandido ───────────────── */
 function wmoIconRoute(code) { return window.Utils.wmoIcon(code); }
 
-function calcularEsforco(tMax, vento, chuva) {
-  if (tMax > 38 || chuva > 60 || vento > 40) return { label: 'Alto',        color: 'var(--red)' };
-  if (tMax > 35 || (chuva > 30 && vento > 20)) return { label: 'Médio-Alto', color: '#f5923a' };
-  if (tMax > 30 || vento > 25 || chuva > 20) return { label: 'Médio',       color: 'var(--amber)' };
-  if (tMax > 25 || vento > 15) return            { label: 'Baixo-Médio',    color: 'var(--teal)' };
-  return                                          { label: 'Baixo',          color: 'var(--green)' };
-}
+/* A escala de esforço vive em js/core/weather-rating.js — não recrie uma aqui.
+   Até a #184 esta aba tinha a sua própria `calcularEsforco`, e as duas haviam
+   divergido: a cópia não tinha NENHUM dos três alertas críticos (um dia de
+   rajada de 60 km/h saía como "Baixo"), chamava o piso de "Baixo" em vez de
+   "Ideal" e cravava '#f5923a' em vez do token --orange. Mesmo modo de falha
+   da #134/#142 e da #151: regra de negócio em duas cópias.
+   O dado nunca foi o problema — /api/weather/point usa o mesmo buildUrl do
+   /forecast, então rajada, mm de chuva, sensação térmica e UV já chegavam
+   aqui; esta aba só os descartava na hora de classificar. */
 
 function weatherIcon(tMax, chuva) {
   if (chuva > 50) return 'fa-cloud-rain';
@@ -460,7 +462,7 @@ async function fetchWeather(lat, lon, dateISO) {
     const sunrise = day.sunrise             || null;
     const sunset  = day.sunset              || null;
     const wmo    = day.weathercode;
-    const esf    = calcularEsforco(tMax, vento, chuva);
+    const esf    = WeatherRating.rating(WeatherRating.buildDayFlat(day));
 
     const escFn = window.esc || (s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'));
 
@@ -482,12 +484,16 @@ async function fetchWeather(lat, lon, dateISO) {
         <span class="weather-icon-lg"><i class="fa-solid ${wmoIconRoute(wmo)}"></i></span>
         <div>
           <div class="weather-temp-lg">${Math.round(tMax)}°C <span class="weather-temp-min">/ ${Math.round(tMin)}°C mín</span></div>
-          <div class="weather-esforco-badge" style="color:${esf.color}">
-            <i class="fa-solid fa-gauge"></i> Esforço: <strong>${esf.label}</strong>
+          <div class="weather-esforco-badge" style="color:var(--${escFn(esf.token)})">
+            <i class="fa-solid fa-gauge"></i> Esforço: <strong>${esf.emoji ? `${esf.emoji} ` : ''}${escFn(esf.label)}</strong>
           </div>
         </div>
       </div>
+      ${esf.alert ? `<p class="route-weather-alert" style="color:var(--${escFn(esf.token)})">
+        <i class="fa-solid fa-triangle-exclamation"></i> ${escFn(esf.alert)}</p>` : ''}
       <div class="route-weather-grid">
+        ${esf.motivos.length ? row('fa-circle-question', 'Motivo',
+          WeatherRating.motivosTexto(esf.motivos), `var(--${esf.token})`) : ''}
         ${tSens != null ? row('fa-temperature-half', 'Sensação térmica', `${Math.round(tSens)}°C`) : ''}
         ${row('fa-droplet', 'Prob. de chuva', `${chuva}%`, chuva > 50 ? 'var(--red)' : chuva > 20 ? 'var(--amber)' : '')}
         ${row('fa-cloud-rain', 'Chuva acumulada', `${chuvaM.toFixed(1)} mm`, chuvaM > 5 ? 'var(--red)' : '')}

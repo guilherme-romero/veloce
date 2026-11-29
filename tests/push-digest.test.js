@@ -29,10 +29,12 @@ test.after(() => {
 test('buildDigestPayload: 1 passeio com horário e clima', () => {
   const p = pushDigest.buildDigestPayload(
     [{ id: 'r1', horaInicio: '07:00', destino: 'Trilha X', distancia: 30 }],
-    { label: '✅ Ideal' }
+    { label: 'Ideal' }
   );
   assert.equal(p.title, 'Pedal amanhã 🚴');
-  assert.equal(p.body, 'Trilha X às 7h — clima ✅ Ideal');
+  // Label sem emoji e com dois pontos (#184): o emoji virou campo próprio em
+  // WeatherRating.rating, e o push usa só o texto.
+  assert.equal(p.body, 'Trilha X às 7h — clima: Ideal');
   assert.equal(p.url, './#/passeios');
 });
 
@@ -40,8 +42,8 @@ test('buildDigestPayload: vários passeios, um push só', () => {
   const p = pushDigest.buildDigestPayload([
     { id: 'r1', horaInicio: '07:30', destino: 'Serra' },
     { id: 'r2', horaInicio: '14:00', destino: 'Represa' },
-  ], { label: 'Médio' });
-  assert.equal(p.body, '2 passeios: Serra 7h30, Represa 14h — clima Médio');
+  ], { label: 'Médio (chuva)' });
+  assert.equal(p.body, '2 passeios: Serra 7h30, Represa 14h — clima: Médio (chuva)');
 });
 
 test('buildDigestPayload: sem clima omite o sufixo', () => {

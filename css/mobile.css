@@ -519,6 +519,12 @@ img { max-width: 100%; }
 /* A barra carrega a condição na cor; o rótulo por extenso não cabe em ~40px
    de coluna e vive no sheet que o toque abre. */
 .m-wx-esf { display: block; width: 100%; height: 3px; border-radius: 999px; margin-top: 2px; }
+/* Glifo da causa dominante (#184) — vento, chuva ou calor. Altura fixa, e a
+   caixa é renderizada mesmo vazia, para a fileira de 7 dias não desalinhar
+   quando um dia não tem fator. Herda a cor do texto da coluna; o sol do aviso
+   de UV (que não reclassifica o dia) sai apagado. */
+.m-wx-causa { display: block; height: 11px; font-size: 9px; line-height: 11px; color: var(--muted2); }
+.m-wx-causa-aviso { opacity: .55; }
 .m-ride-wx .m-wx-esf { width: 22px; margin-top: 4px; }
 
 /* Cabeçalho do sheet de detalhe do clima */

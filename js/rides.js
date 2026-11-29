@@ -732,15 +732,17 @@ async function fetchRidesActivities() {
   }
 }
 
-// Avalia condições e devolve label + cor + alerta para ciclismo.
+// Avalia condições e devolve o status completo + a cor para ciclismo.
 // A cascata de limiares e os alertas críticos vivem em
-// js/core/weather-rating.js, compartilhados com a aba Passeios mobile.
-// Aqui o token de cor vira a var() do desktop — o contrato de retorno
-// ({ label, color, alert }) segue idêntico para renderWeatherStrip,
-// openWeatherDetail e dayRating.
+// js/core/weather-rating.js, compartilhados com a aba Passeios mobile e,
+// desde a #184, com o modal de clima de Rotas.
+// Aqui o token de cor vira a var() do desktop; o resto do status passa
+// inteiro (severidade, motivos, emoji, icone), porque desde a #184 cada
+// superfície compõe o que cabe nela — a faixa mostra uma causa, o modal
+// mostra todas.
 function ridesEsforco(day) {
   const r = WeatherRating.rating(day);
-  return { label: r.label, color: `var(--${r.token})`, alert: r.alert, nivel: r.nivel };
+  return { ...r, color: `var(--${r.token})` };
 }
 
 // Avaliação de ciclismo para uma data (usada pelo sino de Notificações).
@@ -839,7 +841,7 @@ function renderWeatherStrip(strip, daily) {
             <div class="rws-tmin">${d.tMin}°</div>
             <div class="rws-rain"><i class="fa-solid fa-droplet"></i>${d.chuva}%${d.chuvaMm >= 0.1 ? ` · ${d.chuvaMm.toFixed(d.chuvaMm < 0.95 ? 1 : 0)}mm` : ''}</div>
             ${d.uv != null ? `<div class="rws-uv">UV ${Math.round(d.uv)}</div>` : ''}
-            <div class="rws-esf" style="color:${d.esf.color}">${d.esf.label}</div>
+            <div class="rws-esf" style="color:${d.esf.color}">${d.esf.emoji ? `${d.esf.emoji} ` : ''}${d.esf.label}</div>
           </div>`).join('')}
       </div>
       ${nav ? `<button class="rws-arrow" data-pg="next" ${_weatherPage >= pages - 1 ? 'disabled' : ''} aria-label="Próximos dias"><i class="fa-solid fa-chevron-right"></i></button>` : ''}
@@ -903,7 +905,10 @@ function openWeatherDetail(day) {
         ${day.uv != null ? row('fa-sun', 'Índice UV', `${Math.round(day.uv)}`, day.uv >= 8 ? 'var(--amber)' : '') : ''}
         ${row('fa-sun', 'Nascer do sol', fmtTime(day.sunrise))}
         ${row('fa-moon', 'Pôr do sol', fmtTime(day.sunset))}
-        ${row('fa-gauge', 'Esforço estimado', day.esf.label, day.esf.color)}
+        ${row('fa-gauge', 'Esforço estimado', day.esf.severidade, day.esf.color)}
+        ${day.esf.motivos.length
+          ? row('fa-circle-question', 'Motivo', WeatherRating.motivosTexto(day.esf.motivos), day.esf.color)
+          : ''}
       </div>`,
     actions: [
       { label: 'Fechar', kind: 'ghost', onClick: () => Modals.close() },

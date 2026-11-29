@@ -93,20 +93,28 @@
     }
     const mapa = weatherPorData();
     // A barra colorida carrega a condição para pedal. O rótulo por extenso
-    // ("Baixo-Médio", "⚠ Vento perigoso") não cabe em ~40px de coluna, então
+    // ("Baixo-Médio", "Vento perigoso") não cabe em ~40px de coluna, então
     // vive no sheet de detalhe que o toque abre.
+    // Desde a #184 vai também o glifo da causa dominante (vento/chuva/calor):
+    // ele diz POR QUE o dia está marcado sem precisar de texto nem de toque, e
+    // tira a cor de ser o único sinal — vermelho × verde não serve para todo
+    // mundo. Sem fator classificante mas com aviso de UV, o glifo é um sol
+    // apagado; sem nada, a caixa fica vazia para a fileira não dançar.
     el.innerHTML = _wx.time.slice(0, 7).map((iso, i) => {
       const w = mapa[iso] || {};
       const esf = w.esf || {};
       return `<button class="m-wx-day${i === 0 ? ' is-today' : ''}" type="button"
                       data-dia="${escAttr(iso)}"
-                      aria-label="${escAttr(`${w.wd || ''} ${w.dm || ''} — ${esf.label || ''}`)}">
+                      aria-label="${escAttr(`${w.wd || ''} ${w.dm || ''} — ${esf.label || ''}${esf.alert ? `. ${esf.alert}` : ''}`)}">
         <span class="m-micro">${esc(i === 0 ? 'hoje' : (w.wd || ''))}</span>
         <i class="fa-solid ${esc(w.icon || 'fa-question')}"></i>
         <span class="m-wx-t">${esc(w.tMax == null ? '—' : `${w.tMax}°`)}</span>
         <span class="m-micro">${esc(w.tMin == null ? '' : `${w.tMin}°`)}</span>
         <span class="m-micro m-wx-rain">${esc(`${w.chuva ? `${w.chuva}%` : ''}${w.chuvaMm >= 0.1 ? `${w.chuva ? ' · ' : ''}${w.chuvaMm.toFixed(w.chuvaMm < 0.95 ? 1 : 0)}mm` : ''}`)}</span>
         <span class="m-wx-esf" style="background:var(--${esc(esf.token || 'muted')})"></span>
+        ${esf.icone
+          ? `<i class="fa-solid ${esc(esf.icone)} m-wx-causa${esf.causa ? '' : ' m-wx-causa-aviso'}"></i>`
+          : '<span class="m-wx-causa"></span>'}
       </button>`;
     }).join('');
 
@@ -139,7 +147,9 @@
       title: data.charAt(0).toUpperCase() + data.slice(1),
       bodyHTML: `
         <div class="m-cond" data-token="${escAttr(esf.token || 'muted')}">
-          <div class="m-cond-label">${esc(esf.label || '—')}</div>
+          <div class="m-cond-label">${esc(`${esf.emoji ? `${esf.emoji} ` : ''}${esf.severidade || '—'}`)}</div>
+          ${esf.motivos && esf.motivos.length ? `<p class="m-micro" style="text-transform:none;letter-spacing:0;font-size:12px">
+            ${esc(WeatherRating.motivosTexto(esf.motivos))}</p>` : ''}
           ${esf.alert ? `<p class="m-micro" style="text-transform:none;letter-spacing:0;font-size:12px">
             ${esc(esf.alert)}</p>` : ''}
         </div>
