@@ -196,7 +196,10 @@
         plugins: {
           tooltip: { callbacks: { label: (c2) => {
             const pct = Math.round((c2.parsed / total) * 100);
-            return `${c2.label}: ${pct}% · ${Math.round(c2.parsed / 60)} min`;
+            // Formato único dos 4 gráficos de rosca de zona (#188). Note que
+            // é Utils.fmtDuracaoCurta, minúsculo, e não MShell.fmtDuracao,
+            // que usa MAIÚSCULAS por escolha tipográfica dos números grandes.
+            return `${c2.label}: ${pct}% · ${window.Utils.fmtDuracaoCurta(c2.parsed)}`;
           } } },
         },
       },

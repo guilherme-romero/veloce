@@ -1,0 +1,129 @@
+'use strict';
+// Utils.fmtDuracaoCurta (#188) — o formato único dos tooltips dos quatro
+// gráficos de rosca de zona de FC.
+//
+// Carrega o js/utils.js REAL pelo server/utils/core-modules.js, que é o
+// caminho que o backend já usa e o mesmo de tests/weather-rating.test.js.
+//
+// Por que este arquivo existe: a função promovida (`fmtZoneTime`, local em
+// js/activities.js) arredondava o RESTO em vez do total e não propagava o
+// carry, produzindo saídas impossíveis. Nenhuma aparecia em produção por
+// sorte dos dados, não por desenho — exatamente o tipo de defeito que só um
+// teste de borda encontra.
+const test   = require('node:test');
+const assert = require('node:assert');
+const { Utils } = require('../server/utils/core-modules.js');
+
+const f = Utils.fmtDuracaoCurta;
+
+/* ── O carry: os três casos que a versão anterior errava ─────────────── */
+
+test('carry: 59m30s ou mais vira 1h00, nunca "60min"', () => {
+  // A versão anterior fazia Math.round((seg % 3600) / 60) com hh = 0, então
+  // 3570 e 3599 saíam como "60min" — uma unidade que não existe.
+  assert.equal(f(3570), '1h00');
+  assert.equal(f(3599), '1h00');
+});
+
+test('carry: 1h59m59s vira 2h00, nunca "1h60"', () => {
+  assert.equal(f(7199), '2h00');
+  assert.equal(f(7170), '2h00');   // 1h59m30s
+});
+
+test('carry acumulado em valores grandes', () => {
+  assert.equal(f(43199), '12h00'); // 11h59m59s
+  assert.equal(f(86399), '24h00'); // 23h59m59s
+});
+
+/* ── Fração de minuto: zona pequena não pode desaparecer ─────────────── */
+
+test('abaixo de 30 segundos mostra "<1min", não "0min"', () => {
+  // Estes gráficos usam os SEGUNDOS reais justamente para que zona pequena
+  // não suma por arredondamento (comentário em js/insights.js). "0min" no
+  // tooltip desfaria esse cuidado.
+  assert.equal(f(1),  '<1min');
+  assert.equal(f(20), '<1min');
+  assert.equal(f(29), '<1min');
+});
+
+test('zero é zero, e 30 segundos já arredonda para 1min', () => {
+  assert.equal(f(0),  '0min');
+  assert.equal(f(30), '1min');
+  assert.equal(f(59), '1min');
+});
+
+/* ── Formato ──────────────────────────────────────────────────────────── */
+
+test('minuto sempre com dois dígitos quando há hora', () => {
+  assert.equal(f(3600), '1h00');   // não "1h0"
+  assert.equal(f(3660), '1h01');   // não "1h1"
+  assert.equal(f(3900), '1h05');
+});
+
+test('hora sem zero à esquerda, minuto sem "min" quando há hora', () => {
+  assert.equal(f(23999), '6h40');
+  assert.equal(f(43200), '12h00');
+  assert.doesNotMatch(f(3600), /min/);
+});
+
+test('abaixo de uma hora usa só minutos, sem "0h"', () => {
+  assert.equal(f(3420), '57min');
+  assert.equal(f(60),   '1min');
+  assert.doesNotMatch(f(3420), /h/);
+});
+
+/* ── Entrada inválida ─────────────────────────────────────────────────── */
+
+test('null, undefined, NaN e negativo devolvem travessão', () => {
+  // Mesma convenção de home.js, bikes.js e MShell.fmtDuracao.
+  for (const v of [null, undefined, NaN, -1, -3600, 'abc', {}]) {
+    assert.equal(f(v), '—', `entrada ${JSON.stringify(v)}`);
+  }
+});
+
+test('string numérica é aceita (o Chart.js entrega number, mas não custa)', () => {
+  assert.equal(f('3420'), '57min');
+});
+
+/* ── Invariante: pega a CLASSE do bug, não só os casos conhecidos ────── */
+
+test('nenhuma saída impossível em 24h de segundos, minuto a minuto', () => {
+  // Varre 0..86400 em passos de 7s (primo, então cobre todos os restos de 60)
+  // e afirma que o formato nunca produz "h60"+, "60min" nem minuto de um
+  // dígito. É isto que fecha a porta para o carry voltar por outra borda.
+  const impossiveis = [];
+  for (let s = 0; s <= 86400; s += 7) {
+    const out = f(s);
+    if (/h(6\d|[7-9]\d)/.test(out))        impossiveis.push([s, out, 'minuto >= 60 com hora']);
+    else if (/^(6\d|[7-9]\d|\d{3,})min$/.test(out)) impossiveis.push([s, out, 'minutos >= 60 sem hora']);
+    else if (/h\d$/.test(out))             impossiveis.push([s, out, 'minuto com um dígito']);
+    else if (!/^(\d+h[0-5]\d|[1-5]?\dmin|<1min|0min)$/.test(out)) impossiveis.push([s, out, 'formato inesperado']);
+  }
+  assert.deepEqual(impossiveis, [], `saídas impossíveis: ${JSON.stringify(impossiveis.slice(0, 5))}`);
+});
+
+test('monotônico: mais segundos nunca formata para menos tempo', () => {
+  // Converte de volta para minutos e confere que a sequência não regride —
+  // um carry errado quebraria isso.
+  const paraMin = (out) => {
+    if (out === '0min' || out === '<1min') return 0;
+    const h = out.match(/^(\d+)h([0-5]\d)$/);
+    if (h) return Number(h[1]) * 60 + Number(h[2]);
+    return Number(out.replace('min', ''));
+  };
+  let anterior = -1;
+  for (let s = 0; s <= 86400; s += 13) {
+    const atual = paraMin(f(s));
+    assert.ok(atual >= anterior, `regrediu em ${s}s: ${f(s)} depois de ${anterior}min`);
+    anterior = atual;
+  }
+});
+
+/* ── Os valores reais de produção ────────────────────────────────────── */
+
+test('os totais por zona medidos em produção saem legíveis', () => {
+  // Janela de 90 dias, 24 atividades, da conta real. Antes, as centrais
+  // apareciam como "717 min" e "720 min".
+  const reais = [[6120, '1h42'], [23100, '6h25'], [43020, '11h57'], [43200, '12h00'], [16380, '4h33']];
+  for (const [seg, esperado] of reais) assert.equal(f(seg), esperado, `${seg}s`);
+});
