@@ -30,6 +30,30 @@
       ' — usando o conector Python. Se a chave expirou, gere outra no Garmin Developer Center.' +
       '</div>';
   }
+  // Linha de extras parados (#194). Mesma filosofia do avisoProvedor acima:
+  // silêncio = saudável, e por isso só aparece quando há o que dizer. Os
+  // extras (estado de treino, recordes, Hill+Endurance) têm job DIÁRIO, então
+  // mais de 2 dias sem sync significa que o job não está rodando — foi assim
+  // que a tabela de fitness scores ficou cinco semanas parada sem ninguém ver,
+  // levando com ela o card e o modal do Guia do Endurance Score.
+  const EXTRAS_DIAS_TOLERANCIA = 2;
+  function avisoExtras(status) {
+    const iso = status.extrasLastSync;
+    if (iso) {
+      const d = new Date(iso);
+      if (isNaN(d)) return '';
+      const dias = Math.floor((Date.now() - d.getTime()) / 86400000);
+      if (dias <= EXTRAS_DIAS_TOLERANCIA) return '';
+      return '<div class="conn-aviso-provedor">' +
+        `<i class="fa-solid fa-triangle-exclamation"></i> Estado de treino, recordes e scores sem sincronizar há ${dias} dias` +
+        ' — o job diário de extras não está rodando.' +
+        '</div>';
+    }
+    return '<div class="conn-aviso-provedor">' +
+      '<i class="fa-solid fa-triangle-exclamation"></i> Estado de treino, recordes e scores nunca sincronizados' +
+      ' — rode o Sincronizar uma vez para preencher o histórico.' +
+      '</div>';
+  }
   function fmtDate(iso) {
     if (!iso) return '—';
     try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }); }
@@ -119,13 +143,16 @@
         `<div class="strava-stat"><div class="strava-stat-val">${totalAct}</div><div class="strava-stat-label">atividades</div></div>` +
         `<div class="strava-stat"><div class="strava-stat-val">${esc(syncMeta.data)}</div><div class="strava-stat-label">${syncLabel}</div></div>` +
       '</div>' +
-      '<div class="conn-athlete">Sincroniza atividades, peso, sono, HRV e readiness. Auto-sync a cada 30 min.</div>' +
+      '<div class="conn-athlete">Sincroniza atividades, peso, sono, HRV e readiness. Auto-sync a cada 30 min; estado de treino, recordes e scores uma vez por dia.</div>' +
       // #186: a Personal API oficial atende saúde diária e polyline, com o
       // conector Python como fallback. A chave dela EXPIRA sem aviso (o token
       // só carrega a validade de 24h, não a da chave) e, quando morre, o
       // fallback assume e tudo segue funcionando — calado. Esta linha existe
       // para a queda não passar meses sem ser notada, como o Gemini na #163.
       avisoProvedor(status) +
+      // #194: os extras têm ciclo próprio (diário). A tabela congelar não
+      // aparecia em tela nenhuma — os cards que dependem dela só desaparecem.
+      avisoExtras(status) +
       '<div class="strava-actions">' +
         '<button type="button" id="btn-garmin-sync" class="btn btn-primary">' +
           '<i class="fa-solid fa-rotate"></i> Sincronizar' +

@@ -92,6 +92,22 @@ test('garmin_sync_meta ganha as três colunas de provedor', () => {
   }
 });
 
+test('garmin_sync_meta ganha extras_last_sync (#194)', () => {
+  // A mesma lição, uma issue depois: os extras têm ciclo próprio (job diário)
+  // e, sem esta coluna, a tabela congelar não aparece em lugar nenhum — foi
+  // assim que os fitness scores ficaram cinco semanas parados. A coluna é o
+  // guard de dedup, a telemetria e o que o card de Conexões mostra.
+  const cols = colunas('garmin_sync_meta');
+  assert.ok(cols.includes('extras_last_sync'), `faltou extras_last_sync — colunas: ${cols.join(',')}`);
+
+  // E o upsert do service grava nela num banco MIGRADO, não só num novo.
+  const garmin = require('../server/services/garmin.js');
+  garmin.marcarExtrasSync(db, '2026-11-29T07:00:00.000Z');
+  assert.equal(garmin.lerExtrasSync(db), '2026-11-29T07:00:00.000Z');
+  assert.equal(db.prepare('SELECT last_count FROM garmin_sync_meta WHERE id=1').get().last_count, 3,
+    'marcar extras não pode zerar o resto da linha de meta');
+});
+
 test('o dia que já existia sobrevive, com as colunas novas em NULL', () => {
   const row = db.prepare("SELECT * FROM garmin_daily_health WHERE data = '2026-11-20'").get();
   assert.equal(row.passos, 7321, 'dado antigo intacto');

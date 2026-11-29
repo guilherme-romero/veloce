@@ -21,6 +21,19 @@ const PUSH_HORA         = 18;     // digest de push da véspera dos passeios (#3
 // Não há mais TREINO_IA_DIA: desde a #160 o job é avaliado TODO DIA nesta
 // hora, e quem decide se há trabalho é planoCobreSemanaAtual() no service.
 const TREINO_IA_HORA    = 6;      // geração automática do plano semanal de Treino IA (#136)
+// #194 — extras do Garmin (estado de treino, PRs, Hill+Endurance) uma vez por
+// DIA, não no ciclo de 30 min. O hill-score do CLI faz 3 chamadas HTTP por dia
+// pedido (hill + endurance + max_metrics) e o training-status faz 1: com
+// days=7 no ciclo seriam 29 × 48 = 1.392 chamadas/dia, a mesma armadilha que a
+// idade fitness da #186 já pagou. São métricas de granularidade diária — pedir
+// 48× por dia não traz frescor, só cota. 7h e não 6h para não empilhar com a
+// análise de performance e o Treino IA no mesmo tick.
+const EXTRAS_HORA       = 7;
+// Janela do job. 7 dias e não 1 porque a janela é o auto-conserto: se um dia
+// falhar, ou a Garmin publicar o score com atraso, a execução seguinte
+// preenche o buraco sem ninguém clicar em nada. Teto do training-status no
+// CLI é 30 — manter abaixo disso.
+const EXTRAS_DIAS       = 7;
 
 // Evita disparo duplo no mesmo slot (chave = "YYYY-MM-DD:HH:bloco")
 const _synced = new Set();
@@ -128,35 +141,56 @@ async function syncGarminHealth(db, log) {
 }
 
 // ── Garmin: readiness ──────────────────────────────────────────────────
+// SQL e bind vêm do service desde a #194 — eram cópia literal do que a rota
+// POST /api/garmin/sync-extras já tinha.
 async function syncGarminReadiness(db, log) {
   const items = await garmin.listTrainingReadiness(14);
-  const upsert = db.prepare(`
-    INSERT INTO garmin_training_readiness
-      (data, score, level, feedback_short, feedback_long, sleep_score,
-       sleep_factor_pct, recovery_time_min, recovery_factor_pct,
-       acwr_factor_pct, hrv_factor_pct, hrv_weekly_avg, stress_factor_pct)
-    VALUES
-      (@data, @score, @level, @feedback_short, @feedback_long, @sleep_score,
-       @sleep_factor_pct, @recovery_time_min, @recovery_factor_pct,
-       @acwr_factor_pct, @hrv_factor_pct, @hrv_weekly_avg, @stress_factor_pct)
-    ON CONFLICT(data) DO UPDATE SET
-      score=excluded.score, level=excluded.level,
-      feedback_short=excluded.feedback_short, feedback_long=excluded.feedback_long,
-      sleep_score=excluded.sleep_score, sleep_factor_pct=excluded.sleep_factor_pct,
-      recovery_time_min=excluded.recovery_time_min, recovery_factor_pct=excluded.recovery_factor_pct,
-      acwr_factor_pct=excluded.acwr_factor_pct, hrv_factor_pct=excluded.hrv_factor_pct,
-      hrv_weekly_avg=excluded.hrv_weekly_avg, stress_factor_pct=excluded.stress_factor_pct
-  `);
-  const trx = db.transaction((rows) => rows.forEach(r => upsert.run({
-    data: r.data, score: r.score ?? null, level: r.level ?? null,
-    feedback_short: r.feedbackShort ?? null, feedback_long: r.feedbackLong ?? null,
-    sleep_score: r.sleepScore ?? null, sleep_factor_pct: r.sleepScoreFactorPercent ?? null,
-    recovery_time_min: r.recoveryTime ?? null, recovery_factor_pct: r.recoveryTimeFactorPercent ?? null,
-    acwr_factor_pct: r.acwrFactorPercent ?? null, hrv_factor_pct: r.hrvFactorPercent ?? null,
-    hrv_weekly_avg: r.hrvWeeklyAverage ?? null, stress_factor_pct: r.stressHistoryFactorPercent ?? null,
-  })));
+  const upsert = db.prepare(garmin.READINESS_UPSERT_SQL);
+  const trx = db.transaction((rows) => rows.forEach(r => upsert.run(garmin.bindReadiness(r))));
   trx(items);
   log.info({ synced: items.length }, '[scheduler] garmin readiness');
+}
+
+// ── Garmin: extras — estado de treino, PRs, Hill+Endurance (#194) ──────
+// Job DIÁRIO (ver EXTRAS_HORA). Até a #194 nada disso estava no ciclo: só
+// entrava pela rota manual, que rodou por último em 26/10 — e o card de
+// Hill+Endurance em Insights se esconde quando a tabela não tem os últimos 14
+// dias, levando com ele o modal do Guia do Endurance Score.
+//
+// Cada chamada tem catch próprio devolvendo []: uma falha de PR não pode
+// custar o score do dia. Mesmo tratamento da rota.
+async function syncGarminExtras(db, log) {
+  const [status, prs, scores] = await Promise.all([
+    garmin.listTrainingStatus(EXTRAS_DIAS).catch(e => { log.warn('[scheduler] extras status: ' + e.message); return []; }),
+    garmin.listPersonalRecords().catch(e => { log.warn('[scheduler] extras pr: ' + e.message); return []; }),
+    garmin.listFitnessScores(EXTRAS_DIAS).catch(e => { log.warn('[scheduler] extras scores: ' + e.message); return []; }),
+  ]);
+
+  const upStatus = db.prepare(garmin.TRAINING_STATUS_UPSERT_SQL);
+  const upPR     = db.prepare(garmin.PERSONAL_RECORD_UPSERT_SQL);
+  const upScore  = db.prepare(garmin.FITNESS_SCORE_UPSERT_SQL);
+  const trx = db.transaction(() => {
+    status.forEach(x => upStatus.run(garmin.bindTrainingStatus(x)));
+    prs.forEach(p    => upPR.run(garmin.bindPersonalRecord(p)));
+    scores.forEach(x => upScore.run(garmin.bindFitnessScore(x)));
+  });
+  trx();
+
+  garmin.marcarExtrasSync(db);
+  log.info({ status: status.length, prs: prs.length, scores: scores.length },
+           '[scheduler] garmin extras');
+}
+
+// Guard de dedup do job de extras. PERSISTENTE, não um Set em memória: a hora
+// tem dois ticks (:00 e :30) e um restart entre eles zeraria o Set, pagando as
+// 29 chamadas de novo — a mesma razão do planoGeradoHoje do Treino IA. Falha
+// de leitura devolve false: o modo de falha certo é rodar, não nunca rodar.
+function extrasRodouHoje(db) {
+  const ultimo = garmin.lerExtrasSync(db);
+  if (!ultimo) return false;
+  const d = new Date(ultimo);
+  if (isNaN(d)) return false;
+  return diaLocalKey(d) === diaLocalKey(new Date());
 }
 
 // ── Garmin: pesagens ───────────────────────────────────────────────────
@@ -530,6 +564,21 @@ function setup(db, log) {
         .catch(e => log.error({ err: e }, '[scheduler] erro no treino IA automático'));
     }
 
+    // Extras do Garmin: uma vez por dia, às EXTRAS_HORA (#194). Encadeado
+    // depois do sync e gateado pelo mesmo par isConfigured + toggle que
+    // runFullSync usa — o toggle de Conexões desligado também silencia este.
+    // O guard olha o banco, então os dois ticks da hora convergem e um
+    // backfill manual pela rota dispensa o job do dia.
+    if (now.getHours() === EXTRAS_HORA) {
+      chain = chain
+        .then(() => {
+          if (!garmin.isConfigured() || !syncAutoLigado(db, 'garminSyncAuto')) return;
+          if (extrasRodouHoje(db)) { log.info('[scheduler] garmin extras: já sincronizados hoje — pulando'); return; }
+          return syncGarminExtras(db, log);
+        })
+        .catch(e => log.error({ err: e }, '[scheduler] erro no sync de extras do Garmin'));
+    }
+
     // Relatório mensal pelo Telegram: dia 1º, às RELATORIO_HORA:00 (slot de
     // sync), uma vez por mês. Encadeado no fim pra rodar depois do sync (dados
     // já atualizados). Dedup por "YYYY-MM".
@@ -560,7 +609,7 @@ function setup(db, log) {
     }
   }, CHECK_INTERVAL_MS);
 
-  log.info(`[scheduler] ativo — sync a cada ${SYNC_INTERVAL_MIN} min, análise de performance às ${ANALISE_HORA}h, treino IA diário às ${TREINO_IA_HORA}h (gera só se a semana estiver descoberta), relatório mensal (Telegram) dia 1º às ${RELATORIO_HORA}h, digest de push às ${PUSH_HORA}h`);
+  log.info(`[scheduler] ativo — sync a cada ${SYNC_INTERVAL_MIN} min, análise de performance às ${ANALISE_HORA}h, treino IA diário às ${TREINO_IA_HORA}h (gera só se a semana estiver descoberta), extras do Garmin às ${EXTRAS_HORA}h, relatório mensal (Telegram) dia 1º às ${RELATORIO_HORA}h, digest de push às ${PUSH_HORA}h`);
 }
 
-module.exports = { setup, syncAutoLigado };
+module.exports = { setup, syncAutoLigado, syncGarminExtras, extrasRodouHoje };
