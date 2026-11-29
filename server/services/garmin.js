@@ -378,6 +378,157 @@ function bindDailyHealth(r) {
   };
 }
 
+/* ─── Extras (readiness, estado de treino, PRs, Hill+Endurance) ──────────
+   SQL + bind dos quatro extras, fonte única para o sync manual
+   (routes/garmin.js, POST /api/garmin/sync-extras) e o automático
+   (scheduler.js, job diário da #194).
+
+   Até a #194 o readiness tinha DUAS cópias literais do upsert — uma na rota,
+   outra no scheduler — e os outros três só existiam na rota. Levar os três
+   para o ciclo sem extrair daqui criaria mais três pares para manter em
+   sincronia: o modo de falha da #134/#142. */
+
+const READINESS_UPSERT_SQL = `
+  INSERT INTO garmin_training_readiness
+    (data, score, level, feedback_short, feedback_long, sleep_score,
+     sleep_factor_pct, recovery_time_min, recovery_factor_pct,
+     acwr_factor_pct, hrv_factor_pct, hrv_weekly_avg, stress_factor_pct)
+  VALUES
+    (@data, @score, @level, @feedback_short, @feedback_long, @sleep_score,
+     @sleep_factor_pct, @recovery_time_min, @recovery_factor_pct,
+     @acwr_factor_pct, @hrv_factor_pct, @hrv_weekly_avg, @stress_factor_pct)
+  ON CONFLICT(data) DO UPDATE SET
+    score=excluded.score, level=excluded.level,
+    feedback_short=excluded.feedback_short, feedback_long=excluded.feedback_long,
+    sleep_score=excluded.sleep_score, sleep_factor_pct=excluded.sleep_factor_pct,
+    recovery_time_min=excluded.recovery_time_min, recovery_factor_pct=excluded.recovery_factor_pct,
+    acwr_factor_pct=excluded.acwr_factor_pct, hrv_factor_pct=excluded.hrv_factor_pct,
+    hrv_weekly_avg=excluded.hrv_weekly_avg, stress_factor_pct=excluded.stress_factor_pct
+`;
+
+const TRAINING_STATUS_UPSERT_SQL = `
+  INSERT INTO garmin_training_status
+    (data, status_code, status_label, status_feedback, load_ratio, load_balance,
+     fitness_trend, fitness_trend_sport, vo2max_cycling, vo2max_generic, weekly_load)
+  VALUES
+    (@data, @status_code, @status_label, @status_feedback, @load_ratio, @load_balance,
+     @fitness_trend, @fitness_trend_sport, @vo2max_cycling, @vo2max_generic, @weekly_load)
+  ON CONFLICT(data) DO UPDATE SET
+    status_code=excluded.status_code, status_label=excluded.status_label,
+    status_feedback=excluded.status_feedback, load_ratio=excluded.load_ratio,
+    load_balance=excluded.load_balance, fitness_trend=excluded.fitness_trend,
+    fitness_trend_sport=excluded.fitness_trend_sport,
+    vo2max_cycling=excluded.vo2max_cycling, vo2max_generic=excluded.vo2max_generic,
+    weekly_load=excluded.weekly_load
+`;
+
+const PERSONAL_RECORD_UPSERT_SQL = `
+  INSERT INTO garmin_personal_records
+    (id, type_id, status, valor, activity_id, activity_name, activity_type, pr_date, activity_date)
+  VALUES (@id, @type_id, @status, @valor, @activity_id, @activity_name, @activity_type, @pr_date, @activity_date)
+  ON CONFLICT(id) DO UPDATE SET
+    type_id=excluded.type_id, status=excluded.status, valor=excluded.valor,
+    activity_id=excluded.activity_id, activity_name=excluded.activity_name,
+    activity_type=excluded.activity_type, pr_date=excluded.pr_date,
+    activity_date=excluded.activity_date
+`;
+
+const FITNESS_SCORE_UPSERT_SQL = `
+  INSERT INTO garmin_fitness_scores
+    (data, hill_score, hill_classification, endurance_score, endurance_classification,
+     endurance_gauge_lower, endurance_gauge_upper, vo2_max)
+  VALUES
+    (@data, @hill_score, @hill_classification, @endurance_score, @endurance_classification,
+     @endurance_gauge_lower, @endurance_gauge_upper, @vo2_max)
+  ON CONFLICT(data) DO UPDATE SET
+    hill_score=excluded.hill_score, hill_classification=excluded.hill_classification,
+    endurance_score=excluded.endurance_score,
+    endurance_classification=excluded.endurance_classification,
+    endurance_gauge_lower=excluded.endurance_gauge_lower,
+    endurance_gauge_upper=excluded.endurance_gauge_upper,
+    -- preserva o VO2max já gravado quando o sync recente vem sem valor
+    -- (a Garmin não retorna max_metrics todo dia); evita apagar o histórico
+    vo2_max=COALESCE(excluded.vo2_max, vo2_max)
+`;
+
+// Mapa numérico do trainingStatus (a Garmin devolve código, não rótulo).
+const TS_LABELS = {
+  0: 'NO_STATUS', 1: 'DETRAINING', 2: 'RECOVERY', 3: 'MAINTAINING',
+  4: 'PRODUCTIVE', 5: 'RECOVERY', 6: 'PEAKING', 7: 'OVERREACHING',
+  8: 'UNPRODUCTIVE', 9: 'STRAINED',
+};
+
+/** Normaliza um item de training-readiness para o bind do upsert. */
+function bindReadiness(r) {
+  return {
+    data: r.data, score: r.score ?? null, level: r.level ?? null,
+    feedback_short: r.feedbackShort ?? null, feedback_long: r.feedbackLong ?? null,
+    sleep_score: r.sleepScore ?? null, sleep_factor_pct: r.sleepScoreFactorPercent ?? null,
+    recovery_time_min: r.recoveryTime ?? null, recovery_factor_pct: r.recoveryTimeFactorPercent ?? null,
+    acwr_factor_pct: r.acwrFactorPercent ?? null, hrv_factor_pct: r.hrvFactorPercent ?? null,
+    hrv_weekly_avg: r.hrvWeeklyAverage ?? null, stress_factor_pct: r.stressHistoryFactorPercent ?? null,
+  };
+}
+
+/** Normaliza um item de training-status. `status` numérico vira rótulo por
+ *  TS_LABELS; string passa direto (o CLI já pode devolver o rótulo). */
+function bindTrainingStatus(s) {
+  return {
+    data: s.data,
+    status_code: typeof s.status === 'number' ? s.status : null,
+    status_label: typeof s.status === 'number' ? (TS_LABELS[s.status] || null) : (s.status ?? null),
+    status_feedback: s.statusFeedback ?? null,
+    load_ratio: s.loadRatio ?? null, load_balance: s.loadBalance ?? null,
+    fitness_trend: typeof s.fitnessTrend === 'number' ? s.fitnessTrend : null,
+    fitness_trend_sport: s.fitnessTrendSport ?? null,
+    vo2max_cycling: s.vo2MaxCycling ?? null, vo2max_generic: s.vo2MaxGeneric ?? null,
+    weekly_load: s.weeklyTrainingLoad ?? null,
+  };
+}
+
+/** Normaliza um personal record. */
+function bindPersonalRecord(p) {
+  return {
+    id: p.id, type_id: p.typeId ?? null, status: p.status ?? null,
+    valor: p.value ?? null, activity_id: p.activityId ?? null,
+    activity_name: p.activityName ?? null, activity_type: p.activityType ?? null,
+    pr_date: p.prDate ?? null, activity_date: p.activityDate ?? null,
+  };
+}
+
+/** Normaliza um item de hill/endurance score. */
+function bindFitnessScore(s) {
+  return {
+    data: s.data, hill_score: s.hillScore ?? null,
+    hill_classification: s.hillClassification ?? null,
+    endurance_score: s.enduranceScore ?? null,
+    endurance_classification: s.enduranceClassification ?? null,
+    endurance_gauge_lower: s.enduranceGaugeLower ?? null,
+    endurance_gauge_upper: s.enduranceGaugeUpper ?? null,
+    vo2_max: s.vo2Max ?? null,
+  };
+}
+
+/** Marca o instante do último sync de extras (#194). Também serve de guard
+ *  de dedup do job diário: por isso é gravado pelos DOIS caminhos, o manual
+ *  (rota) e o automático (scheduler) — um backfill manual legitimamente
+ *  dispensa o job do dia. */
+function marcarExtrasSync(db, quando = new Date().toISOString()) {
+  try {
+    // Upsert, não UPDATE: a linha 1 pode não existir num banco que nunca
+    // sincronizou atividades (as outras colunas da tabela são nullable).
+    db.prepare(`INSERT INTO garmin_sync_meta (id, extras_last_sync) VALUES (1, ?)
+                ON CONFLICT(id) DO UPDATE SET extras_last_sync=excluded.extras_last_sync`).run(quando);
+  } catch (_) { /* meta é diagnóstico: nunca derruba o sync */ }
+}
+
+/** Instante do último sync de extras, ou null. */
+function lerExtrasSync(db) {
+  try {
+    return db.prepare('SELECT extras_last_sync FROM garmin_sync_meta WHERE id = 1').get()?.extras_last_sync || null;
+  } catch (_) { return null; }
+}
+
 /** Grava em garmin_sync_meta quem atendeu e desde quando a API está fora. */
 function persistirProvedor(db) {
   const info = providerInfo();
@@ -396,7 +547,12 @@ function persistirProvedor(db) {
 module.exports = {
   isConfigured, status, login, logout,
   providerInfo, persistirProvedor, _resetProvider,
+  marcarExtrasSync, lerExtrasSync,
   DAILY_HEALTH_UPSERT_SQL, DATAS_SEM_IDADE_FITNESS_SQL, bindDailyHealth,
+  READINESS_UPSERT_SQL, bindReadiness,
+  TRAINING_STATUS_UPSERT_SQL, bindTrainingStatus, TS_LABELS,
+  PERSONAL_RECORD_UPSERT_SQL, bindPersonalRecord,
+  FITNESS_SCORE_UPSERT_SQL, bindFitnessScore,
   listActivities, isBikeActivity, listWeighIns, listDailyHealth,
   listTrainingReadiness, listTrainingStatus, listPersonalRecords, listFitnessScores,
   getActivityPolyline, getActivityHrZones,

@@ -72,7 +72,8 @@ async function routes(fastify) {
   fastify.get('/api/garmin/status', async () => {
     const st = await garmin.status();
     const meta = fastify.db.prepare(`SELECT last_sync, last_count, last_total_count,
-      ultimo_provedor, personal_api_falha_desde, personal_api_ultimo_erro
+      ultimo_provedor, personal_api_falha_desde, personal_api_ultimo_erro,
+      extras_last_sync
       FROM garmin_sync_meta WHERE id = 1`).get();
     if (meta) {
       st.lastSyncAt = meta.last_sync;
@@ -85,6 +86,10 @@ async function routes(fastify) {
       st.personalApiConfigured = garmin.providerInfo().personalApiConfigured;
       st.personalApiFalhaDesde = meta.personal_api_falha_desde || null;
       st.personalApiUltimoErro = meta.personal_api_ultimo_erro || null;
+      // #194: os extras têm ciclo próprio (job diário). Sem este campo na
+      // tela, a tabela congelar não aparece em lugar nenhum — foi assim que
+      // cinco semanas sem fitness scores passaram sem ninguém ver.
+      st.extrasLastSync = meta.extras_last_sync || null;
     }
     const total = fastify.db.prepare('SELECT COUNT(*) AS n FROM garmin_activities').get();
     st.totalActivities = total?.n || 0;
@@ -626,13 +631,6 @@ async function routes(fastify) {
   // FASE 9 — extras (Training Readiness, Training Status, PBs, Hill+Endurance)
   // ═══════════════════════════════════════════════════════════════
 
-  // Mapa numérico do trainingStatus (Garmin retorna código)
-  const TS_LABELS = {
-    0: 'NO_STATUS', 1: 'DETRAINING', 2: 'RECOVERY', 3: 'MAINTAINING',
-    4: 'PRODUCTIVE', 5: 'RECOVERY', 6: 'PEAKING', 7: 'OVERREACHING',
-    8: 'UNPRODUCTIVE', 9: 'STRAINED',
-  };
-
   // ── POST /api/garmin/sync-extras ─────────────────────────────────
   fastify.post('/api/garmin/sync-extras', async (req, reply) => {
     const days = Math.min(Math.max(parseInt((req.body && req.body.days) || 7, 10) || 7, 1), 90);
@@ -644,104 +642,20 @@ async function routes(fastify) {
         garmin.listFitnessScores(days, { noCache: true }).catch(e => { req.log.warn('scores:' + e.message); return []; }),
       ]);
 
-      // Upserts
-      const upReadiness = fastify.db.prepare(`
-        INSERT INTO garmin_training_readiness
-          (data, score, level, feedback_short, feedback_long, sleep_score,
-           sleep_factor_pct, recovery_time_min, recovery_factor_pct,
-           acwr_factor_pct, hrv_factor_pct, hrv_weekly_avg, stress_factor_pct)
-        VALUES
-          (@data, @score, @level, @feedback_short, @feedback_long, @sleep_score,
-           @sleep_factor_pct, @recovery_time_min, @recovery_factor_pct,
-           @acwr_factor_pct, @hrv_factor_pct, @hrv_weekly_avg, @stress_factor_pct)
-        ON CONFLICT(data) DO UPDATE SET
-          score=excluded.score, level=excluded.level,
-          feedback_short=excluded.feedback_short, feedback_long=excluded.feedback_long,
-          sleep_score=excluded.sleep_score, sleep_factor_pct=excluded.sleep_factor_pct,
-          recovery_time_min=excluded.recovery_time_min, recovery_factor_pct=excluded.recovery_factor_pct,
-          acwr_factor_pct=excluded.acwr_factor_pct, hrv_factor_pct=excluded.hrv_factor_pct,
-          hrv_weekly_avg=excluded.hrv_weekly_avg, stress_factor_pct=excluded.stress_factor_pct
-      `);
-      const upStatus = fastify.db.prepare(`
-        INSERT INTO garmin_training_status
-          (data, status_code, status_label, status_feedback, load_ratio, load_balance,
-           fitness_trend, fitness_trend_sport, vo2max_cycling, vo2max_generic, weekly_load)
-        VALUES
-          (@data, @status_code, @status_label, @status_feedback, @load_ratio, @load_balance,
-           @fitness_trend, @fitness_trend_sport, @vo2max_cycling, @vo2max_generic, @weekly_load)
-        ON CONFLICT(data) DO UPDATE SET
-          status_code=excluded.status_code, status_label=excluded.status_label,
-          status_feedback=excluded.status_feedback, load_ratio=excluded.load_ratio,
-          load_balance=excluded.load_balance, fitness_trend=excluded.fitness_trend,
-          fitness_trend_sport=excluded.fitness_trend_sport,
-          vo2max_cycling=excluded.vo2max_cycling, vo2max_generic=excluded.vo2max_generic,
-          weekly_load=excluded.weekly_load
-      `);
-      const upPR = fastify.db.prepare(`
-        INSERT INTO garmin_personal_records
-          (id, type_id, status, valor, activity_id, activity_name, activity_type, pr_date, activity_date)
-        VALUES (@id, @type_id, @status, @valor, @activity_id, @activity_name, @activity_type, @pr_date, @activity_date)
-        ON CONFLICT(id) DO UPDATE SET
-          type_id=excluded.type_id, status=excluded.status, valor=excluded.valor,
-          activity_id=excluded.activity_id, activity_name=excluded.activity_name,
-          activity_type=excluded.activity_type, pr_date=excluded.pr_date,
-          activity_date=excluded.activity_date
-      `);
-      const upScore = fastify.db.prepare(`
-        INSERT INTO garmin_fitness_scores
-          (data, hill_score, hill_classification, endurance_score, endurance_classification,
-           endurance_gauge_lower, endurance_gauge_upper, vo2_max)
-        VALUES
-          (@data, @hill_score, @hill_classification, @endurance_score, @endurance_classification,
-           @endurance_gauge_lower, @endurance_gauge_upper, @vo2_max)
-        ON CONFLICT(data) DO UPDATE SET
-          hill_score=excluded.hill_score, hill_classification=excluded.hill_classification,
-          endurance_score=excluded.endurance_score,
-          endurance_classification=excluded.endurance_classification,
-          endurance_gauge_lower=excluded.endurance_gauge_lower,
-          endurance_gauge_upper=excluded.endurance_gauge_upper,
-          -- preserva o VO2max já gravado quando o sync recente vem sem valor
-          -- (a Garmin não retorna max_metrics todo dia); evita apagar o histórico
-          vo2_max=COALESCE(excluded.vo2_max, vo2_max)
-      `);
+      // Upserts — SQL vem do service (fonte única com o job do scheduler, #194)
+      const upReadiness = fastify.db.prepare(garmin.READINESS_UPSERT_SQL);
+      const upStatus    = fastify.db.prepare(garmin.TRAINING_STATUS_UPSERT_SQL);
+      const upPR        = fastify.db.prepare(garmin.PERSONAL_RECORD_UPSERT_SQL);
+      const upScore     = fastify.db.prepare(garmin.FITNESS_SCORE_UPSERT_SQL);
 
       const trx = fastify.db.transaction(() => {
-        readiness.forEach(r => upReadiness.run({
-          data: r.data, score: r.score ?? null, level: r.level ?? null,
-          feedback_short: r.feedbackShort ?? null, feedback_long: r.feedbackLong ?? null,
-          sleep_score: r.sleepScore ?? null, sleep_factor_pct: r.sleepScoreFactorPercent ?? null,
-          recovery_time_min: r.recoveryTime ?? null, recovery_factor_pct: r.recoveryTimeFactorPercent ?? null,
-          acwr_factor_pct: r.acwrFactorPercent ?? null, hrv_factor_pct: r.hrvFactorPercent ?? null,
-          hrv_weekly_avg: r.hrvWeeklyAverage ?? null, stress_factor_pct: r.stressHistoryFactorPercent ?? null,
-        }));
-        status.forEach(s => upStatus.run({
-          data: s.data,
-          status_code: typeof s.status === 'number' ? s.status : null,
-          status_label: typeof s.status === 'number' ? (TS_LABELS[s.status] || null) : (s.status ?? null),
-          status_feedback: s.statusFeedback ?? null,
-          load_ratio: s.loadRatio ?? null, load_balance: s.loadBalance ?? null,
-          fitness_trend: typeof s.fitnessTrend === 'number' ? s.fitnessTrend : null,
-          fitness_trend_sport: s.fitnessTrendSport ?? null,
-          vo2max_cycling: s.vo2MaxCycling ?? null, vo2max_generic: s.vo2MaxGeneric ?? null,
-          weekly_load: s.weeklyTrainingLoad ?? null,
-        }));
-        prs.forEach(p => upPR.run({
-          id: p.id, type_id: p.typeId ?? null, status: p.status ?? null,
-          valor: p.value ?? null, activity_id: p.activityId ?? null,
-          activity_name: p.activityName ?? null, activity_type: p.activityType ?? null,
-          pr_date: p.prDate ?? null, activity_date: p.activityDate ?? null,
-        }));
-        scores.forEach(s => upScore.run({
-          data: s.data, hill_score: s.hillScore ?? null,
-          hill_classification: s.hillClassification ?? null,
-          endurance_score: s.enduranceScore ?? null,
-          endurance_classification: s.enduranceClassification ?? null,
-          endurance_gauge_lower: s.enduranceGaugeLower ?? null,
-          endurance_gauge_upper: s.enduranceGaugeUpper ?? null,
-          vo2_max: s.vo2Max ?? null,
-        }));
+        readiness.forEach(r => upReadiness.run(garmin.bindReadiness(r)));
+        status.forEach(x    => upStatus.run(garmin.bindTrainingStatus(x)));
+        prs.forEach(p       => upPR.run(garmin.bindPersonalRecord(p)));
+        scores.forEach(x    => upScore.run(garmin.bindFitnessScore(x)));
       });
       trx();
+      garmin.marcarExtrasSync(fastify.db);
 
       return {
         ok: true, days,

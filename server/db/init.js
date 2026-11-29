@@ -80,6 +80,12 @@ const migrations = [
   "ALTER TABLE garmin_sync_meta ADD COLUMN ultimo_provedor TEXT",
   'ALTER TABLE garmin_sync_meta ADD COLUMN personal_api_falha_desde TEXT',
   'ALTER TABLE garmin_sync_meta ADD COLUMN personal_api_ultimo_erro TEXT',
+  // #194: quando os EXTRAS (estado de treino, PRs, Hill+Endurance) foram
+  // sincronizados pela última vez. Três trabalhos numa coluna: é o guard de
+  // dedup do job diário (persistente, sobrevive a restart entre os ticks de
+  // :00 e :30), é telemetria, e é o que o card de Conexões mostra — a lacuna
+  // de cinco semanas da #194 passou em branco porque nada falhava alto.
+  'ALTER TABLE garmin_sync_meta ADD COLUMN extras_last_sync TEXT',
 ];
 for (const sql of migrations) {
   try { db.exec(sql); }
