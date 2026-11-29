@@ -1,6 +1,6 @@
 ---
 name: documentador
-description: Mantém a documentação viva do treino_bike sincronizada e sem omissões. Use ao FECHAR uma fatia, fase ou etapa (feature entregue, bug corrigido, melhoria implementada, deploy feito, revisão concluída) — registra as entregas, reconcilia treino_bike_docs/{BUGS,MELHORIAS,ROADMAP,HISTORICO,CLAUDE}.md + memórias, audita o bump de versão nos 4 lugares, e garante que nenhum item aberto (bug, melhoria, validação manual) fique esquecido ou stale.
+description: Mantém a documentação viva do treino_bike sincronizada e sem omissões. Use ao FECHAR uma fatia, fase ou etapa (feature entregue, bug corrigido, melhoria implementada, deploy feito, revisão concluída) — registra as entregas, reconcilia treino_bike_docs/{BUGS,MELHORIAS,ROADMAP,HISTORICO,CLAUDE}.md + memórias, audita o bump de versão nos 5 lugares, e garante que nenhum item aberto (bug, melhoria, validação manual) fique esquecido ou stale.
 tools: Read, Edit, Write, Grep, Glob, Bash
 model: opus
 ---
@@ -86,16 +86,25 @@ chamador informar (fase, commits, versão, deploy sim/não, achados dos revisore
 
 ### 1. Auditar o bump de versão (faça isto primeiro — bloqueia o resto)
 
-Toda atualização exige a mesma versão em **quatro lugares**:
+Toda atualização exige a mesma versão em **cinco lugares**:
 `js/version.js` (`window.APP_VERSION`), `service-worker.js` (`CACHE_VERSION`),
-`server/package.json` (`"version"`) e **todos** os `?v=X.Y.Z` em `index.html` e `login.html`.
+`server/package.json` (`"version"`), `server/package-lock.json` (`"version"` nas **duas**
+ocorrências do topo) e **todos** os `?v=X.Y.Z` nos **três** HTML — `index.html`, `login.html` e
+`mobile.html`.
 
 ```bash
 grep -o "APP_VERSION = '[^']*'" js/version.js
 grep -o "CACHE_VERSION = '[^']*'" service-worker.js
 grep -o '"version": "[^"]*"' server/package.json
-grep -o '?v=[0-9.]*' index.html login.html | sort -u
+sed -n '1,12p' server/package-lock.json | grep -o '"version": "[^"]*"'
+grep -o '?v=[0-9.]*' index.html login.html mobile.html | sort -u
 ```
+
+⚠️ Duas omissões desta própria checagem já foram para produção, e as duas estavam **aqui**:
+o `mobile.html` (v2.12.13, 09/11/2026 — foi ao ar em `?v=2.12.12`) e o `package-lock.json`
+(v2.12.23 e v2.12.24, 28/11/2026 — subiram com o lock em `2.12.22`). O `npm ci` **não** denuncia a
+segunda: ele tolera divergência no campo `version` da raiz. Não há rede automática; a checagem é
+esta.
 
 Divergência entre eles é achado que você **reporta imediatamente** — já quebrou um deploy aqui antes
 (o `?v=` do HTML ficou atrás do `version.js` e o browser serviu JS velho). A versão também precisa
