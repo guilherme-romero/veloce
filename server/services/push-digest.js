@@ -29,7 +29,11 @@ function fmtHora(hhmm) {
  * @return {Object} { title, body, tag, url }
  */
 function buildDigestPayload(rides, clima) {
-  const climaSuffix = clima && clima.label ? ` — clima ${clima.label}` : '';
+  // "clima: Médio (chuva)". Os dois pontos e o label sem emoji são da #184:
+  // antes isto saía como "clima Alto" — que não diz nada — ou "clima
+  // ⚠ Vento perigoso", com emoji no meio da frase. O push é o pior lugar para
+  // um status ambíguo, porque não há como tocar e ver o detalhe.
+  const climaSuffix = clima && clima.label ? ` — clima: ${clima.label}` : '';
   let body;
   if (rides.length === 1) {
     const r = rides[0];
