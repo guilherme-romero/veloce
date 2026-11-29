@@ -755,6 +755,88 @@
     });
   }
 
+  /* Gasto calórico por mês (#182) — barras de kcal no eixo esquerdo e a taxa
+     média (kcal/h) em linha no direito.
+     A taxa é o que faz o bloco dizer algo além de "pedalei mais": setembro
+     teve 3 rides e a MAIOR taxa do semestre. É kcal/h e não kcal/km porque
+     kcal/km é distorcida por ride curta e intensa (fev/2026 deu 155 kcal/km
+     contra ~28 dos meses recentes).
+     Nenhum valor é filtrado, por decisão de produto: duas rides de fev/2026
+     têm calorias impossíveis (2.364 e 2.098 kcal/h) e, com a linha no
+     gráfico, isso aparece como pico contra a base de 540–571 em vez de inflar
+     a barra em silêncio. */
+  async function renderInsCalChart() {
+    const el = $('insCalChart');
+    if (!el || !window.Chart) return;
+    let resp = null;
+    try { resp = await window.Api.get('/garmin/calorias-mensal?months=12'); } catch (_) {}
+    const items = (resp && resp.items) || [];
+    if (_charts.insCal) { _charts.insCal.destroy(); _charts.insCal = null; }
+    if (!items.length) {
+      el.parentElement.innerHTML = '<div style="color:var(--muted2);font-size:12px;text-align:center;padding:24px 0;">Sem atividades com calorias sincronizadas do Garmin.</div>';
+      return;
+    }
+
+    // O servidor devolve só os meses COM dado; o eixo de 12 meses é montado
+    // aqui, para mês sem pedal aparecer como lacuna em vez de desaparecer e
+    // encostar meses não adjacentes um no outro.
+    const porMes = new Map(items.map((i) => [i.mes, i]));
+    const eixo = [];
+    const hoje = new Date();
+    for (let n = 11; n >= 0; n--) {
+      const d = new Date(hoje.getFullYear(), hoje.getMonth() - n, 1);
+      eixo.push(window.Utils.mesLocalISO(d));
+    }
+
+    const kcal  = eixo.map((m) => (porMes.get(m) ? porMes.get(m).kcal : 0));
+    // null, e não 0: "não pedalei" não é "taxa zero". Com spanGaps:false a
+    // linha INTERROMPE no mês vazio em vez de cair ao chão e mentir.
+    const taxa  = eixo.map((m) => (porMes.get(m) ? porMes.get(m).kcalPorHora : null));
+    const rotulos = eixo.map((m) => {
+      const [a, mes] = m.split('-');
+      return new Date(+a, +mes - 1, 1).toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '');
+    });
+
+    _charts.insCal = new Chart(el.getContext('2d'), {
+      data: {
+        labels: rotulos,
+        datasets: [
+          { type: 'bar', label: 'kcal no mês', data: kcal, yAxisID: 'y',
+            backgroundColor: '#c6f135', borderRadius: 3, order: 2 },
+          { type: 'line', label: 'kcal/h', data: taxa, yAxisID: 'y2',
+            borderColor: '#ec3a8b', backgroundColor: 'transparent', borderWidth: 2,
+            pointRadius: 3, tension: 0.3, spanGaps: false, order: 1 },
+        ],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        interaction: HOVER,
+        plugins: {
+          legend: { display: true, labels: { color: COLORS.muted2, boxWidth: 12, padding: 12, font: { size: 11 } } },
+          tooltip: { ...TOOLTIP_STYLE, callbacks: {
+            label: (c) => {
+              const it = porMes.get(eixo[c.dataIndex]);
+              if (c.dataset.type === 'bar') {
+                if (!it) return 'sem atividade neste mês';
+                // fmtDuracaoCurta é o formatador padronizado na #188.
+                return `${it.kcal.toLocaleString('pt-BR')} kcal · ${it.atividades} ${it.atividades === 1 ? 'ride' : 'rides'} · ${window.Utils.fmtDuracaoCurta(it.segundos)}`;
+              }
+              return it && it.kcalPorHora != null ? `${it.kcalPorHora} kcal/h em movimento` : null;
+            },
+          } } },
+        scales: {
+          y:  { position: 'left', beginAtZero: true,
+                ticks: { color: COLORS.muted2, callback: (v) => (v >= 1000 ? `${v / 1000}k` : v) },
+                grid: { color: COLORS.border } },
+          y2: { position: 'right', beginAtZero: true,
+                ticks: { color: COLORS.muted2, callback: (v) => `${v}/h` },
+                grid: { display: false } },
+          x:  { ticks: { color: COLORS.muted2 }, grid: { display: false } },
+        },
+      },
+    });
+  }
+
   async function renderInsZoneChart() {
     const el = $('insZoneChart');
     if (!el || !window.Chart) return;
@@ -904,6 +986,7 @@
     }
     renderInsLoadChart(labels, cArr, aArr, fArr);
     renderInsZoneChart();
+    renderInsCalChart();
     renderInsRecs(tsb, healthArr, activities, fcMax);
   }
 
