@@ -1564,6 +1564,22 @@ main {
 .strava-stat-label { font-size: 10px; color: var(--muted2); text-transform: uppercase; letter-spacing: 0.5px; margin-top: 6px; }
 .conn-athlete { font-size: 13px; color: var(--muted2); margin-bottom: 14px; }
 .conn-athlete strong { color: var(--text); }
+/* Provedor Garmin degradado (#186): a Personal API caiu e o conector Python
+   assumiu. Âmbar, não vermelho — o sync continua certo, o que está errado é
+   a credencial. */
+.conn-aviso-provedor {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--amber);
+  background: var(--surface2);
+  border-left: 3px solid var(--amber);
+  border-radius: 4px;
+}
 .strava-actions { margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* ── Avatar generico (reutilizavel) ──────────────────────────────────── */

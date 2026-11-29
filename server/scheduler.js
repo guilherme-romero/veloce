@@ -110,40 +110,21 @@ async function syncGarminActivities(db, log) {
 
 // ── Garmin: saúde diária ───────────────────────────────────────────────
 async function syncGarminHealth(db, log) {
-  const items = await garmin.listDailyHealth(30);
-  const upsert = db.prepare(`
-    INSERT INTO garmin_daily_health (
-      data, passos, kcal_total, kcal_ativa, distancia_m, fc_repouso, fc_min, fc_max,
-      sono_total_s, sono_deep_s, sono_light_s, sono_rem_s, stress_avg, stress_max,
-      body_battery_max, body_battery_drain, hrv_semanal_avg, hrv_noite_avg, hrv_status
-    ) VALUES (
-      @data, @passos, @kcal_total, @kcal_ativa, @distancia_m, @fc_repouso, @fc_min, @fc_max,
-      @sono_total_s, @sono_deep_s, @sono_light_s, @sono_rem_s, @stress_avg, @stress_max,
-      @body_battery_max, @body_battery_drain, @hrv_semanal_avg, @hrv_noite_avg, @hrv_status
-    ) ON CONFLICT(data) DO UPDATE SET
-      passos=excluded.passos, kcal_total=excluded.kcal_total, kcal_ativa=excluded.kcal_ativa,
-      distancia_m=excluded.distancia_m, fc_repouso=excluded.fc_repouso,
-      fc_min=excluded.fc_min, fc_max=excluded.fc_max,
-      sono_total_s=excluded.sono_total_s, sono_deep_s=excluded.sono_deep_s,
-      sono_light_s=excluded.sono_light_s, sono_rem_s=excluded.sono_rem_s,
-      stress_avg=excluded.stress_avg, stress_max=excluded.stress_max,
-      body_battery_max=excluded.body_battery_max, body_battery_drain=excluded.body_battery_drain,
-      hrv_semanal_avg=excluded.hrv_semanal_avg, hrv_noite_avg=excluded.hrv_noite_avg,
-      hrv_status=excluded.hrv_status
-  `);
-  const trx = db.transaction((rows) => rows.forEach(r => upsert.run({
-    data: r.data, passos: r.passos ?? null, kcal_total: r.kcal_total ?? null,
-    kcal_ativa: r.kcal_ativa ?? null, distancia_m: r.distancia_m ?? null,
-    fc_repouso: r.fc_repouso ?? null, fc_min: r.fc_min ?? null, fc_max: r.fc_max ?? null,
-    sono_total_s: r.sono_total_s ?? null, sono_deep_s: r.sono_deep_s ?? null,
-    sono_light_s: r.sono_light_s ?? null, sono_rem_s: r.sono_rem_s ?? null,
-    stress_avg: r.stress_avg ?? null, stress_max: r.stress_max ?? null,
-    body_battery_max: r.body_battery_max ?? null, body_battery_drain: r.body_battery_drain ?? null,
-    hrv_semanal_avg: r.hrv_semanal_avg ?? null, hrv_noite_avg: r.hrv_noite_avg ?? null,
-    hrv_status: r.hrv_status ?? null,
-  })));
+  // As datas sem idade fitness vão para o provedor porque o endpoint dela é
+  // POR DIA: sem esse filtro, 30 dias × 48 ciclos seriam 1.440 chamadas
+  // diárias. No primeiro sync depois do deploy isto backfilla o período; do
+  // segundo em diante só o dia de hoje está pendente (#186).
+  const datasIdadeFitness = db.prepare(garmin.DATAS_SEM_IDADE_FITNESS_SQL)
+    .all({ days: 30 }).map((r) => r.data);
+
+  const items  = await garmin.listDailyHealth(30, { datasIdadeFitness, log });
+  const upsert = db.prepare(garmin.DAILY_HEALTH_UPSERT_SQL);
+  const trx    = db.transaction((rows) => rows.forEach((r) => upsert.run(garmin.bindDailyHealth(r))));
   trx(items);
-  log.info({ synced: items.length }, '[scheduler] garmin saúde');
+  garmin.persistirProvedor(db);
+  const prov = garmin.providerInfo();
+  log.info({ synced: items.length, provedor: prov.ultimoProvedor, idadeFitnessBuscadas: datasIdadeFitness.length },
+           '[scheduler] garmin saúde');
 }
 
 // ── Garmin: readiness ──────────────────────────────────────────────────
