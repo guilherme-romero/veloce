@@ -180,7 +180,8 @@ function initCharts() {
             callbacks: {
               label: ctx => {
                 const pct = _intensityTotal ? Math.round((ctx.parsed / _intensityTotal) * 100) : 0;
-                return `${ctx.label}: ${pct}% · ${Math.round(ctx.parsed / 60)} min`;
+                // Formato único dos 4 gráficos de rosca de zona (#188).
+                return `${ctx.label}: ${pct}% · ${window.Utils.fmtDuracaoCurta(ctx.parsed)}`;
               }
             }
           }

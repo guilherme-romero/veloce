@@ -325,4 +325,34 @@ function segundaDaSemanaISO(entrada) {
   return d.toISOString().slice(0, 10);
 }
 
-window.Utils = Object.assign(window.Utils || {}, { calcTrainingStreak, wmoIcon, estimateRideTimeMin, dataLocalISO, mesLocalISO, fmtDataHoraLocal, segundaDaSemanaISO });
+/**
+ * Duração em segundos → "6h34" (acima de 1h) ou "57min" (abaixo). Formato
+ * único dos tooltips dos quatro gráficos de rosca de zona de FC — Perfil,
+ * Insights, Histórico e Insights mobile (#188). Antes, três deles cravavam
+ * minutos: a Z4 do Perfil, em 90 dias, dizia "720 min" para 12 horas.
+ *
+ * ⚠️ Arredonda para MINUTOS primeiro e só então divide por 60. A versão
+ * anterior (fmtZoneTime, local em js/activities.js) arredondava o RESTO, e
+ * sem propagar o carry produzia saídas impossíveis: 3599s → "60min" em vez de
+ * "1h00", e 7199s → "1h60" em vez de "2h00". Nenhuma aparecia por sorte dos
+ * dados, não por desenho.
+ *
+ * "<1min" para fração de minuto é deliberado: estes gráficos usam os segundos
+ * reais justamente para que zona pequena não desapareça por arredondamento
+ * (ver o comentário em js/insights.js), e "0min" desfaria esse cuidado.
+ *
+ * @param  {number} segundos
+ * @return {string} "12h00" · "57min" · "<1min" · "0min" · "—" se inválido
+ */
+function fmtDuracaoCurta(segundos) {
+  const s = Number(segundos);
+  if (segundos == null || !isFinite(s) || s < 0) return '—';
+  if (s === 0) return '0min';
+  const totalMin = Math.round(s / 60);
+  if (totalMin === 0) return '<1min';
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return h > 0 ? `${h}h${String(m).padStart(2, '0')}` : `${m}min`;
+}
+
+window.Utils = Object.assign(window.Utils || {}, { calcTrainingStreak, wmoIcon, estimateRideTimeMin, dataLocalISO, mesLocalISO, fmtDataHoraLocal, segundaDaSemanaISO, fmtDuracaoCurta });

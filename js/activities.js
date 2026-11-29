@@ -607,10 +607,9 @@
   // Doughnut de zonas FC por TEMPO real em zona (segundos do Garmin), via
   // /garmin/zone-distribution. Reflete os picos (Z5 aparece) — ao contrário de
   // classificar o pedal inteiro pela FC média. Janela de 12 semanas (84 dias).
-  function fmtZoneTime(seg) {
-    const hh = Math.floor(seg / 3600), mm = Math.round((seg % 3600) / 60);
-    return hh > 0 ? `${hh}h${String(mm).padStart(2, '0')}` : `${mm}min`;
-  }
+  // fmtZoneTime virou Utils.fmtDuracaoCurta na #188: era a única das quatro
+  // roscas de zona com o formato hora+minuto (o certo), e foi promovida a
+  // fonte única — de quebra, ganhou o carry que faltava (7199s dava "1h60").
 
   async function renderZoneDist() {
     const zoneCanvas = $('zoneDistChart');
@@ -648,7 +647,7 @@
           legend: { position: 'right', labels: { color: '#9299a8', boxWidth: 12, font: { size: 11 } } },
           tooltip: { ...TOOLTIP_STYLE, callbacks: { label: c => {
             const pct = total ? Math.round((c.raw / total) * 100) : 0;
-            return `${c.label}: ${pct}% · ${fmtZoneTime(c.raw)}`;
+            return `${c.label}: ${pct}% · ${window.Utils.fmtDuracaoCurta(c.raw)}`;
           } } },
         },
       },

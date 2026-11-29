@@ -775,8 +775,9 @@
         plugins: { legend: { position: 'bottom', labels: { color: COLORS.muted2, boxWidth: 10, padding: 10, font: { size: 11 } } },
           tooltip: { ...TOOLTIP_STYLE, callbacks: { label: c => {
             const pct = total ? Math.round((c.parsed / total) * 100) : 0;
-            const min = Math.round(c.parsed / 60);
-            return `${c.label}: ${pct}% · ${min} min`;
+            // Formato único dos 4 gráficos de rosca de zona (#188). Em 30
+            // dias, a Z3 dizia "394 min" — são 6h34.
+            return `${c.label}: ${pct}% · ${window.Utils.fmtDuracaoCurta(c.parsed)}`;
           } } } } },
     });
   }
