@@ -395,6 +395,10 @@ main {
 }
 @media (max-width: 900px) { .ins-top-charts { grid-template-columns: 1fr; } }
 
+/* Gasto calórico (#182): fileira própria, largura cheia — a de cima é
+   `1fr 340px` e um terceiro card ali quebraria a proporção. */
+.ins-cal-row { margin-bottom: 24px; }
+
 .ins-recs {
   display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 24px;
 }

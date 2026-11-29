@@ -347,6 +347,52 @@ async function routes(fastify) {
     return usou ? seg : null;
   }
 
+  // ── GET /api/garmin/calorias-mensal ──────────────────────────────
+  // Gasto calórico agregado por MÊS, para o bloco de Insights (#182). Só
+  // leitura do que já está no banco: nenhum sync, nenhuma chamada externa.
+  //
+  // Endpoint próprio em vez de acrescentar `calorias` ao /activities/unified:
+  // o unified não traz esse campo e é o payload mais consumido do app (cache
+  // compartilhado por várias telas em js/core/unified-activities.js) — mexer
+  // nele para servir um gráfico só seria tocar caminho quente sem motivo.
+  //
+  // ⚠️ `data_inicio` JÁ É data local (vem do startTimeLocal do Garmin), então
+  // `substr(...,1,7)` basta. NÃO use strftime sobre timestamp UTC aqui: num
+  // fuso -03:00 a ride das 21h cai no mês seguinte quando vira o dia 1º — é a
+  // mesma armadilha do BUG-#88, que Utils.mesLocalISO existe para evitar no
+  // cliente.
+  //
+  // Só o Garmin: strava_activities NÃO tem coluna de calorias. Medido em
+  // produção, 3 das 107 atividades do Strava não têm par em activity_links
+  // (2 nos últimos 12 meses), então o furo é quase teórico — e estimar kcal
+  // para elas seria pôr número inventado ao lado de número medido.
+  fastify.get('/api/garmin/calorias-mensal', async (req) => {
+    const months = Math.min(Math.max(parseInt(req.query?.months || 12, 10) || 12, 1), 60);
+    const rows = fastify.db.prepare(`
+      SELECT substr(data_inicio, 1, 7)        AS mes,
+             COUNT(*)                         AS atividades,
+             COALESCE(SUM(calorias), 0)       AS kcal,
+             COALESCE(SUM(tempo_mov_s), 0)    AS segundos
+        FROM garmin_activities
+       WHERE data_inicio >= date('now', 'localtime', '-' || @months || ' months')
+       GROUP BY mes
+       ORDER BY mes
+    `).all({ months });
+
+    return {
+      meses: months,
+      items: rows.map((r) => ({
+        mes:         r.mes,
+        atividades:  r.atividades,
+        kcal:        Math.round(r.kcal),
+        segundos:    r.segundos,
+        // null, não 0, quando não há tempo em movimento: taxa indefinida é
+        // diferente de taxa zero, e 0 na linha do gráfico seria mentira.
+        kcalPorHora: r.segundos > 0 ? Math.round(r.kcal / (r.segundos / 3600)) : null,
+      })),
+    };
+  });
+
   // ── GET /api/garmin/zone-distribution ────────────────────────────
   // Agrega o tempo (segundos) por zona de FC das atividades já sincronizadas
   // (usa o hr_zones cacheado, sem refazer fetch). Garmin usa 5 zonas.
