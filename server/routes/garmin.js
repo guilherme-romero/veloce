@@ -71,11 +71,20 @@ async function routes(fastify) {
   // ── GET /api/garmin/status ───────────────────────────────────────
   fastify.get('/api/garmin/status', async () => {
     const st = await garmin.status();
-    const meta = fastify.db.prepare('SELECT last_sync, last_count, last_total_count FROM garmin_sync_meta WHERE id = 1').get();
+    const meta = fastify.db.prepare(`SELECT last_sync, last_count, last_total_count,
+      ultimo_provedor, personal_api_falha_desde, personal_api_ultimo_erro
+      FROM garmin_sync_meta WHERE id = 1`).get();
     if (meta) {
       st.lastSyncAt = meta.last_sync;
       st.lastSyncCount = meta.last_count;       // atividades de bike importadas
       st.lastSyncTotal = meta.last_total_count; // total retornado pelo Garmin
+      // #186: qual provedor atendeu e, se a Personal API caiu, desde quando.
+      // Vem do BANCO e não da memória: a chave expira sem aviso e um restart
+      // zeraria justamente o "desde quando".
+      st.provedor = meta.ultimo_provedor || null;
+      st.personalApiConfigured = garmin.providerInfo().personalApiConfigured;
+      st.personalApiFalhaDesde = meta.personal_api_falha_desde || null;
+      st.personalApiUltimoErro = meta.personal_api_ultimo_erro || null;
     }
     const total = fastify.db.prepare('SELECT COUNT(*) AS n FROM garmin_activities').get();
     st.totalActivities = total?.n || 0;
@@ -251,39 +260,17 @@ async function routes(fastify) {
   fastify.post('/api/garmin/sync-health', async (req, reply) => {
     const days = Math.min(Math.max(parseInt((req.body && req.body.days) || 30, 10) || 30, 1), 365);
     try {
-      const items = await garmin.listDailyHealth(days, { noCache: true });
-      const upsert = fastify.db.prepare(`
-        INSERT INTO garmin_daily_health (
-          data, passos, kcal_total, kcal_ativa, distancia_m, fc_repouso, fc_min, fc_max,
-          sono_total_s, sono_deep_s, sono_light_s, sono_rem_s, stress_avg, stress_max,
-          body_battery_max, body_battery_drain, hrv_semanal_avg, hrv_noite_avg, hrv_status
-        ) VALUES (
-          @data, @passos, @kcal_total, @kcal_ativa, @distancia_m, @fc_repouso, @fc_min, @fc_max,
-          @sono_total_s, @sono_deep_s, @sono_light_s, @sono_rem_s, @stress_avg, @stress_max,
-          @body_battery_max, @body_battery_drain, @hrv_semanal_avg, @hrv_noite_avg, @hrv_status
-        ) ON CONFLICT(data) DO UPDATE SET
-          passos=excluded.passos, kcal_total=excluded.kcal_total, kcal_ativa=excluded.kcal_ativa,
-          distancia_m=excluded.distancia_m, fc_repouso=excluded.fc_repouso, fc_min=excluded.fc_min,
-          fc_max=excluded.fc_max, sono_total_s=excluded.sono_total_s, sono_deep_s=excluded.sono_deep_s,
-          sono_light_s=excluded.sono_light_s, sono_rem_s=excluded.sono_rem_s,
-          stress_avg=excluded.stress_avg, stress_max=excluded.stress_max,
-          body_battery_max=excluded.body_battery_max, body_battery_drain=excluded.body_battery_drain,
-          hrv_semanal_avg=excluded.hrv_semanal_avg, hrv_noite_avg=excluded.hrv_noite_avg,
-          hrv_status=excluded.hrv_status
-      `);
-      const trx = fastify.db.transaction((rows) => rows.forEach(r => upsert.run({
-        data: r.data, passos: r.passos ?? null, kcal_total: r.kcal_total ?? null,
-        kcal_ativa: r.kcal_ativa ?? null, distancia_m: r.distancia_m ?? null,
-        fc_repouso: r.fc_repouso ?? null, fc_min: r.fc_min ?? null, fc_max: r.fc_max ?? null,
-        sono_total_s: r.sono_total_s ?? null, sono_deep_s: r.sono_deep_s ?? null,
-        sono_light_s: r.sono_light_s ?? null, sono_rem_s: r.sono_rem_s ?? null,
-        stress_avg: r.stress_avg ?? null, stress_max: r.stress_max ?? null,
-        body_battery_max: r.body_battery_max ?? null, body_battery_drain: r.body_battery_drain ?? null,
-        hrv_semanal_avg: r.hrv_semanal_avg ?? null, hrv_noite_avg: r.hrv_noite_avg ?? null,
-        hrv_status: r.hrv_status ?? null,
-      })));
+      // Idade fitness só para as datas que faltam — o endpoint dela é por dia
+      // (#186). O SQL e o upsert são a fonte única de services/garmin.js.
+      const datasIdadeFitness = fastify.db.prepare(garmin.DATAS_SEM_IDADE_FITNESS_SQL)
+        .all({ days }).map((r) => r.data);
+
+      const items  = await garmin.listDailyHealth(days, { noCache: true, datasIdadeFitness, log: req.log });
+      const upsert = fastify.db.prepare(garmin.DAILY_HEALTH_UPSERT_SQL);
+      const trx    = fastify.db.transaction((rows) => rows.forEach((r) => upsert.run(garmin.bindDailyHealth(r))));
       trx(items);
-      return { ok: true, days, synced: items.length };
+      garmin.persistirProvedor(fastify.db);
+      return { ok: true, days, synced: items.length, provedor: garmin.providerInfo().ultimoProvedor };
     } catch (err) {
       req.log.error({ err }, 'garmin sync-health falhou');
       return reply.code(502).send({ error: 'Falha ao sincronizar saude' });

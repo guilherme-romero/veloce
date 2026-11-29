@@ -18,6 +18,18 @@
       };
     } catch { return { data: '—', hora: '' }; }
   }
+  // Linha de provedor degradado (#186). Só aparece quando há algo errado:
+  // com a Personal API respondendo, ou sem chave configurada, não há o que
+  // dizer — e aviso que aparece sempre ninguém lê.
+  function avisoProvedor(status) {
+    if (!status.personalApiConfigured || !status.personalApiFalhaDesde) return '';
+    const desde = fmtSyncParts(status.personalApiFalhaDesde);
+    const quando = desde.data === 'nunca' ? '' : ` desde ${esc(desde.data)}`;
+    return '<div class="conn-aviso-provedor">' +
+      `<i class="fa-solid fa-triangle-exclamation"></i> Personal API indisponível${quando}` +
+      ' — usando o conector Python. Se a chave expirou, gere outra no Garmin Developer Center.' +
+      '</div>';
+  }
   function fmtDate(iso) {
     if (!iso) return '—';
     try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }); }
@@ -108,6 +120,12 @@
         `<div class="strava-stat"><div class="strava-stat-val">${esc(syncMeta.data)}</div><div class="strava-stat-label">${syncLabel}</div></div>` +
       '</div>' +
       '<div class="conn-athlete">Sincroniza atividades, peso, sono, HRV e readiness. Auto-sync a cada 30 min.</div>' +
+      // #186: a Personal API oficial atende saúde diária e polyline, com o
+      // conector Python como fallback. A chave dela EXPIRA sem aviso (o token
+      // só carrega a validade de 24h, não a da chave) e, quando morre, o
+      // fallback assume e tudo segue funcionando — calado. Esta linha existe
+      // para a queda não passar meses sem ser notada, como o Gemini na #163.
+      avisoProvedor(status) +
       '<div class="strava-actions">' +
         '<button type="button" id="btn-garmin-sync" class="btn btn-primary">' +
           '<i class="fa-solid fa-rotate"></i> Sincronizar' +

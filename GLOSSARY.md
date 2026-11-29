@@ -202,3 +202,34 @@ e orientado, não suportado no v1). Reusa `WeatherRating.rating` rodando em Node
 do clima do app) e a lógica pura de `js/core/rides-schedule.js`.
 _Avoid_: sino (reservado para o sino in-app, Níveis A/A+ — este é o push proativo), notificação (sozinho,
 ambíguo entre as duas coisas).
+
+**Personal API** (Garmin Connect Personal API):
+API **oficial** da Garmin para pessoa física (aberta em nov/2026), read-only, autenticada por
+**chave pessoal** que é trocada por um JWT de 24h — sem senha, sem MFA, sem sessão SSO em disco.
+Desde a #186 é o **provedor primário** de dois caminhos: a saúde diária (`listDailyHealth`, onde
+cobre as colunas em **3 chamadas por intervalo** contra 6 por dia do conector Python) e o polyline
+de atividade. Não substitui o conector Python: **cinco** chamadas que o app usa não existem nela —
+Training Readiness, Training Status, Endurance Score, Hill Score e Recordes pessoais — mais o
+`hrTimeInZones`. Ver ADR-0005 para a medição e o inventário do que ela oferece e o app ainda não usa.
+_Avoid_: "API da Garmin" (ambíguo com o login não-oficial que o Python usa), "Garmin Connect API"
+(é o nome do programa comercial para organizações, outro produto).
+
+**Conector Python** (Garmin):
+`server/garmin/garmin_cli.py` + `services/garmin.js`, que o invoca por subprocess usando um fork
+próprio do `garminconnect` e **login não-oficial** com e-mail e senha. Continua sendo a única fonte
+das cinco chamadas que a Personal API não expõe, e o **fallback** das duas que ela atende — acionado
+só em indisponibilidade (timeout, rede, 401/403, 429, 5xx), nunca por resposta vazia, que é dado
+legítimo. Qual dos dois atendeu o último sync fica gravado em `garmin_sync_meta.ultimo_provedor`.
+_Avoid_: "garminconnect" (é a biblioteca, não o conector), "CLI" sozinho (ambíguo com os scripts de
+`server/scripts/`).
+
+**Provedor degradado** (Garmin):
+Estado em que a Personal API está indisponível e o conector Python assumiu. É **visível de
+propósito** no card da Garmin em Conexões, com a data de início da queda lida de
+`garmin_sync_meta.personal_api_falha_desde` — vem do banco, e não da memória, porque um restart
+zeraria justamente o "desde quando". Existe porque a chave expira em 30/90/180/365 dias **sem que
+se possa saber a data por dentro** (o JWT carrega a validade do token de 24h, não a da chave): a
+morte dela aparece como 401, o fallback assume e o app segue funcionando. Mesma armadilha da cascata
+de IA ("a cascata é resiliente e isso esconde provedor morto", #163).
+_Avoid_: "offline" (o app não fica offline — o sync continua certo, pelo outro provedor), "erro de
+sync" (não há erro: há credencial morta).

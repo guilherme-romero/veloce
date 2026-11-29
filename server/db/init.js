@@ -58,6 +58,22 @@ const migrations = [
   // schema-training.sql: lá ele rodaria antes da coluna existir e o boot de
   // qualquer banco já existente morreria com "no such column: favorito".
   'CREATE INDEX IF NOT EXISTS idx_weekly_training_plans_favorito ON weekly_training_plans(favorito, id)',
+  // #186: a Personal API traz SpO2 de graça, no mesmo payload de
+  // dailysummaries que já preenche passos/FC/estresse/body battery.
+  'ALTER TABLE garmin_daily_health ADD COLUMN spo2_medio INTEGER',
+  'ALTER TABLE garmin_daily_health ADD COLUMN spo2_minimo INTEGER',
+  // Idade fitness: endpoint é POR DIA, então só as datas ausentes são
+  // buscadas. -1 é sentinela de "tentado, sem dado na Garmin" — sem ela, um
+  // dia genuinamente vazio voltaria a ser buscado em todo sync. Quem lê
+  // trata negativo como ausente.
+  'ALTER TABLE garmin_daily_health ADD COLUMN idade_fitness REAL',
+  // Qual provedor atendeu o último sync, e desde quando a Personal API está
+  // fora. Vive no BANCO, não em memória: a chave expira sem aviso e um
+  // restart zeraria justamente o "desde quando" (a lição da #163 — provedor
+  // morto escondido por fallback que funciona).
+  "ALTER TABLE garmin_sync_meta ADD COLUMN ultimo_provedor TEXT",
+  'ALTER TABLE garmin_sync_meta ADD COLUMN personal_api_falha_desde TEXT',
+  'ALTER TABLE garmin_sync_meta ADD COLUMN personal_api_ultimo_erro TEXT',
 ];
 for (const sql of migrations) {
   try { db.exec(sql); }

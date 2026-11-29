@@ -10,6 +10,7 @@
 const path  = require('path');
 const { spawn } = require('child_process');
 const config = require('../config');
+const personal = require('./garmin-personal');
 
 const GARMIN_DIR  = path.resolve(__dirname, '..', 'garmin');
 const PYTHON_BIN  = path.join(GARMIN_DIR, 'venv', 'bin', 'python');
@@ -22,6 +23,64 @@ const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 
 function isConfigured() {
   return !!(process.env.GARMIN_EMAIL && process.env.GARMIN_PASSWORD);
+}
+
+/* ── Dois provedores (#186) ─────────────────────────────────────────────
+   A Personal API oficial é primária em `listDailyHealth` e
+   `getActivityPolyline`; o CLI Python é o fallback e segue dono de tudo o
+   mais (Training Readiness/Status, Hill/Endurance, Recordes e hrTimeInZones
+   simplesmente não existem na API — medido, com 10 variantes de caminho).
+
+   ⚠️ A chave da Personal API EXPIRA (30/90/180/365 dias) e não há como
+   saber a data por dentro: o JWT carrega a validade do token de 24h, não a
+   da chave. A morte dela aparece como 401, o fallback assume, e o app
+   continua funcionando — CALADO. É a mesma armadilha da cascata de IA
+   ("a cascata é resiliente e isso esconde provedor morto", #163), e a
+   razão de `_ultimoProvedor` existir e de /api/garmin/status expor isso.
+   Não troque este registro por um log: log sem tela ninguém lê. */
+let _ultimoProvedor = null;   // 'personal-api' | 'python'
+let _falhaPersonal  = null;   // { desde: ISO, erro: string, causa: string }
+
+function providerInfo() {
+  return {
+    personalApiConfigured: personal.isConfigured(),
+    ultimoProvedor:        _ultimoProvedor,
+    personalApiFalha:      _falhaPersonal,
+  };
+}
+
+/** Só para teste: zera o estado de provedor. */
+function _resetProvider() { _ultimoProvedor = null; _falhaPersonal = null; }
+
+/**
+ * Tenta a Personal API e cai para o CLI só em INDISPONIBILIDADE — timeout,
+ * rede, 401/403, 429 e 5xx. Resposta 200 com corpo vazio é verdade (dia sem
+ * registro existe), e 404 é erro nosso de caminho: nos dois casos o
+ * resultado da API é usado, senão o fallback mascararia um bug.
+ */
+async function _comFallback(rotulo, viaApi, viaCli, log = console) {
+  if (personal.isConfigured()) {
+    try {
+      const r = await viaApi();
+      _ultimoProvedor = 'personal-api';
+      if (_falhaPersonal) {
+        log.warn?.(`[garmin] Personal API voltou em ${rotulo} — fallback encerrado`);
+        _falhaPersonal = null;
+      }
+      return r;
+    } catch (err) {
+      if (!err.indisponivel) throw err;   // bug nosso: estoura, não disfarça
+      _falhaPersonal = {
+        desde: _falhaPersonal?.desde || new Date().toISOString(),
+        erro:  err.message,
+        causa: err.causa || 'desconhecida',
+      };
+      log.warn?.(`[garmin] Personal API indisponível em ${rotulo} (${_falhaPersonal.causa}) — caindo para o conector Python: ${err.message}`);
+    }
+  }
+  const r = await viaCli();
+  _ultimoProvedor = 'python';
+  return r;
 }
 
 // Serializa chamadas PESADAS ao garmin_cli.py: sync automático (scheduler) e
@@ -138,9 +197,24 @@ function isBikeActivity(a) {
   return BIKE_TYPES.has(String(a.activityType || '').toLowerCase());
 }
 
-async function listDailyHealth(days = 30, { noCache = false } = {}) {
-  const res = await runCli(['daily-health', '--days', String(days)], { timeoutMs: 120_000, noCache, exclusive: true });
-  return res.items || [];
+/**
+ * Dados diários de saúde. Primário: Personal API — 3 chamadas por intervalo,
+ * contra 6 por DIA do CLI (30 dias = 180 chamadas num subprocess).
+ * @param {string[]} [opts.datasIdadeFitness] — datas sem idade fitness no
+ *   banco. O endpoint é por dia, então quem chama diz o que falta; sem isso
+ *   o scheduler (30 dias a cada 30 min) faria 1.440 chamadas/dia. Ignorado
+ *   pelo CLI, que não busca idade fitness.
+ */
+async function listDailyHealth(days = 30, { noCache = false, datasIdadeFitness = [], log } = {}) {
+  return _comFallback(
+    'daily-health',
+    () => personal.listDailyHealth(days, { datasIdadeFitness }),
+    async () => {
+      const res = await runCli(['daily-health', '--days', String(days)], { timeoutMs: 120_000, noCache, exclusive: true });
+      return res.items || [];
+    },
+    log,
+  );
 }
 
 async function listTrainingReadiness(days = 7, { noCache = false } = {}) {
@@ -163,9 +237,20 @@ async function listFitnessScores(days = 7, { noCache = false } = {}) {
   return res.items || [];
 }
 
-async function getActivityPolyline(activityId) {
-  const res = await runCli(['activity-polyline', String(activityId)], { timeoutMs: 60_000, exclusive: true });
-  return res.polyline || null;
+// Primário: Personal API. O ganho aqui não é número de chamadas (é uma dos
+// dois lados) — é não pagar um spawn de subprocess por atividade num
+// backfill. Os dois caminhos produzem a MESMA string encoded: o encoder JS
+// é porte do encode_polyline do garmin_cli.py.
+async function getActivityPolyline(activityId, { log } = {}) {
+  return _comFallback(
+    'activity-polyline',
+    () => personal.getActivityPolyline(activityId),
+    async () => {
+      const res = await runCli(['activity-polyline', String(activityId)], { timeoutMs: 60_000, exclusive: true });
+      return res.polyline || null;
+    },
+    log,
+  );
 }
 
 async function getActivityHrZones(activityId) {
@@ -198,8 +283,100 @@ const ACTIVITY_UPSERT_SQL = `
     device_id=excluded.device_id, payload=excluded.payload
 `;
 
+/* SQL de upsert de garmin_daily_health — fonte única para o sync automático
+   (scheduler.js) e o manual (routes/garmin.js). Até a #186 eram duas cópias
+   literais, e acrescentar coluna significava editar as duas em sincronia:
+   exatamente o modo de falha da #134/#142. As três colunas novas (spo2_medio,
+   spo2_minimo, idade_fitness) entraram aqui uma vez só.
+
+   Duas colunas usam COALESCE no UPDATE, porque nem todo sync as traz e um
+   upsert com NULL apagaria o que já estava gravado:
+
+   · `idade_fitness` — só as datas ausentes são buscadas (endpoint por dia).
+   · `distancia_m`   — a Personal API NÃO tem equivalente ao
+     `totalDistanceMeters` do Python, que é a distância do dia inteira, pedal
+     incluído; o payload só traz distância a pé. Medido contra produção, usar
+     uma pela outra divergia 50x nos dias de pedal. Então a API não escreve
+     esta coluna e o valor do Python sobrevive.
+
+   As outras vêm sempre e sobrescrevem. */
+const DAILY_HEALTH_UPSERT_SQL = `
+  INSERT INTO garmin_daily_health (
+    data, passos, kcal_total, kcal_ativa, distancia_m, fc_repouso, fc_min, fc_max,
+    sono_total_s, sono_deep_s, sono_light_s, sono_rem_s, stress_avg, stress_max,
+    body_battery_max, body_battery_drain, hrv_semanal_avg, hrv_noite_avg, hrv_status,
+    spo2_medio, spo2_minimo, idade_fitness
+  ) VALUES (
+    @data, @passos, @kcal_total, @kcal_ativa, @distancia_m, @fc_repouso, @fc_min, @fc_max,
+    @sono_total_s, @sono_deep_s, @sono_light_s, @sono_rem_s, @stress_avg, @stress_max,
+    @body_battery_max, @body_battery_drain, @hrv_semanal_avg, @hrv_noite_avg, @hrv_status,
+    @spo2_medio, @spo2_minimo, @idade_fitness
+  ) ON CONFLICT(data) DO UPDATE SET
+    passos=excluded.passos, kcal_total=excluded.kcal_total, kcal_ativa=excluded.kcal_ativa,
+    distancia_m=COALESCE(excluded.distancia_m, garmin_daily_health.distancia_m),
+    fc_repouso=excluded.fc_repouso, fc_min=excluded.fc_min, fc_max=excluded.fc_max,
+    sono_total_s=excluded.sono_total_s, sono_deep_s=excluded.sono_deep_s,
+    sono_light_s=excluded.sono_light_s, sono_rem_s=excluded.sono_rem_s,
+    stress_avg=excluded.stress_avg, stress_max=excluded.stress_max,
+    body_battery_max=excluded.body_battery_max, body_battery_drain=excluded.body_battery_drain,
+    hrv_semanal_avg=excluded.hrv_semanal_avg, hrv_noite_avg=excluded.hrv_noite_avg,
+    hrv_status=excluded.hrv_status,
+    spo2_medio=excluded.spo2_medio, spo2_minimo=excluded.spo2_minimo,
+    idade_fitness=COALESCE(excluded.idade_fitness, garmin_daily_health.idade_fitness)
+`;
+
+/* Datas do período que ainda não têm idade fitness. A sentinela -1 ("tentado,
+   sem dado na Garmin") conta como preenchida de propósito, senão um dia que a
+   Garmin genuinamente não tem seria rebuscado em todo sync — e o scheduler
+   roda a cada 30 min. Os chamadores rodam isto e passam o resultado em
+   `datasIdadeFitness`. */
+const DATAS_SEM_IDADE_FITNESS_SQL = `
+  WITH RECURSIVE dias(data) AS (
+    SELECT date('now','localtime', '-' || (@days - 1) || ' days')
+    UNION ALL SELECT date(data, '+1 day') FROM dias
+    WHERE data < date('now','localtime')
+  )
+  SELECT dias.data FROM dias
+  LEFT JOIN garmin_daily_health g ON g.data = dias.data
+  WHERE g.idade_fitness IS NULL
+`;
+
+/** Normaliza uma linha de daily-health para o bind do upsert acima. */
+function bindDailyHealth(r) {
+  return {
+    data: r.data, passos: r.passos ?? null, kcal_total: r.kcal_total ?? null,
+    kcal_ativa: r.kcal_ativa ?? null, distancia_m: r.distancia_m ?? null,
+    fc_repouso: r.fc_repouso ?? null, fc_min: r.fc_min ?? null, fc_max: r.fc_max ?? null,
+    sono_total_s: r.sono_total_s ?? null, sono_deep_s: r.sono_deep_s ?? null,
+    sono_light_s: r.sono_light_s ?? null, sono_rem_s: r.sono_rem_s ?? null,
+    stress_avg: r.stress_avg ?? null, stress_max: r.stress_max ?? null,
+    body_battery_max: r.body_battery_max ?? null, body_battery_drain: r.body_battery_drain ?? null,
+    hrv_semanal_avg: r.hrv_semanal_avg ?? null, hrv_noite_avg: r.hrv_noite_avg ?? null,
+    hrv_status: r.hrv_status ?? null,
+    spo2_medio: r.spo2_medio ?? null, spo2_minimo: r.spo2_minimo ?? null,
+    idade_fitness: r.idade_fitness ?? null,
+  };
+}
+
+/** Grava em garmin_sync_meta quem atendeu e desde quando a API está fora. */
+function persistirProvedor(db) {
+  const info = providerInfo();
+  try {
+    db.prepare(`
+      UPDATE garmin_sync_meta SET ultimo_provedor = ?,
+        personal_api_falha_desde = ?, personal_api_ultimo_erro = ? WHERE id = 1
+    `).run(
+      info.ultimoProvedor,
+      info.personalApiFalha?.desde || null,
+      info.personalApiFalha?.erro  || null,
+    );
+  } catch (_) { /* meta é diagnóstico: nunca derruba o sync */ }
+}
+
 module.exports = {
   isConfigured, status, login, logout,
+  providerInfo, persistirProvedor, _resetProvider,
+  DAILY_HEALTH_UPSERT_SQL, DATAS_SEM_IDADE_FITNESS_SQL, bindDailyHealth,
   listActivities, isBikeActivity, listWeighIns, listDailyHealth,
   listTrainingReadiness, listTrainingStatus, listPersonalRecords, listFitnessScores,
   getActivityPolyline, getActivityHrZones,
