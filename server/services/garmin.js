@@ -261,6 +261,23 @@ async function getActivityHrZones(activityId) {
 // SQL de upsert de garmin_activities — fonte única para o sync automático
 // (scheduler.js) e o manual (routes/garmin.js), que preparam o statement no seu
 // próprio db. Bind por parâmetros nomeados (@campo).
+//
+// ⚠️ `calorias_ignorada = 1` protege a caloria da linha do sync (#192). É o
+// princípio "manual wins" que o projeto já aplica às pesagens (a coluna
+// `fonte` em `weights`), trazido para as atividades — que até aqui eram espelho
+// puro da Garmin, sobrescrito a cada sync.
+//
+// Existe porque a Garmin devolve, de vez em quando, caloria impossível: duas
+// rides de fev/2026 vieram com 2.364 e 2.098 kcal/h, contra uma base de
+// 540–571. Zerar no banco sem esta guarda seria conserto temporário — o sync
+// automático pega 90 dias e não alcançaria fevereiro, mas o manual aceita
+// **1095**, e um `POST /api/garmin/sync {days:365}` traria os valores de volta
+// em silêncio.
+//
+// A coluna NÃO entra no INSERT nem no SET: linha nova nasce com o DEFAULT 0, e
+// linha marcada preserva a marca entre syncs. Só o resto dos campos é
+// atualizado — a atividade segue espelhando a Garmin em distância, tempo e FC,
+// que naqueles dois registros estão corretos.
 const ACTIVITY_UPSERT_SQL = `
   INSERT INTO garmin_activities (
     id_garmin, nome, tipo, data_inicio, inicio_local, inicio_gmt, distancia_m,
@@ -279,7 +296,10 @@ const ACTIVITY_UPSERT_SQL = `
     elevacao_m=excluded.elevacao_m, fc_media=excluded.fc_media, fc_max=excluded.fc_max,
     watts_avg=excluded.watts_avg, watts_max=excluded.watts_max,
     cadencia_avg=excluded.cadencia_avg, velocidade_avg=excluded.velocidade_avg,
-    velocidade_max=excluded.velocidade_max, calorias=excluded.calorias,
+    velocidade_max=excluded.velocidade_max,
+    calorias=CASE WHEN garmin_activities.calorias_ignorada = 1
+                  THEN garmin_activities.calorias
+                  ELSE excluded.calorias END,
     device_id=excluded.device_id, payload=excluded.payload
 `;
 
