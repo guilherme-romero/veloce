@@ -71,6 +71,12 @@ const migrations = [
   // fora. Vive no BANCO, não em memória: a chave expira sem aviso e um
   // restart zeraria justamente o "desde quando" (a lição da #163 — provedor
   // morto escondido por fallback que funciona).
+  // #192: marca a caloria desta atividade como "não sobrescrever no sync".
+  // A Garmin devolve caloria impossível de vez em quando (duas rides de
+  // fev/2026 vieram com 2.364 e 2.098 kcal/h contra uma base de 540–571), e
+  // sem a marca o conserto some no primeiro sync de janela longa. É o
+  // "manual wins" que as pesagens já têm, trazido para as atividades.
+  'ALTER TABLE garmin_activities ADD COLUMN calorias_ignorada INTEGER NOT NULL DEFAULT 0',
   "ALTER TABLE garmin_sync_meta ADD COLUMN ultimo_provedor TEXT",
   'ALTER TABLE garmin_sync_meta ADD COLUMN personal_api_falha_desde TEXT',
   'ALTER TABLE garmin_sync_meta ADD COLUMN personal_api_ultimo_erro TEXT',
