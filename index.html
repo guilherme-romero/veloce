@@ -22,13 +22,13 @@
   <!-- variant.js decide desktop x mobile e redireciona antes de qualquer CSS
        carregar. Precisa vir depois da meta viewport e da CSP, e antes do
        primeiro <link> (BUG-069). -->
-  <script src="js/variant.js?v=2.12.28"></script>
+  <script src="js/variant.js?v=2.12.29"></script>
 
-  <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=2.12.28">
-  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=2.12.28">
-  <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png?v=2.12.28">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2.12.28">
-  <link rel="manifest" href="manifest.json?v=2.12.28">
+  <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=2.12.29">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=2.12.29">
+  <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png?v=2.12.29">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2.12.29">
+  <link rel="manifest" href="manifest.json?v=2.12.29">
 
   <title>VELOCE LABS</title>
 
@@ -36,7 +36,7 @@
        arquivos em css/fonts/ e css/webfonts/. Sem Google Fonts/cdnjs pra
        isso: só Leaflet/Chart.js continuam via CDN. O relatório PDF (#95) é
        gerado server-side com Playwright, não mais com jsPDF no cliente. -->
-  <link rel="stylesheet" href="css/font-awesome.min.css?v=2.12.28">
+  <link rel="stylesheet" href="css/font-awesome.min.css?v=2.12.29">
 
   <!-- Leaflet (mapa de rotas) -->
   <!-- Leaflet auto-hospedado (#169 etapa 2). A VERSÃO vai no nome do DIRETÓRIO,
@@ -46,12 +46,12 @@
   <link rel="stylesheet" href="js/lib/leaflet-1.9.4/leaflet.css">
 
   <!-- Estilo do projeto (cache-busted via ?v=) -->
-  <link rel="stylesheet" href="css/style.css?v=2.12.28">
-  <link rel="stylesheet" href="css/rides.css?v=2.12.28">
-  <link rel="stylesheet" href="css/routes.css?v=2.12.28">
-  <link rel="stylesheet" href="css/bikes.css?v=2.12.28">
-  <link rel="stylesheet" href="css/ferramentas.css?v=2.12.28">
-  <link rel="stylesheet" href="css/treino-ia.css?v=2.12.28">
+  <link rel="stylesheet" href="css/style.css?v=2.12.29">
+  <link rel="stylesheet" href="css/rides.css?v=2.12.29">
+  <link rel="stylesheet" href="css/routes.css?v=2.12.29">
+  <link rel="stylesheet" href="css/bikes.css?v=2.12.29">
+  <link rel="stylesheet" href="css/ferramentas.css?v=2.12.29">
+  <link rel="stylesheet" href="css/treino-ia.css?v=2.12.29">
 </head>
 <body>
 
@@ -785,17 +785,6 @@
         </div>
       </div>
 
-      <!-- #182: fileira própria, largura cheia. A fileira acima é um grid
-           `1fr 340px` com dois cards; um terceiro ali quebraria a proporção. -->
-      <div class="ins-cal-row">
-        <div class="card">
-          <div class="card-label">Gasto calórico · 12 meses
-            <button class="insight-info-btn" aria-label="Mais informações" data-info="Calorias das atividades sincronizadas do Garmin, somadas por mês. A linha é a taxa média do mês (kcal por hora em movimento): ela separa mês de muito volume de mês de muita intensidade — um mês com poucas rides pode ter a taxa mais alta. O Strava não fornece calorias, então ride que exista só lá não entra. Nenhum valor é filtrado: taxa muito acima da sua média costuma indicar erro de medição do relógio, não esforço."><i class="fa-solid fa-circle-info"></i></button>
-          </div>
-          <div class="chart-wrap" style="height:260px;"><canvas id="insCalChart"></canvas></div>
-        </div>
-      </div>
-
       <div class="ins-recs" id="ins-recs"></div>
     </div>
 
@@ -886,6 +875,22 @@
         </div>
         <div class="chart-wrap" style="height:160px;"><canvas id="trimpChart"></canvas></div>
         <div class="insight-msg" id="trimp-msg"></div>
+      </div>
+
+      <!-- #182: gasto calórico. Mora AQUI, no grid de detalhe, logo depois do
+           Intensidade/kg — a #182 o colocou em fileira própria no bloco do
+           topo. O `grid-column: span 2` precisa ficar no atributo `style`
+           inline: a regra de <=840px casa por `[style*="span 2"]`
+           (css/style.css:1850), e uma classe deixaria o card tentando duas
+           colunas num grid de uma só. -->
+      <div class="card insight-card" style="grid-column: span 2;">
+        <div class="insight-head">
+          <div class="insight-head-left">
+            <div class="card-label">Gasto calórico · 12 meses</div>
+            <button class="insight-info-btn" aria-label="Mais informações" data-info="Calorias das atividades sincronizadas do Garmin, somadas por mês. A linha é a taxa média do mês (kcal por hora em movimento): ela separa mês de muito volume de mês de muita intensidade — um mês com poucas rides pode ter a taxa mais alta. O Strava não fornece calorias, então ride que exista só lá não entra. Nenhum valor é filtrado: taxa muito acima da sua média costuma indicar erro de medição do relógio, não esforço."><i class="fa-solid fa-circle-info"></i></button>
+          </div>
+        </div>
+        <div class="chart-wrap" style="height:260px;"><canvas id="insCalChart"></canvas></div>
       </div>
 
       <!-- HRV noturno × média 7 noites (promovido de Testes · H3) -->
@@ -1684,50 +1689,50 @@
 <script src="js/lib/leaflet-1.9.4/leaflet.js"></script>
 
 <!-- App scripts (com cache-busting via ?v=) -->
-<script src="js/version.js?v=2.12.28"></script>
-<script src="js/utils.js?v=2.12.28"></script>
+<script src="js/version.js?v=2.12.29"></script>
+<script src="js/utils.js?v=2.12.29"></script>
 <!-- Núcleo de cálculo compartilhado com a UI mobile (js/core/) -->
-<script src="js/core/metrics.js?v=2.12.28"></script>
-<script src="js/core/activity-stats.js?v=2.12.28"></script>
-<script src="js/core/weight-stats.js?v=2.12.28"></script>
-<script src="js/core/fatigue.js?v=2.12.28"></script>
-<script src="js/core/records.js?v=2.12.28"></script>
-<script src="js/core/weather-rating.js?v=2.12.28"></script>
-<script src="js/core/rides-schedule.js?v=2.12.28"></script>
-<script src="js/core/training-suggestion.js?v=2.12.28"></script>
-<script src="js/core/suggestion-history.js?v=2.12.28"></script>
-<script src="js/core/performance-analysis.js?v=2.12.28"></script>
-<script src="js/core/comparative-performance.js?v=2.12.28"></script>
-<script src="js/core/session.js?v=2.12.28"></script>
-<script src="js/core/unified-activities.js?v=2.12.28"></script>
-<script src="js/core/route-viability.js?v=2.12.28"></script>
-<script src="js/router.js?v=2.12.28"></script>
-<script src="js/api.js?v=2.12.28"></script>
-<script src="js/storage.js?v=2.12.28"></script>
-<script src="js/profile.js?v=2.12.28"></script>
-<script src="js/charts.js?v=2.12.28"></script>
-<script src="js/modals.js?v=2.12.28"></script>
-<script src="js/rides.js?v=2.12.28"></script>
-<script src="js/bikes.js?v=2.12.28"></script>
-<script src="js/training-log.js?v=2.12.28"></script>
-<script src="js/backup.js?v=2.12.28"></script>
-<script src="js/gpx.js?v=2.12.28"></script>
-<script src="js/routes.js?v=2.12.28"></script>
-<script src="js/heatmap.js?v=2.12.28"></script>
-<script src="js/strava.js?v=2.12.28"></script>
-<script src="js/garmin.js?v=2.12.28"></script>
-<script src="js/activities.js?v=2.12.28"></script>
-<script src="js/insights.js?v=2.12.28"></script>
-<script src="js/proximo-treino.js?v=2.12.28"></script>
-<script src="js/performance-analysis.js?v=2.12.28"></script>
-<script src="js/comparative-performance.js?v=2.12.28"></script>
-<script src="js/weekly-training-plan.js?v=2.12.28"></script>
-<script src="js/ferramentas.js?v=2.12.28"></script>
-<script src="js/home.js?v=2.12.28"></script>
-<script src="js/notifications.js?v=2.12.28"></script>
-<script src="js/push-optin.js?v=2.12.28"></script>
-<script src="js/app.js?v=2.12.28"></script>
-<script src="js/pwa.js?v=2.12.28"></script>
+<script src="js/core/metrics.js?v=2.12.29"></script>
+<script src="js/core/activity-stats.js?v=2.12.29"></script>
+<script src="js/core/weight-stats.js?v=2.12.29"></script>
+<script src="js/core/fatigue.js?v=2.12.29"></script>
+<script src="js/core/records.js?v=2.12.29"></script>
+<script src="js/core/weather-rating.js?v=2.12.29"></script>
+<script src="js/core/rides-schedule.js?v=2.12.29"></script>
+<script src="js/core/training-suggestion.js?v=2.12.29"></script>
+<script src="js/core/suggestion-history.js?v=2.12.29"></script>
+<script src="js/core/performance-analysis.js?v=2.12.29"></script>
+<script src="js/core/comparative-performance.js?v=2.12.29"></script>
+<script src="js/core/session.js?v=2.12.29"></script>
+<script src="js/core/unified-activities.js?v=2.12.29"></script>
+<script src="js/core/route-viability.js?v=2.12.29"></script>
+<script src="js/router.js?v=2.12.29"></script>
+<script src="js/api.js?v=2.12.29"></script>
+<script src="js/storage.js?v=2.12.29"></script>
+<script src="js/profile.js?v=2.12.29"></script>
+<script src="js/charts.js?v=2.12.29"></script>
+<script src="js/modals.js?v=2.12.29"></script>
+<script src="js/rides.js?v=2.12.29"></script>
+<script src="js/bikes.js?v=2.12.29"></script>
+<script src="js/training-log.js?v=2.12.29"></script>
+<script src="js/backup.js?v=2.12.29"></script>
+<script src="js/gpx.js?v=2.12.29"></script>
+<script src="js/routes.js?v=2.12.29"></script>
+<script src="js/heatmap.js?v=2.12.29"></script>
+<script src="js/strava.js?v=2.12.29"></script>
+<script src="js/garmin.js?v=2.12.29"></script>
+<script src="js/activities.js?v=2.12.29"></script>
+<script src="js/insights.js?v=2.12.29"></script>
+<script src="js/proximo-treino.js?v=2.12.29"></script>
+<script src="js/performance-analysis.js?v=2.12.29"></script>
+<script src="js/comparative-performance.js?v=2.12.29"></script>
+<script src="js/weekly-training-plan.js?v=2.12.29"></script>
+<script src="js/ferramentas.js?v=2.12.29"></script>
+<script src="js/home.js?v=2.12.29"></script>
+<script src="js/notifications.js?v=2.12.29"></script>
+<script src="js/push-optin.js?v=2.12.29"></script>
+<script src="js/app.js?v=2.12.29"></script>
+<script src="js/pwa.js?v=2.12.29"></script>
 
 </body>
 </html>

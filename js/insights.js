@@ -986,7 +986,6 @@
     }
     renderInsLoadChart(labels, cArr, aArr, fArr);
     renderInsZoneChart();
-    renderInsCalChart();
     renderInsRecs(tsb, healthArr, activities, fcMax);
   }
 
@@ -1030,6 +1029,11 @@
       try { renderFadiga(healthArr); }                              catch (e) { console.error('[insights] 7.1', e); }
       try { renderTSS(activities, fcMax); }                         catch (e) { console.error('[insights] 7.4', e); }
       try { renderTrimpSemanal(activities, weights, fcMax); }       catch (e) { console.error('[insights] 7.3', e); }
+      // O gasto calórico mora no grid de detalhe, logo abaixo do Intensidade/kg
+      // — não no bloco do topo, onde a #182 o pôs. Por isso é chamado aqui e
+      // não de dentro de renderInsightsTop: lá, um throw no cálculo de TSB
+      // levava este gráfico com ele; nesta lista cada render falha sozinho.
+      try { renderInsCalChart(); }                                  catch (e) { console.error('[insights] cal', e); }
       try { renderSleepPct(healthArr); }                            catch (e) { console.error('[insights] sono%', e); }
       try { renderHrvMA(healthArr); }                               catch (e) { console.error('[insights] hrv-ma', e); }
       try { renderCustoMetabolico(activities); }                    catch (e) { console.error('[insights] 7.5', e); }
