@@ -819,22 +819,38 @@ function renderWeatherStrip(strip, daily) {
     days.push(day);
   }
 
-  // `_stale`/`_ageMs` vêm do proxy quando o Open-Meteo está fora e servimos a
-  // última previsão boa. Sem eles, nada muda — é a mesma filosofia do
-  // avisoProvedor (#186) e do aviso de extras (#194): silêncio = saudável.
+  // A hora exibida sai de `_fetchedAt` — quando o PROXY buscou no Open-Meteo —
+  // e não de _weatherCacheTs, que é quando ESTE cliente buscou. A diferença não
+  // é sutil: _weatherCache é variável de módulo, então todo F5 refazia a request
+  // e estampava "atualizado agora" sobre um dado de até 59 min (o cache do
+  // servidor é de 1 h). Pior, com o service worker servindo do DATA_CACHE numa
+  // queda, "agora" podia ser um dado de dias.
   //
-  // Repare que o "atualizado HH:MM" abaixo usa _weatherCacheTs, que é quando o
-  // CLIENTE buscou — não a idade do DADO. Numa queda do upstream isso diria
-  // "atualizado agora" sobre uma previsão de ontem, que é pior que não dizer
-  // nada. Por isso, quando velho, a linha é substituída.
-  const idadeTxt = daily._stale && window.Utils
-    ? Utils.fmtDuracaoCurta(Math.round(daily._ageMs / 1000))
-    : null;
-  const updatedAt = new Date(_weatherCacheTs)
+  // O fallback para _weatherCacheTs cobre só a janela da troca de versão: uma
+  // resposta antiga, sem `_fetchedAt`, ainda guardada no DATA_CACHE.
+  const buscadoEm = Date.parse(daily._fetchedAt || '') || _weatherCacheTs;
+  const idadeMs   = Date.now() - buscadoEm;
+  const idadeTxt  = window.Utils ? Utils.fmtDuracaoCurta(Math.round(idadeMs / 1000)) : null;
+  const updatedAt = new Date(buscadoEm)
     .toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  const metaHTML = idadeTxt
-    ? `<span class="rws-updated" style="color:var(--amber);"><i class="fa-solid fa-triangle-exclamation"></i> previsão de ${total} dias · dado de há ${idadeTxt} — Open-Meteo indisponível</span>`
-    : `<span class="rws-updated"><i class="fa-solid fa-circle-info"></i> previsão de ${total} dias · atualizado ${updatedAt}</span>`;
+
+  // `_stale` vem do proxy quando o Open-Meteo está fora e servimos a última
+  // previsão boa. Sem ele, nada muda — é a mesma filosofia do avisoProvedor
+  // (#186) e do aviso de extras (#194): silêncio = saudável.
+  //
+  // O segundo ramo é o que o `_stale` NÃO cobre: resposta tirada do DATA_CACHE
+  // pelo service worker. Ela era fresca quando chegou, então não traz marca
+  // nenhuma — só a idade denuncia. A folga de 30 min acima do TTL do servidor
+  // evita acusar de velho um dado que só esbarrou no limite da hora.
+  const VELHO_MS = 90 * 60 * 1000;
+  let metaHTML;
+  if (daily._stale && idadeTxt) {
+    metaHTML = `<span class="rws-updated" style="color:var(--amber);"><i class="fa-solid fa-triangle-exclamation"></i> previsão de ${total} dias · dado de há ${idadeTxt} — Open-Meteo indisponível</span>`;
+  } else if (idadeMs > VELHO_MS && idadeTxt) {
+    metaHTML = `<span class="rws-updated"><i class="fa-solid fa-circle-info"></i> previsão de ${total} dias · dado de há ${idadeTxt}</span>`;
+  } else {
+    metaHTML = `<span class="rws-updated"><i class="fa-solid fa-circle-info"></i> previsão de ${total} dias · atualizado ${updatedAt}</span>`;
+  }
   const nav = pages > 1;
 
   strip.classList.remove('hidden');

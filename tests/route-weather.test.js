@@ -72,7 +72,8 @@ test('200 do upstream responde e fica cacheado', async () => {
   const r = await get(ponto(-2.22));
   assert.equal(r.statusCode, 200);
   assert.deepEqual(r.json().time, ['2026-12-01']);
-  assert.equal(r.json()._stale, undefined, 'dado fresco não carrega marca — caminho feliz intacto');
+  assert.equal(r.json()._stale, undefined, 'dado fresco não é marcado como velho');
+  assert.ok(Date.parse(r.json()._fetchedAt), '`_fetchedAt` vai em TODA resposta, fresca inclusive');
   assert.equal(chamadas, 1);
 });
 
@@ -89,6 +90,24 @@ test('TTL de 1h: dentro da janela não toca no upstream', async () => {
   assert.equal(chamadas, 1, 'o upstream NÃO foi chamado de novo em 59 min');
 });
 
+// O CORAÇÃO da correção: num acerto de cache, `_fetchedAt` tem de ser o da
+// BUSCA, não o de agora. Enquanto a faixa de Passeios usava a hora em que o
+// CLIENTE buscou, um F5 aos 59 min dizia "atualizado agora" sobre uma previsão
+// de quase uma hora. Se alguém trocar isto por `new Date()` no caminho de
+// cache, o bug volta inteiro e só este teste percebe.
+test('acerto de cache devolve o `_fetchedAt` ORIGINAL, não o relógio de agora', async () => {
+  stubFetch('200'); chamadas = 0;
+  const primeira = (await get(ponto(-3.34))).json()._fetchedAt;
+  assert.ok(Date.parse(primeira));
+
+  avancar(45 * 60 * 1000);
+  const segunda = (await get(ponto(-3.34))).json()._fetchedAt;
+  assert.equal(chamadas, 1, 'veio do cache, como o teste anterior garante');
+  assert.equal(segunda, primeira, 'a hora é do DADO, não da request');
+  assert.ok(Date.now() - Date.parse(segunda) >= 45 * 60 * 1000,
+    'e ela deixa o cliente calcular uma idade de 45 min');
+});
+
 test('503 com cache velho → 200 marcado como stale, com idade coerente', async () => {
   stubFetch('200');
   await get(ponto(-4.44));
@@ -100,7 +119,8 @@ test('503 com cache velho → 200 marcado como stale, com idade coerente', async
   const b = r.json();
   assert.deepEqual(b.time, ['2026-12-01'], 'o dado veio inteiro');
   assert.equal(b._stale, true);
-  assert.ok(Math.abs(b._ageMs - 3 * HORA) < 60_000, `idade coerente, veio ${b._ageMs}`);
+  const idade = Date.now() - Date.parse(b._fetchedAt);
+  assert.ok(Math.abs(idade - 3 * HORA) < 60_000, `idade coerente, deu ${idade}ms`);
 });
 
 test('falha de TRANSPORTE cai no mesmo fallback do 5xx', async () => {
@@ -133,8 +153,10 @@ test('503 SEM cache nenhum → 502 (comportamento de sempre, preservado)', async
 
 test('/point?date= com stale: o dia vem inteiro e sem chave undefined', async () => {
   // A armadilha: o dia é montado com `Object.keys(daily)` indexando arrays.
-  // Se a marca de stale entrasse em `daily` ANTES desse laço, viraria
-  // `_stale = undefined[idx]` e quebraria.
+  // Se as marcas (`_stale`, `_fetchedAt`) entrassem em `daily` ANTES desse
+  // laço, viraria `_stale = undefined[idx]` e quebraria. Com o `_fetchedAt`
+  // indo em toda resposta — não só nas velhas — essa borda passou a ser
+  // exercitada em TODA chamada de /point?date=, não só nas de upstream fora.
   stubFetch('200');
   await get(ponto(-8.88, '&date=2026-12-01'));
   avancar(2 * HORA);
@@ -145,6 +167,7 @@ test('/point?date= com stale: o dia vem inteiro e sem chave undefined', async ()
   assert.equal(day.time, '2026-12-01', 'escalar, não array — é um dia só');
   assert.equal(day.weathercode, 1);
   assert.equal(day._stale, true);
+  assert.ok(Date.parse(day._fetchedAt), 'a marca de hora chegou no dia achatado');
   assert.ok(day.hourly && Array.isArray(day.hourly.time), 'o bloco horário sobreviveu');
   for (const [k, v] of Object.entries(day)) {
     assert.notEqual(v, undefined, `a chave ${k} não pode vir undefined`);
