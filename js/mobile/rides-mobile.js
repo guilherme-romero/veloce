@@ -88,6 +88,10 @@
     const el = document.getElementById('m-passeios-wx');
     if (!el) return;
     if (!_wx || !_wx.time) {
+      // Antes isto só acontecia; agora é de fato o ÚLTIMO recurso. Até a queda
+      // do Open-Meteo de 01/12/2026 o mobile caía aqui sempre que o upstream
+      // falhava, porque `loadWeather` zera `_wx` no catch — e o bloco sumia
+      // sem dizer por quê, que é pior que o desktop fazia.
       el.innerHTML = '<div class="m-empty" style="padding:14px">Previsão indisponível.</div>';
       return;
     }
@@ -117,6 +121,16 @@
           : '<span class="m-wx-causa"></span>'}
       </button>`;
     }).join('');
+
+    // Dado velho servido pelo proxy (Open-Meteo fora): a fileira continua
+    // inteira e ganha uma linha dizendo a idade. Com dado fresco não aparece
+    // nada — silêncio = saudável, como no avisoProvedor (#186).
+    if (_wx._stale && window.Utils) {
+      const idade = Utils.fmtDuracaoCurta(Math.round(_wx._ageMs / 1000));
+      el.insertAdjacentHTML('beforeend',
+        `<div class="m-micro" style="color:var(--amber);padding:6px 2px 0;width:100%;text-align:center;">`
+        + `<i class="fa-solid fa-triangle-exclamation"></i> dado de há ${esc(idade)} — Open-Meteo indisponível</div>`);
+    }
 
     el.onclick = (e) => {
       const btn = e.target.closest('[data-dia]');
