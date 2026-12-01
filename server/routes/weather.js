@@ -72,11 +72,11 @@ const STALE_MAX_MS = 24 * 60 * 60 * 1000;
 
 /* Lança só quando NÃO há nada utilizável — o caller decide o status. Evita o
    antipadrão de escrever no reply dentro de um helper (BUG-011).
-   @returns {{data: Object, ageMs: number, stale: boolean}} */
+   @returns {{data: Object, fetchedAt: string, stale: boolean}} */
 async function fetchOpenMeteo(url) {
   const hit = _cache.get(url);
   if (hit && (Date.now() - hit.ts) < CACHE_TTL_MS) {
-    return { data: hit.data, ageMs: Date.now() - hit.ts, stale: false };
+    return { data: hit.data, fetchedAt: new Date(hit.ts).toISOString(), stale: false };
   }
   let resp;
   try {
@@ -92,7 +92,8 @@ async function fetchOpenMeteo(url) {
     return _staleOuLanca(url, err);
   }
   const data = await resp.json();
-  _cache.set(url, { data, ts: Date.now() });
+  const ts = Date.now();
+  _cache.set(url, { data, ts });
   // TTL só bloqueia leitura stale, não remove — sem isto o Map só cresce
   // (processo de vida longa, o scheduler roda no mesmo processo). Poda
   // oportunista no escrever, não a cada leitura: barato e nunca deixa
@@ -104,7 +105,7 @@ async function fetchOpenMeteo(url) {
       if (Date.now() - v.ts >= STALE_MAX_MS) _cache.delete(k);
     }
   }
-  return { data, ageMs: 0, stale: false };
+  return { data, fetchedAt: new Date(ts).toISOString(), stale: false };
 }
 
 /* Fallback do upstream fora: devolve o cache velho se ele existir e ainda
@@ -112,18 +113,32 @@ async function fetchOpenMeteo(url) {
 function _staleOuLanca(url, err) {
   const hit = _cache.get(url);
   if (hit) {
-    const ageMs = Date.now() - hit.ts;
-    if (ageMs < STALE_MAX_MS) return { data: hit.data, ageMs, stale: true };
+    if ((Date.now() - hit.ts) < STALE_MAX_MS) {
+      return { data: hit.data, fetchedAt: new Date(hit.ts).toISOString(), stale: true };
+    }
   }
   throw err;
 }
 
-/* Anexa a marca de idade ao payload devolvido ao cliente — e SÓ quando velho,
-   para o caminho feliz sair byte a byte igual ao de antes. As chaves levam `_`
-   porque convivem com as colunas do Open-Meteo dentro do mesmo objeto. */
-function comIdade(payload, { ageMs, stale }) {
-  if (!stale) return payload;
-  return { ...payload, _stale: true, _ageMs: ageMs };
+/* Anexa ao payload QUANDO o dado foi buscado no Open-Meteo. As chaves levam `_`
+   porque convivem com as colunas do Open-Meteo dentro do mesmo objeto.
+
+   `_fetchedAt` é um instante ABSOLUTO e vai em toda resposta, inclusive na
+   fresca — e as duas coisas são de propósito:
+
+   - Sem ele, o cliente só tinha a hora em que ELE buscou, que é a hora do F5 e
+     não a do dado: com o cache de 1h aqui, a faixa de Passeios dizia
+     "atualizado agora" sobre uma previsão de até 59 min.
+   - Absoluto, e não um `_ageMs` relativo, porque esta resposta pode ficar
+     guardada no DATA_CACHE do service worker. Uma idade congelada no corpo
+     mentiria para sempre ("há 2h" três dias depois); um ISO continua certo,
+     porque quem pinta calcula `Date.now() - _fetchedAt` na hora.
+
+   `_stale` segue entrando só quando o upstream está fora — silêncio = saudável. */
+function comIdade(payload, { fetchedAt, stale }) {
+  return stale
+    ? { ...payload, _fetchedAt: fetchedAt, _stale: true }
+    : { ...payload, _fetchedAt: fetchedAt };
 }
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -211,7 +226,7 @@ module.exports = routes;
 
 // Previsão diária de São Paulo (mesmo payload de GET /api/weather/forecast),
 // para reuso server-side sem passar por HTTP — ex.: o digest de push (#3 F2).
-// Reaproveita o cache de 30 min do proxy. Anexado à função exportada: o
+// Reaproveita o cache de 1 h do proxy. Anexado à função exportada: o
 // fastify.register só chama `routes`, ignora propriedades extras.
 module.exports.getSpForecastDaily = async function getSpForecastDaily() {
   // Recebe o stale de propósito: no digest das 18h, um veredito de clima de

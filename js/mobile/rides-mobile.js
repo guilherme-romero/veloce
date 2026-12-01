@@ -122,14 +122,29 @@
       </button>`;
     }).join('');
 
-    // Dado velho servido pelo proxy (Open-Meteo fora): a fileira continua
-    // inteira e ganha uma linha dizendo a idade. Com dado fresco não aparece
-    // nada — silêncio = saudável, como no avisoProvedor (#186).
-    if (_wx._stale && window.Utils) {
-      const idade = Utils.fmtDuracaoCurta(Math.round(_wx._ageMs / 1000));
+    // Dado velho: a fileira continua inteira e ganha uma linha dizendo a idade.
+    // Com dado fresco não aparece nada — silêncio = saudável, como no
+    // avisoProvedor (#186).
+    //
+    // A idade vem de `_fetchedAt` (quando o PROXY buscou no Open-Meteo), não de
+    // uma idade pronta no corpo: esta resposta pode ter saído do DATA_CACHE do
+    // service worker, e um número congelado ali mentiria para sempre.
+    //
+    // Dois motivos para a linha aparecer. Com `_stale`, o proxy já sabe que o
+    // upstream está fora e diz isso. Sem `_stale` e com mais de 90 min (TTL de
+    // 1 h do servidor + folga), quem serviu foi o service worker — ninguém
+    // marcou nada, só a idade denuncia.
+    const buscadoEm = Date.parse(_wx._fetchedAt || '');
+    const idadeMs   = buscadoEm ? Date.now() - buscadoEm : 0;
+    const VELHO_MS  = 90 * 60 * 1000;
+    if (window.Utils && buscadoEm && (_wx._stale || idadeMs > VELHO_MS)) {
+      const idade = Utils.fmtDuracaoCurta(Math.round(idadeMs / 1000));
+      const cor   = _wx._stale ? 'var(--amber)' : 'var(--muted2)';
+      const sufixo = _wx._stale ? ' — Open-Meteo indisponível' : '';
       el.insertAdjacentHTML('beforeend',
-        `<div class="m-micro" style="color:var(--amber);padding:6px 2px 0;width:100%;text-align:center;">`
-        + `<i class="fa-solid fa-triangle-exclamation"></i> dado de há ${esc(idade)} — Open-Meteo indisponível</div>`);
+        `<div class="m-micro" style="color:${cor};padding:6px 2px 0;width:100%;text-align:center;">`
+        + `<i class="fa-solid ${_wx._stale ? 'fa-triangle-exclamation' : 'fa-circle-info'}"></i>`
+        + ` dado de há ${esc(idade)}${sufixo}</div>`);
     }
 
     el.onclick = (e) => {
