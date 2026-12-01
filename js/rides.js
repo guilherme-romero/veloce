@@ -819,15 +819,29 @@ function renderWeatherStrip(strip, daily) {
     days.push(day);
   }
 
+  // `_stale`/`_ageMs` vêm do proxy quando o Open-Meteo está fora e servimos a
+  // última previsão boa. Sem eles, nada muda — é a mesma filosofia do
+  // avisoProvedor (#186) e do aviso de extras (#194): silêncio = saudável.
+  //
+  // Repare que o "atualizado HH:MM" abaixo usa _weatherCacheTs, que é quando o
+  // CLIENTE buscou — não a idade do DADO. Numa queda do upstream isso diria
+  // "atualizado agora" sobre uma previsão de ontem, que é pior que não dizer
+  // nada. Por isso, quando velho, a linha é substituída.
+  const idadeTxt = daily._stale && window.Utils
+    ? Utils.fmtDuracaoCurta(Math.round(daily._ageMs / 1000))
+    : null;
   const updatedAt = new Date(_weatherCacheTs)
     .toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const metaHTML = idadeTxt
+    ? `<span class="rws-updated" style="color:var(--amber);"><i class="fa-solid fa-triangle-exclamation"></i> previsão de ${total} dias · dado de há ${idadeTxt} — Open-Meteo indisponível</span>`
+    : `<span class="rws-updated"><i class="fa-solid fa-circle-info"></i> previsão de ${total} dias · atualizado ${updatedAt}</span>`;
   const nav = pages > 1;
 
   strip.classList.remove('hidden');
   strip.innerHTML = `
     <div class="rws-header">
       <span class="rws-title"><i class="fa-solid fa-location-dot"></i> São Paulo</span>
-      <span class="rws-updated"><i class="fa-solid fa-circle-info"></i> previsão de ${total} dias · atualizado ${updatedAt}</span>
+      ${metaHTML}
     </div>
     <div class="rws-strip-row">
       ${nav ? `<button class="rws-arrow" data-pg="prev" ${_weatherPage === 0 ? 'disabled' : ''} aria-label="Dias anteriores"><i class="fa-solid fa-chevron-left"></i></button>` : ''}

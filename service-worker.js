@@ -5,7 +5,7 @@
    o CACHE_VERSION sincronizado manualmente — ele é a fonte da verdade do SW).
 ═══════════════════════════════════════════════════════════════════════ */
 
-const CACHE_VERSION = 'v2.12.29';
+const CACHE_VERSION = 'v2.12.30';
 const CACHE_NAME = `veloce-${CACHE_VERSION}`;
 
 // Cache das respostas de dados (/api/* GET). SEM versao de proposito: uma
@@ -206,10 +206,25 @@ self.addEventListener('fetch', (event) => {
     if (url.pathname.startsWith('/api/report/')) return;
     event.respondWith(
       fetch(req)
-        .then(resp => {
+        .then(async (resp) => {
           if (resp && resp.status === 200 && resp.type === 'basic') {
             const clone = resp.clone();
             caches.open(DATA_CACHE).then(c => c.put(req, clone));
+            return resp;
+          }
+          // 5xx do CLIMA conta como falha e cai pro cache. O .catch abaixo so
+          // dispara em erro de REDE, e em 01/12/2026 a queda do Open-Meteo
+          // chegou como 502 do nosso proxy — um fetch bem-sucedido. O SW tinha
+          // a previsao boa guardada e devolvia o 502 assim mesmo.
+          //
+          // Restrito a /api/weather/ de proposito: a regra geral comentada
+          // acima (nao servir dado velho com rede disponivel) continua valendo
+          // para todo o resto. Clima e a excecao defensavel porque a previsao e
+          // de 16 DIAS — horas de idade quase nao mudam o conteudo, e o
+          // servidor ja marca o payload com _stale/_ageMs para a tela avisar.
+          if (resp && resp.status >= 500 && url.pathname.startsWith('/api/weather/')) {
+            const cached = await caches.match(req, { cacheName: DATA_CACHE });
+            if (cached) return cached;
           }
           return resp;
         })

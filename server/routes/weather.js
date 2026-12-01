@@ -45,22 +45,51 @@ function buildUrl({ lat, lon, days = 16, includeHourly = false }) {
 }
 
 // Cache em módulo por URL (lat/lon já arredondados por quem chama), TTL
-// 30 min — o Open-Meteo atualiza de hora em hora, e sem isso cada F5/aba
-// nova/reabertura do PWA bate de novo no upstream pros MESMOS pontos
-// (São Paulo fixo em /forecast; rotas revisitadas em /point).
-const CACHE_TTL_MS = 30 * 60 * 1000;
+// 1 HORA — sem isso cada F5/aba nova/reabertura do PWA bate de novo no
+// upstream pros MESMOS pontos (São Paulo fixo em /forecast; rotas
+// revisitadas em /point).
+//
+// Era 30 min, metade do útil: o Open-Meteo publica DE HORA EM HORA, então a
+// segunda busca da hora trazia exatamente o mesmo payload. Os dois clientes
+// já usavam 1h (`js/rides.js:658`, `js/mobile/rides-mobile.js:31`) — o
+// servidor era o único fora de passo. Alinhar corta metade das requisições
+// ao upstream sem perder nada de frescor.
+const CACHE_TTL_MS = 60 * 60 * 1000;
 const _cache = new Map();   // url -> { data, ts }
 
-// Lança em caso de falha — o caller decide o status. Evita o antipadrão
-// de escrever no reply dentro de um helper (BUG-011).
+/* Teto do `stale-if-error`: até 24h devolvemos previsão velha quando o
+   upstream cai; além disso, o 502. O número vem do que o dado É — uma
+   previsão de 16 DIAS. Algumas horas de idade mudam pouco nela, e muito menos
+   do que não mostrar nada; um dia inteiro já é outra conversa.
+
+   Em 01/12/2026 o `/v1/forecast` do Open-Meteo passou horas em
+   `503 {"reason":"The service is overloaded"}` — medido como deles e não
+   nosso: três outros hosts da plataforma (air-quality, geocoding, archive)
+   respondiam 200 do mesmo IP, no mesmo instante. Até ali o proxy jogava fora
+   uma previsão de 31 minutos e devolvia 502, trocando dado levemente velho
+   por nada. */
+const STALE_MAX_MS = 24 * 60 * 60 * 1000;
+
+/* Lança só quando NÃO há nada utilizável — o caller decide o status. Evita o
+   antipadrão de escrever no reply dentro de um helper (BUG-011).
+   @returns {{data: Object, ageMs: number, stale: boolean}} */
 async function fetchOpenMeteo(url) {
   const hit = _cache.get(url);
-  if (hit && (Date.now() - hit.ts) < CACHE_TTL_MS) return hit.data;
-  const resp = await fetch(url);
+  if (hit && (Date.now() - hit.ts) < CACHE_TTL_MS) {
+    return { data: hit.data, ageMs: Date.now() - hit.ts, stale: false };
+  }
+  let resp;
+  try {
+    resp = await fetch(url);
+  } catch (e) {
+    // Falha de transporte (DNS, TCP, timeout) é tão "upstream fora" quanto um
+    // 5xx, e antes desta mudança escapava sem passar pelo fallback.
+    return _staleOuLanca(url, e);
+  }
   if (!resp.ok) {
     const err = new Error(`open-meteo respondeu ${resp.status}`);
     err.upstreamStatus = resp.status;
-    throw err;
+    return _staleOuLanca(url, err);
   }
   const data = await resp.json();
   _cache.set(url, { data, ts: Date.now() });
@@ -70,10 +99,31 @@ async function fetchOpenMeteo(url) {
   // acumular além de ~1 ciclo de TTL de entradas mortas.
   if (_cache.size > 200) {
     for (const [k, v] of _cache) {
-      if (Date.now() - v.ts >= CACHE_TTL_MS) _cache.delete(k);
+      // A poda respeita o TETO do stale, não o TTL: apagar aos 30 min
+      // destruiria justamente o que o `stale-if-error` serve numa queda.
+      if (Date.now() - v.ts >= STALE_MAX_MS) _cache.delete(k);
     }
   }
-  return data;
+  return { data, ageMs: 0, stale: false };
+}
+
+/* Fallback do upstream fora: devolve o cache velho se ele existir e ainda
+   estiver dentro do teto; senão relança, e aí o caller responde 502. */
+function _staleOuLanca(url, err) {
+  const hit = _cache.get(url);
+  if (hit) {
+    const ageMs = Date.now() - hit.ts;
+    if (ageMs < STALE_MAX_MS) return { data: hit.data, ageMs, stale: true };
+  }
+  throw err;
+}
+
+/* Anexa a marca de idade ao payload devolvido ao cliente — e SÓ quando velho,
+   para o caminho feliz sair byte a byte igual ao de antes. As chaves levam `_`
+   porque convivem com as colunas do Open-Meteo dentro do mesmo objeto. */
+function comIdade(payload, { ageMs, stale }) {
+  if (!stale) return payload;
+  return { ...payload, _stale: true, _ageMs: ageMs };
 }
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -84,8 +134,8 @@ async function routes(fastify) {
   // ── GET /api/weather/forecast — São Paulo (Passeios) ──────────────────
   fastify.get('/api/weather/forecast', async (req, reply) => {
     try {
-      const json = await fetchOpenMeteo(buildUrl({ lat: SP_LAT, lon: SP_LON }));
-      return json.daily;
+      const { data, ...meta } = await fetchOpenMeteo(buildUrl({ lat: SP_LAT, lon: SP_LON }));
+      return comIdade(data.daily, meta);
     } catch (err) {
       req.log.warn({ err }, 'weather proxy falhou');
       return reply.code(502).send({ error: 'Previsão indisponível' });
@@ -114,7 +164,7 @@ async function routes(fastify) {
       return reply.code(400).send({ error: 'date deve estar em YYYY-MM-DD' });
     }
     try {
-      const json = await fetchOpenMeteo(buildUrl({ lat, lon, includeHourly: !!rawDate }));
+      const { data: json, ...meta } = await fetchOpenMeteo(buildUrl({ lat, lon, includeHourly: !!rawDate }));
       const daily = json.daily;
 
       if (rawDate) {
@@ -144,10 +194,12 @@ async function routes(fastify) {
           });
           day.hourly = { time: hours, ...hourly };
         }
-        return day;
+        // comIdade vai no `day` PRONTO, nunca no `daily` antes do laço acima:
+        // ali o `for (const key of Object.keys(daily))` faria `_stale[idx]`.
+        return comIdade(day, meta);
       }
 
-      return daily;
+      return comIdade(daily, meta);
     } catch (err) {
       req.log.warn({ err }, 'weather point falhou');
       return reply.code(502).send({ error: 'Previsão indisponível' });
@@ -162,6 +214,8 @@ module.exports = routes;
 // Reaproveita o cache de 30 min do proxy. Anexado à função exportada: o
 // fastify.register só chama `routes`, ignora propriedades extras.
 module.exports.getSpForecastDaily = async function getSpForecastDaily() {
-  const json = await fetchOpenMeteo(buildUrl({ lat: SP_LAT, lon: SP_LON }));
-  return json.daily;
+  // Recebe o stale de propósito: no digest das 18h, um veredito de clima de
+  // algumas horas atrás é melhor que push sem veredito nenhum.
+  const { data } = await fetchOpenMeteo(buildUrl({ lat: SP_LAT, lon: SP_LON }));
+  return data.daily;
 };
