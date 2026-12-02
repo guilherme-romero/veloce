@@ -240,11 +240,17 @@
     wireSelector();
 
     try {
-      const [unified, zoneDist, weights] = await Promise.all([
+      // Pesagens pelo Storage seletivo (#215): o boot mobile carrega só
+      // ['profile','training-log'] (js/mobile/boot.js), então aqui a coleção
+      // PRECISA ser pedida — mas pelo `Storage.load`, que a cacheia para as
+      // outras views, e não por um `Api.get` solto que ninguém reaproveita.
+      // É o padrão de profile-mobile.js:271 e rides-mobile.js:492.
+      const [unified, zoneDist] = await Promise.all([
         activitiesPreCarregadas ? Promise.resolve(null) : window.UnifiedActivities.get(180).catch(() => ({ items: [] })),
         window.Api.get('/garmin/zone-distribution-by-activity?days=180').catch(() => ({ items: [] })),
-        window.Api.get('/weights').catch(() => []),
+        window.Storage ? Storage.load(['weights']).catch(() => []) : Promise.resolve(),
       ]);
+      const weights = window.Storage ? Storage.getWeights() : [];
       if (gen !== _gen) return;
 
       _dados = {
