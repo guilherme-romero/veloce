@@ -69,7 +69,7 @@ const POLY = '_p~iF~ps|U_ulLnnqC_mqNvxq`@';
 const iso = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); };
 
 const ATIV = Array.from({ length: 40 }, (_, i) => ({
-  id: 'a' + i, data: iso(i * 3), inicio: iso(i * 3) + 'T07:00:00',
+  id: 20000 + i, data: iso(i * 3), inicio: iso(i * 3) + 'T07:00:00',
   distanciaKm: 35 + (i % 5) * 6, tempoMovS: 4200 + (i % 4) * 600, elevacaoM: 300,
   fcMedia: 138, fcMax: 172, calorias: 900, fonte: 'garmin', tipo: 'road_biking',
   velMediaKmh: 28.4, polyline: POLY,
@@ -93,6 +93,12 @@ function rotas(ctx, registro) {
     if (p.includes('/activities/latest'))         return json({ ...ATIV[0], polyline: POLY });
     if (p.endsWith('/polyline'))                  return json({ polyline: POLY });
     if (p.endsWith('/hr-zones'))                  return json({ zones: [20, 600, 1800, 900, 120] });
+    // Lote da #212: sem este stub o card das últimas 5 recebe `[]`, não pinta
+    // mapa nem rosca, e o medidor conta MENOS requisições do que a realidade.
+    if (p.endsWith('/garmin/activities/details')) {
+      const ids = String(u.searchParams.get('ids') || '').split(',').filter(Boolean);
+      return json({ items: ids.map((id) => ({ id: Number(id), polyline: POLY, zones: [20, 600, 1800, 900, 120], cached: true })) });
+    }
     if (p.includes('/garmin/health'))             return json(SAUDE);
     if (p.includes('/garmin/zone-distribution'))  return json({ dias: 30, atividades: 9, totalSegundos: 57858, segundosPorZona: [20, 3599, 7199, 43200, 3420] });
     if (p.includes('/garmin/calorias-mensal'))    return json({ meses: 12, items: [{ mes: iso(0).slice(0, 7), atividades: 4, kcal: 3200, segundos: 18000, kcalPorHora: 640 }] });
@@ -169,7 +175,7 @@ function ok(nome, cond, detalhe = '') {
     const novas = api.slice(marca); marca = api.length;
     const fam = {};
     novas.forEach((u) => {
-      const k = u.replace(/\/a\d+\//, '/<id>/');
+      const k = u.replace(/\/\d+\//, '/<id>/');
       fam[k] = (fam[k] || 0) + 1;
     });
     const dups = Object.entries(fam).filter(([, n]) => n > 1).map(([u, n]) => `${n}× ${u}`);

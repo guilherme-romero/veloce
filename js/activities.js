@@ -339,6 +339,29 @@
     });
   }
 
+  /* ── Detalhes por atividade do Garmin, em lote (#212) ──────────────
+     `polyline` e `hr_zones` de uma atividade PASSADA não mudam, então o mapa
+     abaixo vale pela sessão inteira — não precisa de TTL nem de invalidação
+     no sync.
+
+     Ele existe por dois motivos medidos em 02/12/2026, com a seção custando 14
+     requisições: o card das últimas 5 pedia DUAS por atividade (10 no total), e
+     a mais recente tinha a polyline pedida DUAS VEZES, porque o mapa da última
+     (em `load`) e o card (em `renderLast5`) são caminhos independentes. Com o
+     mapa compartilhado, o segundo caminho não repete o que o primeiro já trouxe. */
+  const _detalhes = new Map();   // id (string) -> { polyline, zones }
+
+  async function detalhesGarmin(ids) {
+    const faltam = [...new Set(ids.map(String))].filter((id) => !_detalhes.has(id));
+    if (!faltam.length) return;
+    try {
+      const r = await window.Api.get(`/garmin/activities/details?ids=${faltam.join(',')}`);
+      (r?.items || []).forEach((it) => _detalhes.set(String(it.id), it));
+    } catch (err) {
+      console.warn('[atividades] detalhes em lote falharam', err);
+    }
+  }
+
   async function load() {
     const empty   = $('activities-empty');
     const content = $('activities-content');
@@ -369,11 +392,13 @@
       // (antes só buscava p/ Strava, então o mapa sumia quando a atividade mais
       // recente vinha do Garmin, que vence a deduplicação).
       try {
-        const endpoint = last.fonte === 'garmin'
-          ? `/garmin/activity/${last.id}/polyline`
-          : `/strava/activity/${last.id}`;
-        const detail = await window.Api.get(endpoint);
-        last.polyline = detail?.polyline;
+        if (last.fonte === 'garmin') {
+          await detalhesGarmin([last.id]);
+          last.polyline = _detalhes.get(String(last.id))?.polyline;
+        } else {
+          const detail = await window.Api.get(`/strava/activity/${last.id}`);
+          last.polyline = detail?.polyline;
+        }
       } catch (_) {}
 
       // Estes não filtram por ano (dados recentes): última atividade, semana
@@ -784,49 +809,54 @@
         </div>`;
     }).join('');
 
-    // Carrega distribuição de zonas de FC (Garmin) — lazy + cache no backend
-    top5.forEach((a, i) => {
-      if (a.fonte !== 'garmin' || !a.fcMedia) return;
-      const zEl = document.getElementById(`last5-zones-${i}`);
-      if (!zEl) return;
-      window.Api.get(`/garmin/activity/${a.id}/hr-zones`).then(res => {
-        if (myToken !== _last5Token || !zEl.isConnected) return;
-        zEl.innerHTML = renderZonePie(res && res.zones);
-      }).catch(err => {
-        if (myToken !== _last5Token) return;
-        console.warn('[last5] hr-zones failed', a.id, err);
+    /* Pinta o mini-mapa de uma das 5 a partir da polyline codificada. */
+    const pintarMapa = (a, i, enc) => {
+      const mapEl = document.getElementById(`last5-map-${i}`);
+      if (!mapEl || !window.L) return;
+      if (myToken !== _last5Token || !mapEl.isConnected) return;
+      if (!enc) { mapEl.classList.add('no-map'); return; }
+      const pts = decodePolyline(enc);
+      if (!pts.length) { mapEl.classList.add('no-map'); return; }
+      const map = L.map(mapEl, {
+        zoomControl: false, attributionControl: false,
+        dragging: false, scrollWheelZoom: false, doubleClickZoom: false,
+      });
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(map);
+      const color = a.fonte === 'garmin' ? '#007cc3' : '#fc4c02';
+      const line = L.polyline(pts, { color, weight: 3 }).addTo(map);
+      const bounds = line.getBounds();
+      map.fitBounds(bounds, { padding: [8, 8] });
+      _last5Maps.set(`${a.fonte}:${a.id}`, { map, bounds });
+    };
+
+    /* UMA requisição para zonas + polylines das atividades Garmin do página
+       (#212). Antes eram duas por atividade — 10 de 14 requisições da seção.
+       O `detalhesGarmin` pede só os ids que ainda não estão no mapa, então a
+       atividade mais recente, já buscada no `load`, não é pedida de novo. */
+    const idsGarmin = top5.filter((a) => a.fonte === 'garmin').map((a) => a.id);
+    detalhesGarmin(idsGarmin).then(() => {
+      if (myToken !== _last5Token) return;
+      top5.forEach((a, i) => {
+        if (a.fonte !== 'garmin') return;
+        const det = _detalhes.get(String(a.id));
+        if (a.fcMedia) {
+          const zEl = document.getElementById(`last5-zones-${i}`);
+          if (zEl && zEl.isConnected) zEl.innerHTML = renderZonePie(det && det.zones);
+        }
+        pintarMapa(a, i, det && det.polyline);
       });
     });
 
-    // Carrega polyline assíncrona para cada um dos 5
+    // Strava segue por atividade: endpoint próprio, e são poucas no histórico.
     top5.forEach((a, i) => {
-      const mapEl = document.getElementById(`last5-map-${i}`);
-      if (!mapEl || !window.L) return;
-      const endpoint = a.fonte === 'garmin'
-        ? `/garmin/activity/${a.id}/polyline`
-        : `/strava/activity/${a.id}`;
-      window.Api.get(endpoint).then(res => {
-        // Render mais novo já rodou ou nó saiu do DOM → descarta
-        if (myToken !== _last5Token || !mapEl.isConnected) return;
-        const enc = res?.polyline;
-        if (!enc) { mapEl.classList.add('no-map'); return; }
-        const pts = decodePolyline(enc);
-        if (!pts.length) { mapEl.classList.add('no-map'); return; }
-        const map = L.map(mapEl, {
-          zoomControl: false, attributionControl: false,
-          dragging: false, scrollWheelZoom: false, doubleClickZoom: false,
+      if (a.fonte === 'garmin') return;
+      window.Api.get(`/strava/activity/${a.id}`)
+        .then((res) => pintarMapa(a, i, res?.polyline))
+        .catch((err) => {
+          if (myToken !== _last5Token) return;
+          console.warn('[last5] polyline Strava falhou', a.id, err);
+          document.getElementById(`last5-map-${i}`)?.classList.add('no-map');
         });
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(map);
-        const color = a.fonte === 'garmin' ? '#007cc3' : '#fc4c02';
-        const line = L.polyline(pts, { color, weight: 3 }).addTo(map);
-        const bounds = line.getBounds();
-        map.fitBounds(bounds, { padding: [8, 8] });
-        _last5Maps.set(`${a.fonte}:${a.id}`, { map, bounds });
-      }).catch(err => {
-        if (myToken !== _last5Token) return;
-        console.warn('[last5] polyline failed', a.id, err);
-        mapEl.classList.add('no-map');
-      });
     });
 
     // Paginação
