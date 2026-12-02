@@ -309,6 +309,67 @@ async function routes(fastify) {
     }
   });
 
+  /* ── GET /api/garmin/activities/details?ids=1,2,3 ──────────────────
+     Lote de polyline + zonas de FC (#212). O card das últimas 5 atividades
+     fazia DUAS chamadas por atividade — 11 das 14 requisições da seção
+     Histórico, medido em 02/12/2026 —, e a mais recente tinha a polyline
+     pedida DUAS vezes, porque `renderLast5` e o mapa da última são caminhos
+     independentes.
+
+     Mesma semântica das rotas unitárias abaixo, que seguem existindo: lê do
+     banco; o que faltar busca na Garmin e cacheia. A busca do que falta é
+     PARALELA (Promise.all) para não trocar 10 idas de rede por uma resposta
+     serializada — o ganho tem de ser de round-trips, não de latência.
+
+     Teto de 20 ids: é chamada de usuário, não de scheduler, mas um `ids=` longo
+     viraria 2×N chamadas à Garmin numa request só. O cliente pede 5. */
+  const DETALHES_MAX_IDS = 20;
+
+  fastify.get('/api/garmin/activities/details', async (req, reply) => {
+    const brutos = String(req.query?.ids || '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (!brutos.length) return reply.code(400).send({ error: 'ids obrigatorio' });
+    if (brutos.length > DETALHES_MAX_IDS) {
+      return reply.code(400).send({ error: `no maximo ${DETALHES_MAX_IDS} ids por chamada` });
+    }
+    const ids = [...new Set(brutos.map((x) => parseInt(x, 10)))];
+    if (ids.some((n) => !Number.isInteger(n))) {
+      return reply.code(400).send({ error: 'id invalido' });
+    }
+
+    const sel = fastify.db.prepare('SELECT id_garmin, polyline, hr_zones FROM garmin_activities WHERE id_garmin = ?');
+    const updPoly  = fastify.db.prepare('UPDATE garmin_activities SET polyline = ? WHERE id_garmin = ?');
+    const updZonas = fastify.db.prepare('UPDATE garmin_activities SET hr_zones = ? WHERE id_garmin = ?');
+
+    const items = await Promise.all(ids.map(async (id) => {
+      const row = sel.get(id);
+      if (!row) return { id, polyline: null, zones: [], error: 'not_found' };
+
+      let polyline = row.polyline || null;
+      let zones = null;
+      if (row.hr_zones != null) {
+        try { zones = JSON.parse(row.hr_zones); } catch (_) { zones = null; }
+      }
+      const faltaPoly  = !polyline;
+      const faltaZonas = zones === null;
+      if (!faltaPoly && !faltaZonas) return { id, polyline, zones, cached: true };
+
+      // Uma atividade sem dado no banco custa até 2 chamadas à Garmin; as de
+      // atividades diferentes correm em paralelo pelo Promise.all de fora.
+      await Promise.all([
+        faltaPoly ? garmin.getActivityPolyline(id)
+          .then((p) => { if (p) { polyline = p; updPoly.run(p, id); } })
+          .catch((err) => req.log.warn({ err, id }, 'garmin polyline em lote falhou')) : null,
+        faltaZonas ? garmin.getActivityHrZones(id)
+          // Cacheia até vazio, para não repetir a ida à Garmin (igual à rota unitária).
+          .then((z) => { zones = z || []; updZonas.run(JSON.stringify(zones), id); })
+          .catch((err) => { req.log.warn({ err, id }, 'garmin hr-zones em lote falhou'); zones = []; }) : null,
+      ]);
+      return { id, polyline, zones: zones || [], cached: false };
+    }));
+
+    return { items };
+  });
+
   // ── GET /api/garmin/activity/:id/hr-zones ────────────────────────
   // Distribuição de tempo por zona de FC (lazy fetch + cache em hr_zones).
   fastify.get('/api/garmin/activity/:id/hr-zones', async (req, reply) => {
