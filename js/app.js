@@ -696,19 +696,19 @@ async function boot() {
   // 6. Routes.init
   await safe('Routes.init()', () => Routes && Routes.init && Routes.init());
 
-  // 6.5 Strava — carrega status (fire-and-forget; nao bloqueia boot)
-  await safe('Strava.load()', () => window.Strava && window.Strava.load && window.Strava.load());
+  /* 6.5 Seções que NÃO são a landing carregam na entrada, não aqui (v2.12.32).
+     Antes o boot enfileirava Strava → Garmin → Atividades → Insights, cada um
+     com `await`, e o comentário do passo dizia "fire-and-forget; nao bloqueia
+     boot" enquanto o código bloqueava. Medido em 01/12/2026: abrir o app em
+     Início custava 39 requisições em ondas seriais — 22 delas de seções que o
+     usuário podia nunca abrir, incluindo hr-zones e polyline por atividade.
 
-  // 6.55 Garmin — carrega status
-  await safe('Garmin.load()', () => window.Garmin && window.Garmin.load && window.Garmin.load());
+     Quem chama agora é o js/router.js, com cache de 5 min por seção
+     (js/core/data-cache.js), então entrar e voltar não repete a carga.
+     `renderAll()` abaixo depende só do Storage — conferido: perfil, pesagens,
+     passeios, training-log e rotas, nada de Atividades ou Insights. */
 
-  // 6.6 Activities dashboard
-  await safe('Activities.load()', () => window.Activities && window.Activities.load && window.Activities.load());
-
-  // 6.7 Insights (Fase 7) — relatórios derivados dos dados Garmin
-  await safe('Insights.load()', () => window.Insights && window.Insights.load && window.Insights.load());
-
-  // 6.8 Home (Fase 8.2) — landing page com resumo executivo
+  // 6.8 Home (Fase 8.2) — landing page: esta FICA, é a tela que abre.
   await safe('Home.load()', () => window.Home && window.Home.load && window.Home.load());
 
   // 7. Render global

@@ -77,8 +77,16 @@ function showAnalysis(route) {
   document.getElementById('stat-desnivel-neg').textContent = route.stats.desnivelNeg + ' m';
   document.getElementById('stat-alt-max')    .textContent = route.stats.altMax + ' m';
 
-  initOrUpdateMap(route.waypoints);
-  renderElevationChart(route.waypoints);
+  // Leaflet e Chart.js sob demanda (v2.12.32) — Rotas é a única seção que usa
+  // os dois, e ninguém mais paga por eles na abertura do app.
+  Promise.all([
+    window.LazyLib ? window.LazyLib.leaflet() : Promise.resolve(),
+    window.LazyLib ? window.LazyLib.chart()   : Promise.resolve(),
+  ]).catch((e) => console.warn('[rotas] bibliotecas', e))
+    .then(() => {
+      initOrUpdateMap(route.waypoints);
+      renderElevationChart(route.waypoints);
+    });
   renderViability(route);
 }
 

@@ -84,8 +84,8 @@ function initRides() {
   document.getElementById('rides-month-grid')?.addEventListener('click', handleMonthGridClick);
   document.getElementById('rides-list-grid') ?.addEventListener('click', handleListGridClick);
 
-  // Pré-carrega clima no boot (dados ficam em cache 30 min; a faixa só
-  // fica visível quando a seção é mostrada via loadWeather/showSection).
+  // Pré-carrega clima no boot (cache de 1 h; a faixa só fica visível quando a
+  // seção é mostrada via loadWeather/showSection).
   fetchRidesWeather();
   // Pré-carrega atividades sincronizadas p/ os badges do calendário.
   fetchRidesActivities();
@@ -748,13 +748,32 @@ function ridesEsforco(day) {
 // Avaliação de ciclismo para uma data (usada pelo sino de Notificações).
 // Reusa o cache de previsão + buildWeatherDay + ridesEsforco; busca a previsão
 // se o cache estiver frio. Devolve { label, color, alert, tMax, chuva } ou null.
+/* Uma única porta para a previsão, com a promessa memoizada em
+   js/core/data-cache.js. Antes cada chamador tinha o seu caminho e conferia
+   `_weatherCacheTs` — que só é gravado QUANDO A RESPOSTA CHEGA. Resultado
+   medido no boot de 01/12/2026: `Rides.init()` e o sino (via dayRating)
+   partiam juntos e buscavam a MESMA previsão duas vezes. O DataCache guarda a
+   promessa, então chamadas concorrentes coalescem numa ida só — é o que o
+   mobile já fazia com MShell.cached('passeios-weather', …). */
+async function buscarPrevisao() {
+  if (!window.Api) return null;
+  const buscar = async () => {
+    const daily = await window.Api.get('/weather/forecast');
+    if (!daily || !daily.time) throw new Error('Resposta inválida');
+    return daily;
+  };
+  const daily = window.DataCache
+    ? await window.DataCache.cached('passeios-weather', WEATHER_TTL_MS, buscar)
+    : await buscar();
+  _weatherCache   = daily;
+  _weatherCacheTs = Date.now();
+  return daily;
+}
+
 async function dayRating(dateISO) {
   if (!window.Api) return null;
   if (!_weatherCache || (Date.now() - _weatherCacheTs) >= WEATHER_TTL_MS) {
-    try {
-      const daily = await window.Api.get('/weather/forecast');
-      if (daily && daily.time) { _weatherCache = daily; _weatherCacheTs = Date.now(); }
-    } catch (_) { /* mantém cache anterior, se houver */ }
+    try { await buscarPrevisao(); } catch (_) { /* mantém cache anterior, se houver */ }
   }
   const daily = _weatherCache;
   if (!daily || !daily.time) return null;
@@ -780,11 +799,9 @@ async function fetchRidesWeather() {
 
   try {
     // Proxy via backend — evita CORS/CSP do browser ao chamar Open-Meteo
-    const daily = await window.Api.get('/weather/forecast');
+    const daily = await buscarPrevisao();
     if (!daily || !daily.time) throw new Error('Resposta inválida');
 
-    _weatherCache   = daily;
-    _weatherCacheTs = Date.now();
     _weatherPage    = 0;
     renderWeatherStrip(strip, _weatherCache);
     // Símbolos de previsão no calendário (dias dentro da janela disponível)

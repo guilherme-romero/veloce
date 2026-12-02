@@ -861,6 +861,12 @@
 
   // Expor o trigger principal
   async function loadAndRender() {
+    // Chart.js (3 gráficos) e Leaflet (mapa da última + até 5 das recentes)
+    // sob demanda — v2.12.32. Em paralelo: são independentes.
+    await Promise.all([
+      window.LazyLib?.chart().catch((e) => console.warn('[atividades] Chart.js', e)),
+      window.LazyLib?.leaflet().catch((e) => console.warn('[atividades] Leaflet', e)),
+    ]);
     await load();
     renderReview();
   }

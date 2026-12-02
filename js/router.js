@@ -61,6 +61,27 @@
   }
 
   // Esconde todas as seções, mostra só a do route
+  /* ── Carga de seção com cache de 5 min ────────────────────────────
+     Até a v2.12.31 cada entrada numa seção refazia TODA a carga de rede, e o
+     boot ainda carregava Atividades/Insights/Conexões por antecipação: medido
+     em 01/12/2026, abrir o app em Início custava 39 requisições, e cada
+     reentrada em Insights outras 7.
+
+     É o mesmo defeito que o mobile corrigiu na BUG-073/BUG-074; a
+     implementação agora é compartilhada (js/core/data-cache.js). Cachear o
+     load INTEIRO — rede + render — é seguro porque a seção é uma <section>
+     que continua no DOM quando sai de vista: com dado igual, o render anterior
+     ainda está correto na tela. É o padrão que o bikes-mobile já usa.
+
+     ⚠️ Quem sincroniza invalida (js/garmin.js, js/strava.js, js/home.js),
+     senão o usuário sincroniza e segue vendo o de antes. */
+  function carregarSecao(chave, fn) {
+    if (!window.DataCache) return Promise.resolve(fn());
+    return window.DataCache
+      .cached(`secao:${chave}`, window.DataCache.TTL_DADOS, async () => { await fn(); return true; })
+      .catch((e) => console.error(`[router] carga da seção ${chave}:`, e));
+  }
+
   function showSection(route) {
     if (!route) return;
     ROUTES.forEach(r => {
@@ -92,18 +113,42 @@
     window.scrollTo({ top: 0, behavior: 'auto' });
 
     // Callbacks de entrada por seção
+
+    /* Perfil: o Chart.js e o Charts.init() saíram do boot (v2.12.32). O init
+       cria a estrutura vazia dos dois gráficos (peso e intensidade) e o
+       renderAll preenche — primeiro a projeção no ritmo atual, depois a
+       potencial, pelo renderWeightAnalysis. É a mesma sequência que o boot
+       fazia, só que paga por quem abre a seção. */
+    if (route.section === 'profile' && window.Charts?.init) {
+      carregarSecao('perfil-charts', async () => {
+        await window.LazyLib?.chart();
+        window.Charts.init();
+        window.renderAll?.();
+      });
+    }
+
     if (route.section === 'rides' && window.Rides?.loadWeather) {
       window.Rides.loadWeather();
     }
     if (route.section === 'bikes' && window.Bikes?.load) {
-      window.Bikes.load();
+      carregarSecao('bikes', () => window.Bikes.load());
     }
-    if (route.section === 'activities' && window.Activities?.refreshMaps) {
-      // Leaflet criado em seção display:none renderiza com 0x0; refresh ao entrar.
-      setTimeout(() => window.Activities.refreshMaps(), 60);
+    // Atividades saiu do boot na v2.12.32: as 11 requisições dela (incluindo
+    // hr-zones e polyline por atividade das últimas 5) eram pagas por quem
+    // abria o app em Início e nunca vinha para cá.
+    if (route.section === 'activities' && window.Activities?.load) {
+      carregarSecao('atividades', () => window.Activities.load())
+        // Leaflet criado em seção display:none renderiza com 0x0; refresh ao entrar.
+        .then(() => setTimeout(() => window.Activities.refreshMaps?.(), 60));
     }
     if (route.section === 'insights' && window.Insights?.load) {
-      window.Insights.load();
+      carregarSecao('insights', () => window.Insights.load());
+    }
+
+    // Conexões: o status dos dois provedores também saiu do boot.
+    if (route.section === 'integrations') {
+      if (window.Garmin?.load) carregarSecao('garmin-status', () => window.Garmin.load());
+      if (window.Strava?.load) carregarSecao('strava-status', () => window.Strava.load());
     }
     if (route.section === 'proximo-treino' && window.ProximoTreino?.load) {
       window.ProximoTreino.load();

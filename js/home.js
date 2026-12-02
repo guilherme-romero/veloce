@@ -27,11 +27,12 @@
     } catch { return iso; }
   }
 
+  /* Delega no canônico da #188 (Utils.fmtDuracaoCurta). O carry desta cópia
+     estava certo, mas ela truncava o sub-minuto ("0min" para 59s) — o `<1min`
+     do canônico é a melhoria que a #188 introduziu e que não havia chegado
+     aqui. Formato idêntico no resto. */
   function fmtDuracao(s) {
-    if (!s || !isFinite(s)) return '—';
-    const h = Math.floor(s / 3600);
-    const m = Math.floor((s % 3600) / 60);
-    return h > 0 ? h + 'h' + String(m).padStart(2, '0') : m + 'min';
+    return window.Utils ? Utils.fmtDuracaoCurta(s) : '—';
   }
 
   function fmtDateHora(iso) {
@@ -253,7 +254,11 @@
     const failed = results.filter(r => r.status === 'rejected').length;
     if (failed && window.toast) window.toast('Sincronização concluída com erros em ' + failed + ' serviço(s).', { kind: 'error' });
 
-    // Atualiza KPIs/atividades da Home após o sync
+    // Atualiza KPIs/atividades da Home após o sync. Invalidar primeiro: o
+    // sync acabou de mudar dado, e tanto o cache de seção quanto o das
+    // atividades unificadas serviriam o de antes (padrão do home-mobile.js).
+    try { window.DataCache?.invalidate(); } catch (_) {}
+    try { window.UnifiedActivities?.invalidate(); } catch (_) {}
     try { load(); } catch (_) {}
     if (btn) { btn.disabled = false; btn.innerHTML = original; }
   }

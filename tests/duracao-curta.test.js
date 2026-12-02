@@ -127,3 +127,45 @@ test('os totais por zona medidos em produção saem legíveis', () => {
   const reais = [[6120, '1h42'], [23100, '6h25'], [43020, '11h57'], [43200, '12h00'], [16380, '4h33']];
   for (const [seg, esperado] of reais) assert.equal(f(seg), esperado, `${seg}s`);
 });
+
+/* ── Ninguém reimplementa a conta (v2.12.32) ──────────────────────────
+   Em 01/12/2026 a varredura achou DUAS cópias vivas da formatação de
+   duração: `MShell.fmtDuracao` (js/mobile/shell.js) e `fmtDuracao`
+   (js/home.js). A do mobile tinha o MESMO carry quebrado que esta função
+   corrigiu — 3599s saía "60MIN" e 7199s saía "1H60" no Início e nas
+   Atividades do celular.
+
+   Que a divergência era conhecida já estava escrito num comentário de
+   js/mobile/insights-mobile.js, que escolhia o Utils de propósito. Ou seja:
+   saber não bastou. Esta asserção é estática porque o defeito é de
+   DUPLICAÇÃO, e duplicação não aparece testando a função certa. */
+
+const fs   = require('node:fs');
+const path = require('node:path');
+
+test('as cópias de fmtDuracao delegam no canônico, sem refazer a conta', () => {
+  const alvos = ['js/mobile/shell.js', 'js/home.js'];
+  for (const rel of alvos) {
+    const src = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+    const m = src.match(/function fmtDuracao\s*\([^)]*\)\s*\{([\s\S]*?)\n  \}/);
+    assert.ok(m, `${rel}: função fmtDuracao não encontrada`);
+    const corpo = m[1];
+    assert.ok(/fmtDuracaoCurta/.test(corpo),
+      `${rel}: fmtDuracao tem de delegar em Utils.fmtDuracaoCurta`);
+    assert.ok(!/Math\.(round|floor)\s*\(/.test(corpo),
+      `${rel}: fmtDuracao voltou a fazer a conta de minuto à mão — é a terceira cópia`);
+  }
+});
+
+test('o invólucro maiúsculo do mobile preserva as bordas do canônico', () => {
+  // MShell.fmtDuracao devolve Utils.fmtDuracaoCurta(s).toUpperCase(). O
+  // maiúsculo vem da string e não do CSS (`.m-num` não tem text-transform),
+  // então o invólucro é parte do contrato visual — e não pode comer o travessão.
+  const up = (s) => { const t = f(s); return t === '—' ? t : t.toUpperCase(); };
+  assert.equal(up(3599), '1H00');   // era "60MIN"
+  assert.equal(up(7199), '2H00');   // era "1H60"
+  assert.equal(up(20),   '<1MIN');  // era "0MIN"
+  assert.equal(up(3420), '57MIN');
+  assert.equal(up(null), '—',       'travessão não vira "—".toUpperCase() estranho');
+  assert.equal(up(-5),   '—');
+});

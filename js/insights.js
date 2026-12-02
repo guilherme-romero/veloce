@@ -997,6 +997,10 @@
     const content = $('insights-content');
     if (!empty || !content) return;
 
+    // Chart.js sob demanda (v2.12.32): são 8 gráficos nesta seção, e quem abre
+    // o app em Início não pagava mais o parse de 196 KB por eles.
+    try { await window.LazyLib?.chart(); } catch (e) { console.warn('[insights] Chart.js', e); }
+
     try {
       const [unified, health, readiness, prs, scores, vo2max, weeklyRec] = await Promise.all([
         window.UnifiedActivities.get(180).catch(() => ({ items: [] })),
