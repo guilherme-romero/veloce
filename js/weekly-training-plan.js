@@ -23,17 +23,21 @@
   const $ = (id) => document.getElementById(id);
   const esc = window.esc || ((s) => String(s ?? ''));
 
-  const DIAS_SEMANA = ['segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'domingo'];
-  const DOW_LABEL = { segunda: 'SEG', terca: 'TER', quarta: 'QUA', quinta: 'QUI', sexta: 'SEX', sabado: 'SÁB', domingo: 'DOM' };
-  const DIA_FULL = { segunda: 'Segunda', terca: 'Terça', quarta: 'Quarta', quinta: 'Quinta', sexta: 'Sexta', sabado: 'Sábado', domingo: 'Domingo' };
-  const LABEL_TIPO = { resistencia: 'Resistência', intervalado: 'Intervalado', longao: 'Longão', descanso: 'Descanso' };
+  /* Constantes e regras puras do plano MUDARAM para js/core/treino-plano.js
+     na #208 — eram oito constantes e quatro funções duplicadas byte a byte
+     entre esta tela e a gêmea. Os aliases mantêm os usos sem toque. */
+  const TP = window.TreinoPlano;
+  const DIAS_SEMANA = TP.DIAS_SEMANA;
+  const DOW_LABEL = TP.DOW_LABEL;
+  const DIA_FULL = TP.DIA_FULL;
+  const LABEL_TIPO = TP.LABEL_TIPO;
 
   // z1..z6 → mesmos tokens CSS de window.FC_ZONES (js/utils.js).
-  const ZONA_VAR = { z1: '--blue', z2: '--yellow', z3: '--green', z4: '--red', z5: '--purple', z6: '--pink' };
+  const ZONA_VAR = TP.ZONA_VAR;
   // Resumo semanal: granularidade grossa, mesma de js/comparative-performance.js.
-  const CATEGORIA_LABELS = ['Resistência', 'Limiar lático', 'Esforço máximo'];
-  const CATEGORIA_CORES = ['var(--blue)', 'var(--amber)', 'var(--red)'];
-  const ZONA_CATEGORIA = { z1: 0, z2: 0, z3: 1, z4: 1, z5: 2, z6: 2 };
+  const CATEGORIA_LABELS = TP.CATEGORIA_LABELS;
+  const CATEGORIA_CORES = TP.CATEGORIA_CORES;
+  const ZONA_CATEGORIA = TP.ZONA_CATEGORIA;
 
   function corZonaVar(zona) { return ZONA_VAR[zona] || '--muted'; }
   function fmtData(iso) {
@@ -61,31 +65,13 @@
   let _selIdx = 0;     // índice 0=segunda..6=domingo
   let _hoje = null;
 
-  function diasOrdenados() {
-    const porDia = {};
-    (_dados.dias || []).forEach((d) => { porDia[d.dia] = d; });
-    return DIAS_SEMANA.map((slug) => porDia[slug]).filter(Boolean);
-  }
+  const diasOrdenados = () => TP.diasOrdenados(_dados.dias);
 
-  function proximoTreinoIdx(dias, i) {
-    for (let k = 1; k <= 7; k++) {
-      const j = (i + k) % 7;
-      if (!dias[j].descanso) return j;
-    }
-    return i;
-  }
+  const proximoTreinoIdx = (dias, i) => TP.proximoTreinoIdx(dias, i);
 
   // Cor de destaque do dia: longão sempre lime (acento, igual ao handoff);
   // descanso sempre muted; demais tipos = cor da zona com mais minutos.
-  function tipoCorVar(dia) {
-    if (dia.descanso) return '--muted';
-    if (dia.tipo === 'longao') return '--lime';
-    const porZona = {};
-    (dia.blocos || []).forEach((b) => { porZona[b.zona] = (porZona[b.zona] || 0) + b.min; });
-    let zonaDom = null, max = -1;
-    for (const z in porZona) if (porZona[z] > max) { max = porZona[z]; zonaDom = z; }
-    return zonaDom ? ZONA_VAR[zonaDom] : '--blue';
-  }
+  const tipoCorVar = (dia) => TP.tipoCorVar(dia);
 
   function blocosHTML(blocos) {
     return (blocos || []).map((b) => {
@@ -313,11 +299,7 @@
   }
 
   // ── Intake + geração (perfil, insumos, POST) ────────────────────────────
-  function perfilCompleto(u) {
-    return Array.isArray(u.objetivosPrioridade) && u.objetivosPrioridade.length > 0
-      && Array.isArray(u.diasDisponiveis) && u.diasDisponiveis.length > 0
-      && !!u.duracaoSessaoMin && !!u.diaLongao && !!u.nivelExperiencia;
-  }
+  const perfilCompleto = (u) => TP.perfilCompleto(u);
 
   // Insumos 100% calculados no frontend — a IA nunca recebe dados brutos pra
   // recalcular (ADR-0002/0004, mesma regra da Análise de Performance).

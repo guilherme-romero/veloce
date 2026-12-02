@@ -36,28 +36,13 @@
 
   /* ── Helpers ─────────────────────────────────────────────────────── */
 
-  function clampWeeks(v) {
-    const n = parseInt(v, 10);
-    return Math.max(1, Math.min(52, isFinite(n) ? n : 1));
-  }
+  // Em js/core/rides-schedule.js desde a #208 (eram cópias byte a byte das do
+  // desktop). Aliases para não tocar nos usos.
+  const clampWeeks = (v) => RidesSchedule.clampWeeks(v);
 
-  function weeklyDates(baseISO, n) {
-    const base = new Date(baseISO + 'T12:00:00');
-    if (isNaN(base.getTime())) return [];
-    const out = [];
-    for (let k = 1; k <= clampWeeks(n); k++) {
-      const d = new Date(base);
-      d.setDate(d.getDate() + 7 * k);
-      out.push(d.toISOString().slice(0, 10));
-    }
-    return out;
-  }
+  const weeklyDates = (baseISO, n) => RidesSchedule.weeklyDates(baseISO, n);
 
-  function fmtDayMonth(iso) {
-    const d = new Date(iso + 'T12:00:00');
-    return isNaN(d.getTime()) ? iso
-      : `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
-  }
+  const fmtDayMonth = (iso) => RidesSchedule.fmtDayMonth(iso);
 
   function computeEstimate(distKm, elevM, dificuldade) {
     if (!distKm || distKm <= 0) return '';
