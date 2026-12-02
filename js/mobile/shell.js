@@ -101,10 +101,17 @@
     const mm = String(d.getMinutes()).padStart(2, '0');
     return `${fmtDate(iso)} · ${hh}:${mm}`;
   }
+  /* Delega no canônico da #188 (Utils.fmtDuracaoCurta) — esta cópia tinha o
+     MESMO carry quebrado que a #188 corrigiu nas roscas de zona de FC: com
+     `Math.round` no minuto, 3599s virava "60MIN" e 7199s virava "1H60". Que a
+     divergência era conhecida já estava escrito em insights-mobile.js, que
+     escolhia o Utils de propósito; o que faltava era matar a cópia.
+
+     O maiúsculo vem da STRING e não do CSS (`.m-num` não tem text-transform),
+     então o `.toUpperCase()` é o que mantém a tipografia do mobile. */
   function fmtDuracao(s) {
-    if (!s || !isFinite(s)) return '—';
-    const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
-    return h ? `${h}H${String(m).padStart(2, '0')}` : `${m}MIN`;
+    const t = window.Utils ? Utils.fmtDuracaoCurta(s) : '—';
+    return t === '—' ? t : t.toUpperCase();
   }
   function fmtNum(v, casas = 0) {
     if (v == null || !isFinite(v)) return '—';
@@ -122,22 +129,15 @@
   // tag <script> síncrona, porque Home (sem gráfico) pagava esse parse+eval
   // no boot sem usar (achado #14). Memoiza a promessa: a 1ª tela com
   // gráfico injeta a tag, as próximas reaproveitam o mesmo load.
-  let _chartPromise = null;
   function ensureChart() {
-    if (window.Chart) return Promise.resolve();
-    if (_chartPromise) return _chartPromise;
-    _chartPromise = new Promise((resolve, reject) => {
-      const s = document.createElement('script');
-      // #169: local, não CDN. A carga TARDIA continua de propósito — o arquivo
-      // já está no cache do service worker, então não se economiza download,
-      // mas se economiza parse e execução de 196 KB em tela sem gráfico, que é
-      // o custo que se sente no celular.
-      s.src = 'js/lib/chart-4.4.0.umd.min.js';
-      s.onload = resolve;
-      s.onerror = () => { _chartPromise = null; s.remove(); reject(new Error('Chart.js falhou ao carregar')); };
-      document.head.appendChild(s);
-    });
-    return _chartPromise;
+    // Implementação em js/core/lazy-lib.js desde a v2.12.32 (o desktop passou
+    // a precisar do mesmo carregador). A memoização, a limpeza no erro e o
+    // tema escuro do Chart.js vivem lá; aqui fica só a porta que as views
+    // mobile já chamam. A carga TARDIA continua de propósito: o arquivo já
+    // está no cache do service worker (#169), então não se economiza
+    // download, e sim o parse e a execução de 196 KB em tela sem gráfico —
+    // que é o custo que se sente no celular (achado #14).
+    return window.LazyLib.chart();
   }
 
   function mChart(canvas, cfg) {
@@ -161,39 +161,18 @@
   }
 
   /* ── Cache de carga por view ──────────────────────────────────────
-     BUG-073 / BUG-074: Insights e Bikes refaziam TODA a carga de rede a cada
-     onEnter. Trocar de aba e voltar custava 7 e 3+N requests.
-
-     TTL de 5 min: o sync roda a cada 30 min (server/scheduler.js) e os dados
-     da Garmin nao mudam entre syncs, entao 5 min cobre 100% das trocas de aba
-     de uma sessao — o caso que queremos matar — e no pior caso serve dado 5
-     min velho num universo onde ele ja nasce ate 30 min velho.
+     A implementação MUDOU para js/core/data-cache.js na v2.12.32, para o
+     desktop usar a mesma (ele não tinha nenhuma: 8 requisições a cada
+     reentrada em Insights). A API daqui não mudou — `MShell.cached` e
+     `MShell.invalidate` seguem sendo o que as views mobile chamam, e o
+     histórico da decisão (BUG-073/BUG-074, por que 5 min) está no módulo.
 
      Atividades, Perfil e o clima de Passeios migraram para este padrão único
-     em 2026-09-24 (antes: flag eterna em Atividades/Perfil, TTL manual
-     próprio no clima) — nenhuma view mobile ficou fora do MShell.cached. */
+     em 2026-09-24 — nenhuma view mobile ficou fora do MShell.cached. */
 
-  const TTL_DADOS = 5 * 60 * 1000;
-  const _cache = new Map();   // chave -> { p: Promise, ts: number }
-
-  /**
-   * Memoiza o resultado de `fn` por `ttlMs`. Guarda a PROMESSA, nao o valor:
-   * duas entradas rapidas na mesma aba coalescem numa unica ida a rede em vez
-   * de disparar duas. Se `fn` rejeitar, a entrada e removida — erro nao fica
-   * cacheado, e a proxima tentativa refaz a chamada.
-   */
-  async function cached(chave, ttlMs, fn) {
-    const hit = _cache.get(chave);
-    if (hit && (Date.now() - hit.ts) < ttlMs) return hit.p;
-    const p = Promise.resolve().then(fn);
-    _cache.set(chave, { p, ts: Date.now() });
-    try { return await p; } catch (e) { _cache.delete(chave); throw e; }
-  }
-
-  /** Sem argumento limpa tudo; com chave, so aquela entrada. */
-  function invalidate(chave) {
-    if (chave == null) _cache.clear(); else _cache.delete(chave);
-  }
+  const TTL_DADOS = window.DataCache.TTL_DADOS;
+  const cached     = (chave, ttlMs, fn) => window.DataCache.cached(chave, ttlMs, fn);
+  const invalidate = (chave) => window.DataCache.invalidate(chave);
 
   /**
    * Popover de info no clique (padrao .insight-info-btn + data-info), mesmo

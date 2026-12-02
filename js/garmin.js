@@ -335,6 +335,11 @@
       }
       if (window.toast) window.toast(parts.join(' · '), { kind: 'success' });
       try {
+        // Sync mudou dado: derruba o cache de seção (js/core/data-cache.js) e o
+        // das atividades unificadas ANTES de recarregar. Sem isto o usuário
+        // sincroniza e as telas servem o de 5 min atrás — o cache viraria bug.
+        window.DataCache?.invalidate();
+        window.UnifiedActivities?.invalidate();
         if (window.Storage && Storage.loadAll) await Storage.loadAll();
         if (window.Rides && Rides.render) Rides.render();
         if (window.renderMiniReport) renderMiniReport();

@@ -12,19 +12,27 @@ const CHART_COLORS = {
   muted:     '#8b95a1',
 };
 
-/* Tema escuro global do Chart.js — fonte Archivo + cor de texto muted */
-if (window.Chart) {
-  Chart.defaults.font.family = "'Archivo', system-ui, sans-serif";
-  Chart.defaults.color = '#8b95a1';
-}
+/* O tema escuro global do Chart.js (fonte Archivo + cor muted) MUDOU para
+   js/core/lazy-lib.js (`aplicarTemaChart`) na v2.12.32. Aqui ele vivia em
+   nível de módulo dentro de um `if (window.Chart)`, e com o Chart.js carregado
+   sob demanda esse `if` passaria a ser falso: todos os gráficos do desktop
+   perderiam fonte e cor de texto SEM lançar erro nenhum. No lazy-lib ele é
+   aplicado logo depois da carga, de onde quer que ela parta. */
 
 let weightChart    = null;
 let intensityChart = null;
+let _chartsIniciados = false;
 let _intensityTotal = 0;
 let _intensityToken = 0; // cancela respostas de fetches antigos (padrão _last5Token)
 
 /* ── Init dos gráficos (estrutura vazia, dados vêm depois) ──────────── */
 function initCharts() {
+  // Idempotente: desde a v2.12.32 quem chama é a entrada na seção Perfil, não
+  // o boot — e entrar duas vezes não pode criar um segundo Chart no canvas
+  // ("Canvas is already in use").
+  if (_chartsIniciados || !window.Chart) return;
+  _chartsIniciados = true;
+
   const weightCtxEl = document.getElementById('weightChart');
   if (weightCtxEl) {
     const weightCtx = weightCtxEl.getContext('2d');
