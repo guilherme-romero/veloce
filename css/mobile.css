@@ -162,14 +162,6 @@ img { max-width: 100%; }
   background: var(--lime); border-color: var(--lime); color: var(--bg);
   font-weight: 800; font-size: 12px;
 }
-.m-badge-count {
-  position: absolute; top: -2px; right: -2px;
-  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
-  background: var(--magenta); color: var(--bg);
-  font-size: 9px; font-weight: 800;
-  display: flex; align-items: center; justify-content: center;
-  border: 2px solid var(--bg);
-}
 
 .m-scroll {
   flex: 1;
@@ -252,12 +244,6 @@ img { max-width: 100%; }
 .m-hero::after {
   content: ''; position: absolute; top: 0; right: 0; bottom: 0; width: 8px;
   background: repeating-linear-gradient(180deg,
-    var(--lime) 0 14px, var(--magenta) 14px 28px);
-}
-/* Faixa jersey horizontal — topo da bike ativa */
-.m-jersey {
-  height: 6px;
-  background: repeating-linear-gradient(90deg,
     var(--lime) 0 14px, var(--magenta) 14px 28px);
 }
 
@@ -378,7 +364,6 @@ img { max-width: 100%; }
 }
 .m-list-item > i:first-child { color: var(--lime); width: 18px; text-align: center; flex: none; }
 .m-list-item .m-chevron { margin-left: auto; color: var(--muted); font-size: 11px; }
-.m-list-item.is-current { color: var(--lime); }
 
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;

@@ -68,6 +68,17 @@
 
       <div class="m-card">
         <div class="m-card-head">
+          <span class="m-eyebrow">Gasto calórico · 12 meses</span>
+          <span class="m-sub">
+            <span style="color:var(--lime)">■</span> kcal
+            <span style="color:var(--magenta);margin-left:8px">■</span> kcal/h
+          </span>
+        </div>
+        <div class="m-chart"><canvas id="m-ins-cal"></canvas></div>
+      </div>
+
+      <div class="m-card">
+        <div class="m-card-head">
           <span class="m-eyebrow">Recordes pessoais</span>
           <span class="m-sub" id="m-ins-prs-count"></span>
         </div>
@@ -233,6 +244,93 @@
       ${msg ? `<p class="m-sub" style="margin-top:10px">${esc(msg)}</p>` : ''}`;
   }
 
+  /* ── Gasto calórico · 12 meses (#191) ─────────────────────────────
+     O desktop ganhou este bloco na #182 e o mobile ficou de fora por escopo.
+     Mesmo endpoint, mesma janela de 12 meses — o número tem de contar a mesma
+     história nas duas telas.
+
+     Duas decisões próprias do mobile, as duas por causa de 390px:
+     - rótulo em MESES ALTERNADOS; 12 rótulos de três letras encavalam;
+     - legenda em TEXTO no cabeçalho, não a do Chart.js, que comeria altura do
+       gráfico (é o padrão do card de carga × fadiga, acima).
+
+     O que NÃO muda em relação ao desktop, de propósito: mês sem pedal tem
+     barra 0 e ponto `null` com `spanGaps:false`, para a linha INTERROMPER em
+     vez de cair ao chão e mentir; e a caloria implausível de fev/2026 não é
+     filtrada — a linha de kcal/h faz o dado ruim se autodenunciar (#182). */
+  function renderCalorias(resp) {
+    const el = document.getElementById('m-ins-cal');
+    if (!el) return;
+    const items = (resp && resp.items) || [];
+    const card = el.closest('.m-card');
+    if (!items.length) {
+      if (card) card.innerHTML = '<div class="m-empty" style="padding:14px">Sem atividades com calorias sincronizadas do Garmin.</div>';
+      return;
+    }
+
+    // O servidor devolve só os meses COM dado; o eixo de 12 é montado aqui,
+    // para mês sem pedal virar lacuna em vez de encostar meses não adjacentes.
+    const porMes = new Map(items.map((i) => [i.mes, i]));
+    const eixo = [];
+    const hoje = new Date();
+    for (let n = 11; n >= 0; n--) {
+      eixo.push(Utils.mesLocalISO(new Date(hoje.getFullYear(), hoje.getMonth() - n, 1)));
+    }
+    const kcal = eixo.map((m) => (porMes.get(m) ? porMes.get(m).kcal : 0));
+    const taxa = eixo.map((m) => (porMes.get(m) ? porMes.get(m).kcalPorHora : null));
+    const rotulos = eixo.map((m) => {
+      const [a, mes] = m.split('-');
+      return new Date(+a, +mes - 1, 1).toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '');
+    });
+
+    const c = mChart(el, {
+      data: {
+        labels: rotulos,
+        datasets: [
+          { type: 'bar', data: kcal, yAxisID: 'y', order: 2,
+            backgroundColor: ChartBase.cor('lime'), borderRadius: 2 },
+          { type: 'line', data: taxa, yAxisID: 'y2', order: 1,
+            borderColor: ChartBase.cor('magenta'), backgroundColor: 'transparent',
+            borderWidth: 2, pointRadius: 2, tension: 0.3, spanGaps: false },
+        ],
+      },
+      options: {
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          tooltip: {
+            callbacks: {
+              label: (ctx) => {
+                const it = porMes.get(eixo[ctx.dataIndex]);
+                if (ctx.dataset.type === 'bar') {
+                  if (!it) return 'sem atividade neste mês';
+                  // fmtDuracaoCurta (minúsculo) e não MShell.fmtDuracao: é o
+                  // formatador padronizado na #188 (ponto registrado na #191).
+                  return `${it.kcal.toLocaleString('pt-BR')} kcal · ${it.atividades} ${it.atividades === 1 ? 'ride' : 'rides'} · ${Utils.fmtDuracaoCurta(it.segundos)}`;
+                }
+                return it && it.kcalPorHora != null ? `${it.kcalPorHora} kcal/h em movimento` : null;
+              },
+            },
+          },
+        },
+        scales: {
+          x:  { ticks: { color: 'var(--muted)', font: { size: 9 },
+                         // Mês alternado: 12 rótulos não cabem em 390px.
+                         callback: (v, i) => (i % 2 === 0 ? rotulos[i] : '') },
+                grid: { display: false } },
+          y:  { position: 'left', beginAtZero: true,
+                ticks: { color: 'var(--muted)', font: { size: 9 }, maxTicksLimit: 4,
+                         callback: (v) => (v >= 1000 ? `${Math.round(v / 1000)}k` : v) },
+                grid: { color: ChartBase.GRADE } },
+          y2: { position: 'right', beginAtZero: true,
+                ticks: { color: 'var(--muted)', font: { size: 9 }, maxTicksLimit: 4,
+                         callback: (v) => `${v}/h` },
+                grid: { display: false } },
+        },
+      },
+    });
+    if (c) charts.push(c);
+  }
+
   function renderFadiga(health) {
     const el = document.getElementById('m-ins-fadiga');
     if (!el) return;
@@ -299,7 +397,7 @@
   // As 7 chamadas da tela, isoladas para poderem ser memoizadas. O RENDER
   // continua rodando sempre — ver o comentario em load().
   async function buscarDados() {
-    const [acts, health, vo2, dist, readiness, prs, weeklyRec] = await Promise.all([
+    const [acts, health, vo2, dist, readiness, prs, weeklyRec, calorias] = await Promise.all([
       // 90d (não 180): calcTSBMetrics só consome uma janela fixa dos
       // últimos 60 dias (EMA com warm-up interno a partir de zero, sem
       // precisar de histórico extra antes da janela) — 90 dá margem sem
@@ -311,8 +409,9 @@
       Api.get('/garmin/training-readiness?days=14').catch(() => []),
       Api.get('/garmin/personal-records').catch(() => []),
       Api.get('/activities/weekly-records').catch(() => null),
+      Api.get('/garmin/calorias-mensal?months=12').catch(() => null),
     ]);
-    return { acts, health, vo2, dist, readiness, prs, weeklyRec };
+    return { acts, health, vo2, dist, readiness, prs, weeklyRec, calorias };
   }
 
   async function load() {
@@ -333,7 +432,7 @@
     // BUG-073: so a BUSCA e memoizada (TTL de 5 min). O render nao pode ser
     // pulado — o onLeave destroi os graficos, entao uma re-entrada que nao
     // renderizasse deixaria os canvas vazios.
-    const { acts, health, vo2, dist, readiness, prs, weeklyRec } =
+    const { acts, health, vo2, dist, readiness, prs, weeklyRec, calorias } =
       await MShell.cached('insights', MShell.TTL_DADOS, buscarDados);
     await chartReady;
     if (!meuRender.valido()) return;   // saiu da aba durante a busca
@@ -357,6 +456,7 @@
     renderFadiga(health);
     renderReadiness(readiness);
     renderZonas(dist);
+    renderCalorias(calorias);
     renderPRs(prs, vo2, weeklyRec);
   }
 

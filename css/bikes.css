@@ -347,7 +347,7 @@
   font-weight: 600;
   font-family: inherit;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color 0.2s, border-color 0.2s, color 0.2s;
 }
 .bike-filter-chip:hover { color: var(--text); }
 /* Ativo "Todos": lima translúcido (outline), não preenchido sólido. */
