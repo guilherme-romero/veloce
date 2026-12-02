@@ -306,44 +306,33 @@ const Storage = {
     } catch (e) { console.warn('[exportJSON] activities', e); }
 
     // Garagem de bikes — lista + componentes + manutenções (Fase 15.3).
+    // Uma ida só desde a #211: o `/bikes/export-bundle` devolve bike +
+    // components + maintenanceLog + retiredComponents. Antes eram `1 + 3N`
+    // requisições, e a de componentes já era redundante desde a #44 — o
+    // `GET /bikes` embute `components`.
     let bikesSummary = [];
     try {
-      const bikes = await window.Api.get('/bikes');
-      if (Array.isArray(bikes)) {
-        bikesSummary = await Promise.all(bikes.map(async (b) => {
-          let componentes = [], manutencoes = [], retirados = [];
-          try {
-            const comps = await window.Api.get(`/bikes/${encodeURIComponent(b.id)}/components`);
-            componentes = (Array.isArray(comps) ? comps : []).map(c => ({
-              tipo: c.tipo, marca: c.marca, modelo: c.modelo, observacao: c.observacao,
-              kmDesgastado: c.kmDesgastado, vidaUtilKm: c.vidaUtilKm,
-              pressao: c.pressao, temLimpeza: c.temLimpeza, dataInstall: c.dataInstall,
-            }));
-          } catch (e) { /* sem componentes */ }
-          try {
-            const logs = await window.Api.get(`/bikes/${encodeURIComponent(b.id)}/maintenance-log`);
-            manutencoes = (Array.isArray(logs) ? logs : []).map(m => ({
-              data: m.data, tipoEvento: m.tipoEvento, componentTipo: m.componentTipo,
-              kmBike: m.kmBike, notas: m.notas,
-            }));
-          } catch (e) { /* sem manutenções */ }
-          try {
-            const ret = await window.Api.get(`/bikes/${encodeURIComponent(b.id)}/retired-components`);
-            retirados = ((ret && ret.items) || []).map(r => ({
-              tipo: r.tipo, marca: r.marca, modelo: r.modelo,
-              kmRodado: r.kmRodado, diasUso: r.diasUso, vidaUtilKm: r.vidaUtilKm,
-              dataInstall: r.dataInstall, dataSubstituicao: r.dataSubstituicao,
-              rating: r.rating, review: r.review,
-            }));
-          } catch (e) { /* sem retirados */ }
-          return {
-            id: b.id, nome: b.nome, marca: b.marca, modelo: b.modelo, tipo: b.tipo,
-            ano: b.ano, pesoKg: b.pesoKg, kmInicial: b.kmInicial, activeSince: b.activeSince,
-            kmTotal: b.kmTotal, atividades: b.atividades,
-            componentes, manutencoes, retiredComponents: retirados,
-          };
-        }));
-      }
+      const bundle = await window.Api.get('/bikes/export-bundle');
+      bikesSummary = (Array.isArray(bundle) ? bundle : []).map((b) => ({
+        id: b.id, nome: b.nome, marca: b.marca, modelo: b.modelo, tipo: b.tipo,
+        ano: b.ano, pesoKg: b.pesoKg, kmInicial: b.kmInicial, activeSince: b.activeSince,
+        kmTotal: b.kmTotal, atividades: b.atividades,
+        componentes: (b.components || []).map((c) => ({
+          tipo: c.tipo, marca: c.marca, modelo: c.modelo, observacao: c.observacao,
+          kmDesgastado: c.kmDesgastado, vidaUtilKm: c.vidaUtilKm,
+          pressao: c.pressao, temLimpeza: c.temLimpeza, dataInstall: c.dataInstall,
+        })),
+        manutencoes: (b.maintenanceLog || []).map((m) => ({
+          data: m.data, tipoEvento: m.tipoEvento, componentTipo: m.componentTipo,
+          kmBike: m.kmBike, notas: m.notas,
+        })),
+        retiredComponents: (b.retiredComponents || []).map((r) => ({
+          tipo: r.tipo, marca: r.marca, modelo: r.modelo,
+          kmRodado: r.kmRodado, diasUso: r.diasUso, vidaUtilKm: r.vidaUtilKm,
+          dataInstall: r.dataInstall, dataSubstituicao: r.dataSubstituicao,
+          rating: r.rating, review: r.review,
+        })),
+      }));
     } catch (e) { console.warn('[exportJSON] bikes', e); }
 
     return JSON.stringify({

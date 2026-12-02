@@ -809,6 +809,29 @@ async function routes(fastify) {
   });
 
   // ── Histórico de manutenção da bike ──────────────────────────────────
+  /* ── GET /api/bikes/export-bundle ──────────────────────────────────
+     Tudo da garagem numa ida (#211). O export do cliente fazia `1 + 3N`
+     requisições — componentes, manutenções e retirados POR bike —, e a de
+     componentes já era redundante desde a #44, porque `GET /api/bikes` embute
+     `components`. Com 4 bikes eram 13 requisições para montar um bloco do JSON.
+
+     Só leitura de banco, reusando os mesmos helpers das rotas por bike, que
+     seguem existindo (o corte é reversível). Sem o agregado por tipo/marca que
+     o `/retired-components` calcula: o export guarda os itens, e agregado se
+     recalcula de quem os tem. */
+  fastify.get('/api/bikes/export-bundle', async () => {
+    const bikes = fastify.db.prepare('SELECT * FROM bikes ORDER BY active DESC, nome ASC').all();
+    return bikes.map((b) => ({
+      ...rowToBike(b),
+      ...calcBikeStats(fastify.db, b),
+      components:        componentsForBike(fastify.db, b),
+      maintenanceLog:    maintenanceLogForBike(fastify.db, b.id),
+      retiredComponents: fastify.db
+        .prepare('SELECT * FROM bike_retired_components WHERE bike_id = ? ORDER BY data_substituicao DESC, created_at DESC')
+        .all(b.id).map(rowToRetired),
+    }));
+  });
+
   fastify.get('/api/bikes/:id/maintenance-log', async (req, reply) => {
     const { id } = req.params;
     const bike = fastify.db.prepare('SELECT * FROM bikes WHERE id = ?').get(id);
