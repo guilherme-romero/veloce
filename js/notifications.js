@@ -39,7 +39,8 @@
   const ALLOWED_PR_TYPES = new Set([14, 8, 15, 9, 13]);
   async function _recordes() {
     try {
-      const prs = await window.Api.get('/garmin/personal-records');
+      // Mesma URL que o Insights pede — getCached (#214).
+      const prs = await window.Api.getCached('/garmin/personal-records');
       if (!Array.isArray(prs)) return [];
       const now = Date.now();
       const recentes = prs

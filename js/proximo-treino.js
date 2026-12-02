@@ -63,7 +63,8 @@
         // analisado). Não muda o card de Sugestão do dia, que só lê os
         // primeiros 7-14 itens do array.
         window.Api.get('/garmin/health?days=104').catch(() => []),
-        window.Api.get('/garmin/zone-distribution?days=30').catch(() => null),
+        // Mesma URL que o Insights pede — getCached corta a segunda ida (#214).
+        window.Api.getCached('/garmin/zone-distribution?days=30').catch(() => null),
         // Limiares calibrados (Fase 2) — sem fcMax não há o que calibrar;
         // se falhar, os módulos caem nos limiares fixos (parâmetro opcional).
         fcMax ? window.Api.get('/garmin/calibration?fcMax=' + fcMax).catch(() => null) : Promise.resolve(null),

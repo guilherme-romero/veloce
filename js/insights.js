@@ -841,7 +841,9 @@
     const el = $('insZoneChart');
     if (!el || !window.Chart) return;
     let dist = null;
-    try { dist = await window.Api.get('/garmin/zone-distribution?days=30'); } catch (_) {}
+    // getCached (#214): Desempenho pede a MESMA janela de 30 dias. Eram duas
+    // idas à rede na mesma sessão, uma por seção.
+    try { dist = await window.Api.getCached('/garmin/zone-distribution?days=30'); } catch (_) {}
     const seg = (dist && dist.segundosPorZona) || [];
     const total = (dist && dist.totalSegundos) || 0;
     if (_charts.insZone) { _charts.insZone.destroy(); _charts.insZone = null; }
@@ -1006,7 +1008,7 @@
         window.UnifiedActivities.get(180).catch(() => ({ items: [] })),
         window.Api.get('/garmin/health?days=60').catch(() => []),
         window.Api.get('/garmin/training-readiness?days=14').catch(() => []),
-        window.Api.get('/garmin/personal-records').catch(() => []),
+        window.Api.getCached('/garmin/personal-records').catch(() => []),   // #214: o sino pede a mesma
         window.Api.get('/garmin/fitness-scores?days=14').catch(() => []),
         window.Api.get('/garmin/vo2max').catch(() => null),
         window.Api.get('/activities/weekly-records').catch(() => null),
