@@ -529,7 +529,8 @@
 
   // ── Volume de treino (Fase 5c) ──────────────────────────────────
   let _weeklyChart = null, _zoneChart = null;
-  let _zoneToken = 0; // cancela respostas de fetches antigos (padrão _last5Token)
+  // Guarda de render única (#207); era um `_zoneToken` próprio.
+  const _guardaZona = window.RenderGuard.criar('zona-fc');
 
   function renderVolumeTraining(acts) {
     const card = $('volume-training-card');
@@ -646,10 +647,10 @@
     ];
     const ZONES = (window.FC_ZONES || FC_ZONES_FALLBACK).filter(z => z.max !== Infinity); // Z1..Z5
 
-    const myToken = ++_zoneToken;
+    const meuRender = _guardaZona.novo();
     let dist = null;
     try { dist = await window.Api.get('/garmin/zone-distribution?days=84'); } catch (_) {}
-    if (myToken !== _zoneToken) return; // um render mais novo já assumiu
+    if (!meuRender.valido()) return; // um render mais novo já assumiu
     const seg   = (dist && dist.segundosPorZona) || [];
     const total = (dist && dist.totalSegundos) || 0;
 
@@ -683,7 +684,10 @@
   // Últimas 5 atividades (Fase 9.1)
   // ──────────────────────────────────────────────────────────────
   const _last5Maps = new Map(); // id → { map: L.Map, bounds: L.LatLngBounds } (para destruir/refitBounds)
-  let _last5Token = 0;          // incrementado a cada render — promises de renders antigos descartam
+  // Guarda de render única (#207). Esta era a cópia MAIS completa — a única
+  // que também checava `isConnected` —, e virou o comportamento padrão do
+  // helper: `valido(no)` cobre geração e presença no DOM.
+  const _guardaLast5 = window.RenderGuard.criar('last5');
   let _last5Page  = 0;          // página atual (0-based)
   let _last5Data  = [];         // atividades completas do ano selecionado (para paginação)
 
@@ -775,7 +779,7 @@
     const page       = _last5Page;
 
     // Token deste render — promises em voo de renders antigos serão descartadas
-    const myToken = ++_last5Token;
+    const meuRender = _guardaLast5.novo();
 
     // Destrói mapas anteriores para evitar leak
     _last5Maps.forEach(({ map }) => { try { map.remove(); } catch (_) {} });
@@ -813,7 +817,7 @@
     const pintarMapa = (a, i, enc) => {
       const mapEl = document.getElementById(`last5-map-${i}`);
       if (!mapEl || !window.L) return;
-      if (myToken !== _last5Token || !mapEl.isConnected) return;
+      if (!meuRender.valido(mapEl)) return;
       if (!enc) { mapEl.classList.add('no-map'); return; }
       const pts = decodePolyline(enc);
       if (!pts.length) { mapEl.classList.add('no-map'); return; }
@@ -835,7 +839,7 @@
        atividade mais recente, já buscada no `load`, não é pedida de novo. */
     const idsGarmin = top5.filter((a) => a.fonte === 'garmin').map((a) => a.id);
     detalhesGarmin(idsGarmin).then(() => {
-      if (myToken !== _last5Token) return;
+      if (!meuRender.valido()) return;
       top5.forEach((a, i) => {
         if (a.fonte !== 'garmin') return;
         const det = _detalhes.get(String(a.id));
@@ -853,7 +857,7 @@
       window.Api.get(`/strava/activity/${a.id}`)
         .then((res) => pintarMapa(a, i, res?.polyline))
         .catch((err) => {
-          if (myToken !== _last5Token) return;
+          if (!meuRender.valido()) return;
           console.warn('[last5] polyline Strava falhou', a.id, err);
           document.getElementById(`last5-map-${i}`)?.classList.add('no-map');
         });

@@ -171,8 +171,9 @@
   // BUG-078 (mesmo padrão de insights-mobile.js): sem rota própria no
   // MRouter — desempenho-mobile.js invalida via invalidate() no onLeave,
   // evitando que uma busca antiga sobrescreva um resultado mais recente.
-  let _gen = 0;
-  function invalidate() { _gen++; }
+  // Guarda de render única (#207); era um `_gen` próprio.
+  const _guarda = window.RenderGuard.criar('comparativo-mobile');
+  function invalidate() { _guarda.cancelar(); }
 
   // Seletor de janela (30/60/90) — mesma persistência do desktop (chave
   // compartilhada, então a escolha segue entre as duas variantes).
@@ -236,7 +237,7 @@
     const empty   = $('m-comp-empty');
     const content = $('m-comp-content');
     if (!empty || !content) return;
-    const gen = ++_gen;
+    const meuRender = _guarda.novo();
     wireSelector();
 
     try {
@@ -251,7 +252,7 @@
         window.Storage ? Storage.load(['weights']).catch(() => []) : Promise.resolve(),
       ]);
       const weights = window.Storage ? Storage.getWeights() : [];
-      if (gen !== _gen) return;
+      if (!meuRender.valido()) return;
 
       _dados = {
         activities: activitiesPreCarregadas || ((unified && unified.items) || []),
@@ -260,7 +261,7 @@
       };
       aplicar(_janela);
     } catch (err) {
-      if (gen !== _gen) return;
+      if (!meuRender.valido()) return;
       console.error('[comparative-performance-mobile]', err);
       empty.hidden = false;
       content.hidden = true;

@@ -185,13 +185,15 @@
   // da aba antes da resposta chegar não pode deixar uma busca antiga
   // sobrescrever o Veredito/Aderência com dado desatualizado. onLeave (no
   // MRouter.register abaixo) também invalida os módulos de Análise e
-  // Comparativo, que têm seu próprio _gen.
-  let _gen = 0;
+  // Comparativo, que têm a sua própria guarda de render.
+  // Guarda de render única (#207) — era um `_gen` próprio, uma de NOVE
+  // cópias manuais do mesmo padrão nesta base.
+  const _guardaView = window.RenderGuard.criar('desempenho-mobile');
 
   async function load() {
     const view = document.getElementById(VIEW_ID);
     if (!view) return;
-    const gen = ++_gen;
+    const meuRender = _guardaView.novo();
 
     // Veredito/Aderência, Análise e Comparativo são independentes entre si
     // (fontes de dados próprias) — uma falha num bloco não deve derrubar os
@@ -220,14 +222,14 @@
         window.Api.get('/garmin/zone-distribution?days=30').catch(() => null),
         fcMax ? window.Api.get('/garmin/calibration?fcMax=' + fcMax).catch(() => null) : Promise.resolve(null),
       ]);
-      if (gen !== _gen) return;
+      if (!meuRender.valido()) return;
 
       const activities = (unified && unified.items) || [];
 
       // Análise e Comparativo são independentes do bloco Veredito/Aderência
       // abaixo (fontes de dados próprias, nenhum usa o resultado do outro) —
       // disparam já com os dados compartilhados, em vez de esperar o render
-      // do Veredito terminar. Cada um tem seu próprio _gen, invalidado junto
+      // do Veredito terminar. Cada um tem a sua própria guarda, invalidada junto
       // no onLeave abaixo.
       window.PerformanceAnalysisMobile?.load(activities);
       window.ComparativePerformanceMobile?.load(activities);
@@ -287,7 +289,7 @@
         }
       }
     } catch (err) {
-      if (gen !== _gen) return;
+      if (!meuRender.valido()) return;
       console.error('[desempenho-mobile]', err);
       mostrarTopoVazio('Falha ao calcular a sugestão de treino.');
     }
@@ -302,7 +304,7 @@
       load();
     },
     onLeave: () => {
-      _gen++;
+      _guardaView.cancelar();
       window.PerformanceAnalysisMobile?.invalidate();
       window.ComparativePerformanceMobile?.invalidate();
     },

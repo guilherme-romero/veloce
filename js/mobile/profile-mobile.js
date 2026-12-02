@@ -19,7 +19,9 @@
 
   let chart = null;
   let _everLoaded = false;   // controla só o texto "Carregando…" na 1a visita
-  let _gen = 0;
+  // Guarda de render única (#207) — era um `_gen` próprio, uma de NOVE
+  // cópias manuais do mesmo padrão nesta base.
+  const _guardaView = window.RenderGuard.criar('perfil-mobile');
 
   const ZONAS = [
     { k: 'z1', nome: 'Z1 — Recuperação',       desc: 'Elimina resíduos metabólicos.' },
@@ -234,9 +236,10 @@
   // #92 — busca a aderência ao plano e preenche o cenário "potencial" no card
   // de meta (mesmo modelo/guarda-corpos do desktop, via WeightStats). I/O na
   // borda; só mostra quando há dado real.
-  let _scenToken = 0;   // cancela respostas tardias de enrichScenario concorrentes
+  // Guarda de render única (#207); era um `_scenToken` próprio.
+  const _guardaCenario = window.RenderGuard.criar('cenario-perfil');
   async function enrichScenario(analise) {
-    const myToken = ++_scenToken;
+    const meuRender = _guardaCenario.novo();
     const el = document.getElementById('m-wa-scenario');
     if (!el || !analise || !analise.ok) return;
     let aderencia = null;
@@ -253,7 +256,7 @@
       }
     } catch (_) { /* silencioso — cenário é opcional */ }
 
-    if (myToken !== _scenToken) return;   // um enrichScenario mais novo já assumiu
+    if (!meuRender.valido()) return;   // um enrichScenario mais novo já assumiu
     // A view pode ter sido re-renderizada enquanto o fetch rodava; revalida o nó.
     const alvo = document.getElementById('m-wa-scenario');
     if (!alvo) return;
@@ -275,7 +278,7 @@
     const view = document.getElementById(VIEW_ID);
     if (!view) return;
     // BUG-078: mesmo token de geracao do Insights.
-    const gen = ++_gen;
+    const meuRender = _guardaView.novo();
 
     if (!_everLoaded) view.innerHTML = '<div class="m-empty">Carregando pesagens…</div>';
     // Dispara em paralelo com a busca de dados — Chart.js (#14) não bloqueia
@@ -290,7 +293,7 @@
       console.error('[profile-mobile] weights', e);
     }
     await chartReady;
-    if (gen !== _gen) return;   // saiu da aba durante a carga
+    if (!meuRender.valido()) return;   // saiu da aba durante a carga
     render();
   }
 
@@ -304,6 +307,6 @@
       MShell.setHeader({ eyebrow: 'Seu perfil', title: 'PERFIL', back: 'mais' });
       load();
     },
-    onLeave: () => { _gen++; destroyChart(); },
+    onLeave: () => { _guardaView.cancelar(); destroyChart(); },
   });
 })();
