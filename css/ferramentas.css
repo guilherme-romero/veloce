@@ -46,7 +46,6 @@
 
 #ferramentas .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 #ferramentas .grid-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px}
-#ferramentas .grid-4{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
 
 #ferramentas .tip{display:flex;align-items:flex-start;gap:10px;background:var(--teal-dim);border:1px solid rgba(198,241,53,.18);border-radius:10px;padding:12px 14px;font-size:12px;color:var(--muted);line-height:1.5}
 #ferramentas .tip i{color:var(--teal);font-size:13px;margin-top:1px;flex:none}
@@ -110,7 +109,8 @@
 #terrain-guide .terrain-card-badge{font-size:9px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--bg);padding:2px 7px;border-radius:4px;display:inline-block;margin-top:4px}
 
 @media(max-width:900px){
-  #ferramentas .grid-2,#ferramentas .grid-3,#ferramentas .grid-4{grid-template-columns:1fr}
+  #ferramentas .grid-2,
+#ferramentas .grid-3{grid-template-columns:1fr}
   #ferramentas .route-stats,#ferramentas .nutri-kpi{grid-template-columns:1fr 1fr}
   #terrain-guide .terrain-grid{grid-template-columns:repeat(2,1fr)}
   #ferramentas .two-col{grid-template-columns:1fr!important}
