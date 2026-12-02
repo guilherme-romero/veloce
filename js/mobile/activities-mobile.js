@@ -155,7 +155,7 @@
       _year === 'all' ? null : _year
     );
 
-    if (_chart) { _chart.destroy(); _chart = null; }
+    window.ChartBase.destruirEm('m-act-volume'); _chart = null;   // #206
     _chart = mChart(canvas, {
       type: 'bar',
       data: {
@@ -242,6 +242,6 @@
     },
     // Um canvas de Chart.js sobrevive à view escondida, mas fica pendurado
     // com listener de resize: destrói na saída e recria no próximo onEnter.
-    onLeave: () => { if (_chart) { _chart.destroy(); _chart = null; } },
+    onLeave: () => { window.ChartBase.destruirEm('m-act-volume'); _chart = null; },
   });
 })();

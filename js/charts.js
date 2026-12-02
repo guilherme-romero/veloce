@@ -2,14 +2,18 @@
    CHARTS — peso (projeção teórica + real medido + histórico) + intensidade
 ═══════════════════════════════════════════════════════════════════════ */
 
+/* Deriva do js/core/chart-base.js desde a #206, que lê os tokens do `:root`.
+   Este objeto era o único lugar com paleta nomeada — e nenhum outro arquivo o
+   usava, cada um cravava o próprio hex. O nome fica para não mexer nos ~40
+   usos deste arquivo. */
 const CHART_COLORS = {
-  grid:      'rgba(255,255,255,0.06)',
-  tick:      '#8b95a1',
-  teal:      '#c6f135',   /* lima (Hi-Vis v2.0) */
-  tealFill:  'rgba(198,241,53,0.12)',
-  amber:     '#f5d523',
-  amberFill: 'rgba(245,213,35,0.12)',
-  muted:     '#8b95a1',
+  grid:      window.ChartBase.GRADE,
+  tick:      window.ChartBase.cor('muted'),
+  teal:      window.ChartBase.cor('lime'),
+  tealFill:  window.ChartBase.corAlpha('lime', 0.12),
+  amber:     window.ChartBase.cor('amber'),
+  amberFill: window.ChartBase.corAlpha('amber', 0.12),
+  muted:     window.ChartBase.cor('muted'),
 };
 
 /* O tema escuro global do Chart.js (fonte Archivo + cor muted) MUDOU para

@@ -21,13 +21,20 @@
   // ── Estado dos gráficos ─────────────────────────────────────────
   const _charts = { trimp: null, sleep: null, custo: null, hrvLoad: null, insLoad: null, insZone: null };
 
-  // ── Helpers de cor (usa FC_ZONES quando aplicável) ──────────────
+  /* ── Helpers de cor (usa FC_ZONES quando aplicável) ──────────────
+     Era a QUARTA paleta cravada do projeto (#206). Agora deriva do
+     js/core/chart-base.js, que lê os tokens do `:root` do CSS — uma troca de
+     acento na folha passa a chegar aqui. `muted`, `muted2` e `border` ficam com
+     o valor histórico deste arquivo, que é mais escuro que o token geral e é o
+     que estes gráficos usavam. */
+  const CB = window.ChartBase;
   const COLORS = {
-    teal:   '#c6f135',
-    amber:  '#f5d523',
-    red:    '#f0523a',
-    green:  '#22c55e',
-    blue:   '#4e9ef5',
+    teal:   CB.cor('lime'),
+    amber:  CB.cor('amber'),
+    red:    CB.cor('red'),
+    green:  CB.cor('green'),
+    blue:   CB.cor('blue'),
+    magenta: CB.cor('magenta'),
     muted:  '#6b7280',
     muted2: '#9299a8',
     border: '#252830',
@@ -204,7 +211,7 @@
 
     const canvas = $('trimpChart');
     if (!canvas || !window.Chart) return true;
-    if (_charts.trimp) _charts.trimp.destroy();
+    CB.destruirEm(canvas);   // #206: pergunta ao Chart.js quem está no canvas
     _charts.trimp = new Chart(canvas, {
       type: 'bar',
       data: {
@@ -255,7 +262,7 @@
     const labels = arr.map(h => h.data.slice(5));
     const pct = arr.map(h => (h.sono_total_s && h.sono_deep_s) ? +((h.sono_deep_s / h.sono_total_s) * 100).toFixed(1) : null);
 
-    if (_charts.sleepPct) _charts.sleepPct.destroy();
+    CB.destruirEm(canvas);
     _charts.sleepPct = new Chart(canvas, {
       data: {
         labels,
@@ -297,7 +304,7 @@
     const noite = arr.map(h => h.hrv_noite_avg ?? null);
     const ma = _movingAvg(noite, 7);
 
-    if (_charts.hrvMa) _charts.hrvMa.destroy();
+    CB.destruirEm(canvas);
     _charts.hrvMa = new Chart(canvas, {
       data: {
         labels,
@@ -372,7 +379,7 @@
 
     const canvas = $('custoChart');
     if (!canvas || !window.Chart) return true;
-    if (_charts.custo) _charts.custo.destroy();
+    CB.destruirEm(canvas);
     _charts.custo = new Chart(canvas, {
       type: 'line',
       data: {
@@ -443,7 +450,7 @@
     // Sparkline
     const canvas = $('readinessSparkChart');
     if (canvas && window.Chart) {
-      if (_readinessSparkChart) _readinessSparkChart.destroy();
+      CB.destruirEm(canvas);
       _readinessSparkChart = new Chart(canvas, {
         type: 'line',
         data: {
@@ -732,13 +739,13 @@
   function renderInsLoadChart(labels, carga, fadiga, forma) {
     const el = $('insLoadChart');
     if (!el || !window.Chart) return;
-    if (_charts.insLoad) { _charts.insLoad.destroy(); _charts.insLoad = null; }
+    CB.destruirEm(el); _charts.insLoad = null;
     _charts.insLoad = new Chart(el.getContext('2d'), {
       type: 'line',
       data: { labels, datasets: [
-        { label: 'Carga',  data: carga,  borderColor: '#c6f135', backgroundColor: 'rgba(198,241,53,0.08)', borderWidth: 2, pointRadius: 0, tension: 0.35, fill: true },
-        { label: 'Fadiga', data: fadiga, borderColor: '#f5d523', backgroundColor: 'transparent', borderWidth: 2, pointRadius: 0, tension: 0.35 },
-        { label: 'Forma',  data: forma,  borderColor: '#ec3a8b', backgroundColor: 'transparent', borderWidth: 2, pointRadius: 0, borderDash: [5, 4], tension: 0.35 },
+        { label: 'Carga',  data: carga,  borderColor: COLORS.teal, backgroundColor: CB.corAlpha('lime', 0.08), borderWidth: 2, pointRadius: 0, tension: 0.35, fill: true },
+        { label: 'Fadiga', data: fadiga, borderColor: COLORS.amber, backgroundColor: 'transparent', borderWidth: 2, pointRadius: 0, tension: 0.35 },
+        { label: 'Forma',  data: forma,  borderColor: COLORS.magenta, backgroundColor: 'transparent', borderWidth: 2, pointRadius: 0, borderDash: [5, 4], tension: 0.35 },
       ] },
       options: {
         responsive: true, maintainAspectRatio: false,
@@ -771,7 +778,7 @@
     let resp = null;
     try { resp = await window.Api.get('/garmin/calorias-mensal?months=12'); } catch (_) {}
     const items = (resp && resp.items) || [];
-    if (_charts.insCal) { _charts.insCal.destroy(); _charts.insCal = null; }
+    CB.destruirEm(el); _charts.insCal = null;
     if (!items.length) {
       el.parentElement.innerHTML = '<div style="color:var(--muted2);font-size:12px;text-align:center;padding:24px 0;">Sem atividades com calorias sincronizadas do Garmin.</div>';
       return;
@@ -802,9 +809,9 @@
         labels: rotulos,
         datasets: [
           { type: 'bar', label: 'kcal no mês', data: kcal, yAxisID: 'y',
-            backgroundColor: '#c6f135', borderRadius: 3, order: 2 },
+            backgroundColor: COLORS.teal, borderRadius: 3, order: 2 },
           { type: 'line', label: 'kcal/h', data: taxa, yAxisID: 'y2',
-            borderColor: '#ec3a8b', backgroundColor: 'transparent', borderWidth: 2,
+            borderColor: COLORS.magenta, backgroundColor: 'transparent', borderWidth: 2,
             pointRadius: 3, tension: 0.3, spanGaps: false, order: 1 },
         ],
       },
@@ -846,7 +853,7 @@
     try { dist = await window.Api.getCached('/garmin/zone-distribution?days=30'); } catch (_) {}
     const seg = (dist && dist.segundosPorZona) || [];
     const total = (dist && dist.totalSegundos) || 0;
-    if (_charts.insZone) { _charts.insZone.destroy(); _charts.insZone = null; }
+    CB.destruirEm(el); _charts.insZone = null;
     if (!total) { el.parentElement.innerHTML = '<div style="color:var(--muted2);font-size:12px;text-align:center;padding:24px 0;">Sem dados de zona de FC nos últimos 30 dias.</div>'; return; }
     // Usa os SEGUNDOS reais (não % arredondado): zonas pequenas — ex.: Z1 com
     // poucos minutos — continuam visíveis em vez de sumir por arredondar a 0%.
@@ -854,7 +861,7 @@
     _charts.insZone = new Chart(el.getContext('2d'), {
       type: 'doughnut',
       data: { labels: ['Z1', 'Z2', 'Z3', 'Z4', 'Z5'],
-              datasets: [{ data, backgroundColor: ['#4e9ef5', '#f5d523', '#22c55e', '#f0523a', '#a855f7'], borderColor: '#13151a', borderWidth: 2 }] },
+              datasets: [{ data, backgroundColor: [COLORS.blue, COLORS.amber, COLORS.green, COLORS.red, CB.cor('purple')], borderColor: '#13151a', borderWidth: 2 }] },
       options: { responsive: true, maintainAspectRatio: false, cutout: '62%',
         plugins: { legend: { position: 'bottom', labels: { color: COLORS.muted2, boxWidth: 10, padding: 10, font: { size: 11 } } },
           tooltip: { ...TOOLTIP_STYLE, callbacks: { label: c => {

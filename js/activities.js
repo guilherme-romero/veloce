@@ -12,7 +12,7 @@
   // manter a "mini legenda flutuante" visualmente consistente entre as seções.
   const TOOLTIP_STYLE = {
     backgroundColor: 'rgba(19,21,26,0.95)',
-    borderColor: '#252830',
+    borderColor: '#252830',   // grade escura própria destes gráficos
     borderWidth: 1,
     titleColor: '#e6e8ec',
     bodyColor: '#c4c9d4',
@@ -237,7 +237,7 @@
     if (_map) { _map.remove(); _map = null; }
     _map = L.map(mapEl, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false });
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(_map);
-    const lineColor = act.fonte === 'garmin' ? '#007cc3' : '#fc4c02';
+    const lineColor = window.ChartBase.cor(act.fonte === 'garmin' ? 'garmin' : 'strava');
     const line = L.polyline(pts, { color: lineColor, weight: 3 }).addTo(_map);
     _map.fitBounds(line.getBounds(), { padding: [10, 10] });
   }
@@ -273,7 +273,7 @@
   function renderVolume(buckets) {
     const canvas = $('volumeChart');
     if (!canvas || !window.Chart) return;
-    if (_volumeChart) _volumeChart.destroy();
+    window.ChartBase.destruirEm(canvas);   // #206
     _volumeChart = new Chart(canvas, {
       data: {
         labels: buckets.map(b => b.label),
@@ -283,7 +283,7 @@
             label: 'Distância (km)',
             data: buckets.map(b => +b.km.toFixed(1)),
             backgroundColor: 'rgba(198,241,53,0.5)',
-            borderColor: '#c6f135',
+            borderColor: window.ChartBase.cor('lime'),
             borderWidth: 1,
             borderRadius: 4,
             yAxisID: 'y',
@@ -294,7 +294,7 @@
             label: 'Atividades',
             data: buckets.map(b => b.count),
             backgroundColor: 'rgba(236,58,139,0.45)',
-            borderColor: '#ec3a8b',
+            borderColor: window.ChartBase.cor('magenta'),
             borderWidth: 1,
             borderRadius: 4,
             yAxisID: 'yCount',
@@ -304,11 +304,11 @@
             type: 'line',
             label: 'Elevação (m)',
             data: buckets.map(b => Math.round(b.elev)),
-            borderColor: '#f5d523',
+            borderColor: window.ChartBase.cor('amber'),
             backgroundColor: 'rgba(245,213,35,0.15)',
             borderWidth: 2,
             pointRadius: 3,
-            pointBackgroundColor: '#f5d523',
+            pointBackgroundColor: window.ChartBase.cor('amber'),
             tension: 0.3,
             fill: false,
             yAxisID: 'yElev',
@@ -331,7 +331,7 @@
         },
         scales: {
           y:      { beginAtZero: true, position: 'left',  ticks: { color: '#9299a8', callback: v => v + ' km' }, grid: { color: '#252830' } },
-          yElev:  { beginAtZero: true, position: 'right', ticks: { color: '#f5d523', callback: v => v + ' m' }, grid: { drawOnChartArea: false } },
+          yElev:  { beginAtZero: true, position: 'right', ticks: { color: window.ChartBase.cor('amber'), callback: v => v + ' m' }, grid: { drawOnChartArea: false } },
           yCount: { display: false, beginAtZero: true },
           x:      { ticks: { color: '#9299a8' }, grid: { display: false } },
         },
@@ -574,7 +574,7 @@
 
     const kmCanvas = $('weeklyKmChart');
     if (kmCanvas) {
-      if (_weeklyChart) _weeklyChart.destroy();
+      window.ChartBase.destruirEm(kmCanvas);   // #206
       _weeklyChart = new Chart(kmCanvas, {
         data: {
           labels: weeks.map(w => w.label),
@@ -584,20 +584,20 @@
               data: weeks.map(w => w.km),
               backgroundColor: 'rgba(198,241,53,0.5)',
               // Borda âmbar na última barra (semana em curso, parcial); verde-limão nas demais.
-              borderColor: weeks.map((_, i) => i === weeks.length - 1 ? '#f5d523' : '#c6f135'),
+              borderColor: weeks.map((_, i) => i === weeks.length - 1 ? window.ChartBase.cor('amber') : window.ChartBase.cor('lime')),
               borderWidth: 1, borderRadius: 4, yAxisID: 'y', order: 3,
             },
             {
               type: 'bar', label: 'Atividades',
               data: weeks.map(w => w.count),
-              backgroundColor: 'rgba(236,58,139,0.45)', borderColor: '#ec3a8b',
+              backgroundColor: 'rgba(236,58,139,0.45)', borderColor: window.ChartBase.cor('magenta'),
               borderWidth: 1, borderRadius: 4, yAxisID: 'yCount', order: 2,
             },
             {
               type: 'line', label: 'Elevação (m)',
               data: weeks.map(w => w.elev),
-              borderColor: '#f5d523', backgroundColor: 'rgba(245,213,35,0.15)',
-              borderWidth: 2, pointRadius: 3, pointBackgroundColor: '#f5d523',
+              borderColor: window.ChartBase.cor('amber'), backgroundColor: 'rgba(245,213,35,0.15)',
+              borderWidth: 2, pointRadius: 3, pointBackgroundColor: window.ChartBase.cor('amber'),
               tension: 0.3, fill: false, yAxisID: 'yElev', order: 1,
             },
           ],
@@ -617,7 +617,7 @@
           },
           scales: {
             y:      { beginAtZero: true, position: 'left',  ticks: { color: '#9299a8', callback: v => v + ' km' }, grid: { color: '#252830' } },
-            yElev:  { beginAtZero: true, position: 'right', ticks: { color: '#f5d523', callback: v => v + ' m' }, grid: { drawOnChartArea: false } },
+            yElev:  { beginAtZero: true, position: 'right', ticks: { color: window.ChartBase.cor('amber'), callback: v => v + ' m' }, grid: { drawOnChartArea: false } },
             yCount: { display: false, beginAtZero: true },
             x:      { ticks: { color: '#9299a8', maxRotation: 45 }, grid: { display: false } },
           },
@@ -640,10 +640,13 @@
   async function renderZoneDist() {
     const zoneCanvas = $('zoneDistChart');
     if (!zoneCanvas || !window.Chart) return;
+    // Fallback do window.FC_ZONES (a fonte real). As cores saem dos tokens do
+    // CSS via ChartBase (#206), então o fallback acompanha o tema.
+    const _z = (n) => window.ChartBase.cor(n);
     const FC_ZONES_FALLBACK = [
-      { label: 'Z1', color: '#4e9ef5', max: 0.6 }, { label: 'Z2', color: '#22c55e', max: 0.7 },
-      { label: 'Z3', color: '#f5d523', max: 0.8 }, { label: 'Z4', color: '#f0523a', max: 0.9 },
-      { label: 'Z5', color: '#a855f7', max: 1.0 },
+      { label: 'Z1', color: _z('blue'),  max: 0.6 }, { label: 'Z2', color: _z('green'),  max: 0.7 },
+      { label: 'Z3', color: _z('amber'), max: 0.8 }, { label: 'Z4', color: _z('red'),    max: 0.9 },
+      { label: 'Z5', color: _z('purple'), max: 1.0 },
     ];
     const ZONES = (window.FC_ZONES || FC_ZONES_FALLBACK).filter(z => z.max !== Infinity); // Z1..Z5
 
@@ -654,7 +657,7 @@
     const seg   = (dist && dist.segundosPorZona) || [];
     const total = (dist && dist.totalSegundos) || 0;
 
-    if (_zoneChart) { _zoneChart.destroy(); _zoneChart = null; }
+    window.ChartBase.destruirEm(zoneCanvas); _zoneChart = null;   // #206
     if (!total) {
       zoneCanvas.parentElement.innerHTML = '<div class="vt-chart-label">Distribuição por zona FC</div><div style="color:var(--muted2);font-size:12px;padding:20px 0;text-align:center;">Sem dados de zona de FC do Garmin nas últimas 12 semanas.</div>';
       return;
@@ -743,10 +746,8 @@
     const list = (zones || []).filter(z => (z.segundos || 0) > 0);
     const total = list.reduce((s, z) => s + (z.segundos || 0), 0);
     if (!total) return '<div class="last5-zones-empty">Sem dados de zona de FC nesta atividade.</div>';
-    const COLORS = window.FC_ZONES || [
-      { color: '#4e9ef5' }, { color: '#22c55e' }, { color: '#f5d523' },
-      { color: '#f0523a' }, { color: '#a855f7' },
-    ];
+    const COLORS = window.FC_ZONES || ['blue', 'green', 'amber', 'red', 'purple']
+      .map((n) => ({ color: window.ChartBase.cor(n) }));
     const colorFor = (z) => (COLORS[(z.zona || 1) - 1] || {}).color || 'var(--muted2)';
     let acc = 0;
     const stops = list.map(z => {
@@ -826,7 +827,7 @@
         dragging: false, scrollWheelZoom: false, doubleClickZoom: false,
       });
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(map);
-      const color = a.fonte === 'garmin' ? '#007cc3' : '#fc4c02';
+      const color = window.ChartBase.cor(a.fonte === 'garmin' ? 'garmin' : 'strava');
       const line = L.polyline(pts, { color, weight: 3 }).addTo(map);
       const bounds = line.getBounds();
       map.fitBounds(bounds, { padding: [8, 8] });

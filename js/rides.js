@@ -35,31 +35,15 @@ function computeRideEstimate(distKm, elevM, dificuldade) {
 }
 
 // Limita o nº de semanas de recorrência a [1, 52].
-function clampWeeks(v) {
-  const n = parseInt(v, 10);
-  return Math.max(1, Math.min(52, isFinite(n) ? n : 1));
-}
+/* clampWeeks, weeklyDates e fmtDayMonth MUDARAM para js/core/rides-schedule.js
+   na #208 — eram cópias byte a byte das do mobile. Os aliases mantêm os ~10
+   usos deste arquivo sem toque. */
+const clampWeeks  = (v) => RidesSchedule.clampWeeks(v);
 
-// Datas ISO (YYYY-MM-DD) das N semanas seguintes a partir de baseISO (exclui a
-// base). Usa meio-dia local para não rolar o dia ao converter fuso.
-function weeklyDates(baseISO, n) {
-  const base = new Date(baseISO + 'T12:00:00');
-  if (isNaN(base.getTime())) return [];
-  const out = [];
-  for (let k = 1; k <= clampWeeks(n); k++) {
-    const d = new Date(base);
-    d.setDate(d.getDate() + 7 * k);
-    out.push(d.toISOString().slice(0, 10));
-  }
-  return out;
-}
+const weeklyDates = (baseISO, n) => RidesSchedule.weeklyDates(baseISO, n);
 
 // "DD/MM" a partir de ISO local.
-function fmtDayMonth(iso) {
-  const d = new Date(iso + 'T12:00:00');
-  return isNaN(d.getTime()) ? iso
-    : `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
+const fmtDayMonth = (iso) => RidesSchedule.fmtDayMonth(iso);
 
 /* ═══════════════════════════════════════════════════════════════════════
    INIT — chamado uma vez no boot do app

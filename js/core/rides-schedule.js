@@ -51,5 +51,41 @@
     return diff > horizonDays ? null : r;
   }
 
-  window.RidesSchedule = { ridesOn, nextRide };
+  /* ── Repetição semanal e rótulo de dia (#208) ──────────────────────
+     As três viviam DUPLICADAS, byte a byte, em js/rides.js e
+     js/mobile/rides-mobile.js. Duplicação de lógica pura entre as duas UIs é
+     exatamente como o carry quebrado da #188 sobreviveu no mobile até a
+     v2.12.32: a correção chega a uma cópia e não à outra. */
+
+  /** Nº de semanas de repetição, preso em [1, 52]. Entrada suja vira 1. */
+  function clampWeeks(v) {
+    const n = parseInt(v, 10);
+    return Math.max(1, Math.min(52, isFinite(n) ? n : 1));
+  }
+
+  /**
+   * Datas ISO das N semanas SEGUINTES a `baseISO` (exclui a base).
+   * Meio-dia local no construtor para o fuso não rolar o dia — a mesma
+   * precaução de Utils.dataLocalISO.
+   */
+  function weeklyDates(baseISO, n) {
+    const base = new Date(baseISO + 'T12:00:00');
+    if (isNaN(base.getTime())) return [];
+    const out = [];
+    for (let k = 1; k <= clampWeeks(n); k++) {
+      const d = new Date(base);
+      d.setDate(d.getDate() + 7 * k);
+      out.push(d.toISOString().slice(0, 10));
+    }
+    return out;
+  }
+
+  /** "DD/MM" a partir de ISO; devolve a entrada intacta se não for data. */
+  function fmtDayMonth(iso) {
+    const d = new Date(iso + 'T12:00:00');
+    return isNaN(d.getTime()) ? iso
+      : `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+
+  window.RidesSchedule = { ridesOn, nextRide, clampWeeks, weeklyDates, fmtDayMonth };
 })();
