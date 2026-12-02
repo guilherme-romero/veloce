@@ -318,7 +318,7 @@ function renderElevationChart(waypoints) {
     },
   };
 
-  if (_elevationChart) { _elevationChart.destroy(); _elevationChart = null; }
+  window.ChartBase.destruirEm(canvas); _elevationChart = null;   // #206
 
   _elevationChart = new Chart(canvas.getContext('2d'), {
     type: 'line',
@@ -580,7 +580,7 @@ function limparRota() {
   _kmMarkers = [];
   _endpointMarkers.forEach(m => _leafletMap?.removeLayer(m));
   _endpointMarkers = [];
-  if (_elevationChart) { _elevationChart.destroy(); _elevationChart = null; }
+  window.ChartBase.destruirEm('elevationChart'); _elevationChart = null;   // #206
 }
 
 /* ── Selector de rotas salvas ─────────────────────────────────────────── */

@@ -140,23 +140,16 @@
     return window.LazyLib.chart();
   }
 
+  /* As opções base MUDARAM para js/core/chart-base.js na v2.12.36 (#206), para
+     os 15 `new Chart(` do projeto — desktop incluso — usarem as mesmas. Daqui
+     saiu o molde: `animation:false` e o teto de devicePixelRatio nasceram
+     nesta função. O `elements.point.radius` fica, que é específico do mobile:
+     ponto em gráfico de 40px de altura é ruído. */
   function mChart(canvas, cfg) {
     if (!canvas || !window.Chart) return null;
-    const base = {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: false,
-      devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
-      plugins: { legend: { display: false } },
-      elements: { point: { radius: 0 } },
-    };
-    const opts = cfg.options || {};
-    cfg.options = Object.assign(base, opts, {
-      // Object.assign é raso: sem este merge explícito, um chamador que passa
-      // `plugins` (para um tooltip, p.ex.) apaga o legend:false do base e o
-      // Chart.js volta a desenhar a legenda dentro do canvas.
-      plugins: Object.assign({}, base.plugins, opts.plugins || {}),
-    });
+    const opts = window.ChartBase.opcoes(cfg.options || {});
+    cfg.options = Object.assign({ elements: { point: { radius: 0 } } }, opts);
+    window.ChartBase.destruirEm(canvas);
     return new Chart(canvas.getContext('2d'), cfg);
   }
 
