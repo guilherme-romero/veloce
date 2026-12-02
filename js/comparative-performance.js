@@ -247,11 +247,17 @@
     wireSelector();
 
     try {
-      const [unified, zoneDist, weights] = await Promise.all([
+      // As pesagens vêm do Storage, não da rede (#215): `Storage.loadAll()` já
+      // trouxe a coleção `weights` no boot (js/storage.js:125), e buscar de
+      // novo era uma requisição redundante a cada entrada em Desempenho.
+      // ⚠️ No gêmeo mobile esta MESMA linha não é redundante — lá o boot carrega
+      // só ['profile','training-log'] de propósito —, e por isso a correção de
+      // lá é `Storage.load(['weights'])`, não ler do cache.
+      const [unified, zoneDist] = await Promise.all([
         window.UnifiedActivities.get(180).catch(() => ({ items: [] })),
         window.Api.get('/garmin/zone-distribution-by-activity?days=180').catch(() => ({ items: [] })),
-        window.Api.get('/weights').catch(() => []),
       ]);
+      const weights = window.Storage ? Storage.getWeights() : [];
 
       _dados = {
         activities: (unified && unified.items) || [],
