@@ -5,7 +5,7 @@
    o CACHE_VERSION sincronizado manualmente — ele é a fonte da verdade do SW).
 ═══════════════════════════════════════════════════════════════════════ */
 
-const CACHE_VERSION = 'v2.12.34';
+const CACHE_VERSION = 'v2.12.35';
 const CACHE_NAME = `veloce-${CACHE_VERSION}`;
 
 // Cache das respostas de dados (/api/* GET). SEM versao de proposito: uma
@@ -89,6 +89,7 @@ const SHELL = [
   './js/pwa.js',
   './js/core/lazy-lib.js',
   './js/core/data-cache.js',
+  './js/core/render-guard.js',
   './js/core/metrics.js',
   './js/core/activity-stats.js',
   './js/core/weight-stats.js',
