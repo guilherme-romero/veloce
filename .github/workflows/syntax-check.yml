@@ -3,6 +3,13 @@ name: Syntax check
 on:
   pull_request:
     branches: [main]
+  # Reacionar à mão sem mexer no estado da PR (#218). Em 02/12/2026 o Actions
+  # não criou execução para a PR #205 por ~8 min — workflow `state=active`,
+  # `mergeStateStatus=CLEAN`, nenhum run na lista. O único contorno era
+  # `gh pr close` + `gh pr reopen`, porque o `pull_request` sem `types:` cobre
+  # `reopened`. Com o gatilho abaixo:
+  #   gh workflow run syntax-check.yml --ref <branch>
+  workflow_dispatch:
 
 jobs:
   node-syntax:
