@@ -51,6 +51,10 @@ let _weightsCache       = [];
 let _ridesCache         = [];
 let _trainingLogCache   = [];
 let _routesCache        = [];
+/* Quais coleções já foram buscadas nesta sessão — base do Storage.ensure
+   (#216). Marca, e não "cache vazio": coleção legitimamente vazia não pode
+   virar refetch a cada entrada de tela. */
+const _carregadas = new Set();
 
 /* ── Erro de API (fire-and-forget): log + toast se disponivel ───────── */
 function _apiError(op, err) {
@@ -156,11 +160,40 @@ const Storage = {
     });
 
     await Promise.all(tasks);
+    // Só marca o que deu certo: falha de rede não pode mascarar coleção ausente
+    // como "já carregada" e deixar a tela vazia para sempre.
+    const comFalha = new Set(failures.map((f) => f.label));
+    (nomes || []).forEach((n) => { if (LOADERS[n] && !comFalha.has(n)) _carregadas.add(n); });
     window.LOAD_ERRORS = failures;
     return failures;
   },
 
   loadAll: async () => Storage.load(Object.keys(LOADERS)),
+
+  /**
+   * Carrega só o que ainda NÃO foi carregado nesta sessão (#216).
+   *
+   * O `load` sempre vai à rede, e por isso uma view que precisasse de uma
+   * coleção tinha duas opções ruins: chamar `load` a cada entrada (requisição
+   * redundante) ou confiar que o boot a trouxe (e mostrar lista vazia em
+   * silêncio se não trouxe — a armadilha que a #215 já tinha mostrado em
+   * escala pequena). `ensure` é a terceira: custa zero quando o dado está, uma
+   * ida quando não está.
+   *
+   * O controle é por MARCA, não por "o cache está vazio": coleção legitimamente
+   * vazia (usuário sem pesagens) não pode virar refetch a cada tela.
+   */
+  ensure: async (nomes) => {
+    const faltam = (nomes || []).filter((n) => LOADERS[n] && !_carregadas.has(n));
+    if (!faltam.length) return [];
+    return Storage.load(faltam);
+  },
+
+  /** Marca coleções como não carregadas — usar depois de um sync. */
+  resetCarregadas: (nomes) => {
+    if (nomes == null) _carregadas.clear();
+    else (nomes || []).forEach((n) => _carregadas.delete(n));
+  },
 
   // Compat: alguns lugares chamavam loadWeights especificamente
   loadWeights: async () => {

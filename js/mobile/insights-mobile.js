@@ -292,7 +292,9 @@
   // instancias eram criadas num canvas 0x0 com listener de resize pendurado.
   // O onLeave TAMBEM incrementa: sem isso, sair e NAO voltar deixaria a carga
   // em voo renderizar na view escondida.
-  let _gen = 0;
+  // Guarda de render única (#207) — era um `_gen` próprio, uma de NOVE
+  // cópias manuais do mesmo padrão nesta base.
+  const _guardaView = window.RenderGuard.criar('insights-mobile');
 
   // As 7 chamadas da tela, isoladas para poderem ser memoizadas. O RENDER
   // continua rodando sempre — ver o comentario em load().
@@ -316,7 +318,7 @@
   async function load() {
     const view = document.getElementById(VIEW_ID);
     if (!view) return;
-    const gen = ++_gen;
+    const meuRender = _guardaView.novo();
     view.innerHTML = skeleton();
     MShell.wireSegment(view);
     destroyCharts();
@@ -334,7 +336,7 @@
     const { acts, health, vo2, dist, readiness, prs, weeklyRec } =
       await MShell.cached('insights', MShell.TTL_DADOS, buscarDados);
     await chartReady;
-    if (gen !== _gen) return;   // saiu da aba durante a busca
+    if (!meuRender.valido()) return;   // saiu da aba durante a busca
 
     const items = (acts && acts.items) || [];
     let ctl = null, atl = null, tsb = null, ctlSerie = [], atlSerie = [];
@@ -370,6 +372,6 @@
       MShell.setHeader({ eyebrow: 'Análise de carga', title: 'INSIGHTS DE TREINO' });
       load();
     },
-    onLeave: () => { _gen++; destroyCharts(); },
+    onLeave: () => { _guardaView.cancelar(); destroyCharts(); },
   });
 })();

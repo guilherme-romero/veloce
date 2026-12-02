@@ -68,8 +68,34 @@ const Api = (() => {
     return data;
   }
 
+  /* ── getCached: memoiza uma GET por URL (#214) ──────────────────────
+     O projeto tinha três caches e nenhum cobria "esta URL já foi buscada
+     agora": `UnifiedActivities` (por janela de dias), `DataCache` (por seção,
+     v2.12.32) e `Storage` (por coleção). Cada um nasceu de um caso particular,
+     então toda chamada nova de endpoint nascia sem proteção — e a duplicata só
+     aparecia se alguém medisse. Em 02/12/2026 apareceram duas:
+     `zone-distribution?days=30` pedido por Insights E por Desempenho, e
+     `personal-records` por Insights E pelo sino.
+
+     Três decisões de propósito:
+
+     1. **Só GET, e só quando o chamador pedir.** `get` continua sem cache. Um
+        cache ligado por baixo no `request()` pegaria POST/PUT/DELETE e serviria
+        resposta velha de mutação — pior que o desperdício que resolve.
+     2. **A chave é a URL inteira**, com query. `?days=30` e `?days=84` são
+        recursos diferentes.
+     3. **Delega no DataCache**, que já guarda a PROMESSA (chamadas concorrentes
+        coalescem numa ida só) e já é limpo pelos syncs em
+        `DataCache.invalidate()`. Sem segundo mecanismo de invalidação. */
+  function getCached(path, ttlMs) {
+    if (!window.DataCache) return request(path, { method: 'GET' });
+    const ttl = Number.isFinite(ttlMs) ? ttlMs : window.DataCache.TTL_DADOS;
+    return window.DataCache.cached(`GET ${BASE}${path}`, ttl, () => request(path, { method: 'GET' }));
+  }
+
   return {
     get:  (path)        => request(path, { method: 'GET' }),
+    getCached,
     post: (path, body)  => request(path, { method: 'POST', body }),
     put:  (path, body)  => request(path, { method: 'PUT',  body }),
     del:  (path, body)  => request(path, { method: 'DELETE', body: body ?? null }),

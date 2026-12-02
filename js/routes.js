@@ -642,4 +642,8 @@ function renderSavedRoutes() {
   });
 }
 
-window.Routes = { init: initRoutes };
+/* `renderSaved` é exportado desde a #216: a coleção `routes` não vem mais no
+   boot, então o `renderSavedRoutes()` do `initRoutes` roda com a lista vazia e
+   quem repinta é o router, depois do `Storage.ensure(['routes'])` na entrada da
+   seção. Sem este export, a lista de rotas salvas ficaria vazia em silêncio. */
+window.Routes = { init: initRoutes, renderSaved: renderSavedRoutes };

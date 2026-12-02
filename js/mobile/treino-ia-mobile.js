@@ -47,7 +47,9 @@
   let _geradoEm = null;
   let _selIdx = 0;
   let _hoje = null;
-  let _gen = 0;
+  // Guarda de render única (#207) — era um `_gen` próprio, uma de NOVE
+  // cópias manuais do mesmo padrão nesta base.
+  const _guardaView = window.RenderGuard.criar('treino-ia-mobile');
   // Trava de reentrada da geração. Não basta o `disabled` do botão: o header
   // é recriado a cada onEnter, então sair e voltar à aba no meio de uma
   // geração entregaria um botão novo, habilitado, e permitiria disparar outra
@@ -556,7 +558,7 @@
   async function load() {
     const view = document.getElementById(VIEW_ID);
     if (!view) return;
-    const gen = ++_gen;
+    const meuRender = _guardaView.novo();
     view.innerHTML = skeleton();
     MShell.wireSegment(view);
     // Os dois botões vivem no header (#m-header-actions), recriado a cada
@@ -570,11 +572,11 @@
 
     try {
       const resp = await Api.get('/weekly-training-plan').catch(() => ({ ok: false }));
-      if (gen !== _gen) return;
+      if (!meuRender.valido()) return;
       if (resp && resp.ok) mostrarResultado(resp.payload, resp.geradoEm);
       else mostrarVazio();
     } catch (err) {
-      if (gen !== _gen) return;
+      if (!meuRender.valido()) return;
       console.error('[treino-ia-mobile]', err);
       mostrarVazio('Falha ao carregar o plano de treino.');
     }
@@ -588,6 +590,6 @@
       MShell.setHeader({ eyebrow: 'Semana padrão via IA', title: 'TREINO', actions: headerActions() });
       load();
     },
-    onLeave: () => { _gen++; },
+    onLeave: () => { _guardaView.cancelar(); },
   });
 })();

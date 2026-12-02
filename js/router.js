@@ -121,10 +121,36 @@
        fazia, só que paga por quem abre a seção. */
     if (route.section === 'profile' && window.Charts?.init) {
       carregarSecao('perfil-charts', async () => {
+        // `weights` não vem mais no boot (#216): é lida só por seções.
+        await window.Storage?.ensure(['weights']);
         await window.LazyLib?.chart();
         window.Charts.init();
         window.renderAll?.();
       });
+    }
+
+    /* As seções que o `renderAll()` pintava no boot (#216) passaram a pintar na
+       entrada. O `renderAll` segue sendo um só e idempotente; o que mudou é
+       QUANDO ele roda — antes, quatro superfícies escondidas eram pintadas na
+       abertura do app e nenhuma delas era a tela visível. */
+    if (route.section === 'activities') {
+      // O mini-relatório de 90 dias e o heatmap vivem aqui, e o primeiro lê
+      // `weights` (média de peso).
+      carregarSecao('atividades-render', async () => {
+        await window.Storage?.ensure(['weights']);
+        window.renderAll?.();
+      });
+    }
+    if (route.section === 'rides' && window.Rides?.render) {
+      try { window.Rides.render(); } catch (e) { console.error('[router] Rides.render:', e); }
+    }
+    if (route.section === 'routes') {
+      carregarSecao('rotas-colecao', () => window.Storage?.ensure(['routes'])
+        .then(() => { try { window.Routes?.renderSaved?.(); } catch (_) {} }));
+    }
+    if (route.section === 'proximo-treino') {
+      // O comparativo lê Storage.getWeights() desde a #215.
+      carregarSecao('desempenho-colecao', () => window.Storage?.ensure(['weights']));
     }
 
     if (route.section === 'rides' && window.Rides?.loadWeather) {

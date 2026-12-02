@@ -99,8 +99,9 @@
   // via invalidate() no onLeave. Sem isso, trocar rápido pra Insights e
   // voltar antes da resposta chegar deixaria uma busca antiga sobrescrever
   // o resultado mais recente.
-  let _gen = 0;
-  function invalidate() { _gen++; }
+  // Guarda de render única (#207); era um `_gen` próprio.
+  const _guarda = window.RenderGuard.criar('analise-mobile');
+  function invalidate() { _guarda.cancelar(); }
 
   // activitiesPreCarregadas: desempenho-mobile.js já busca /activities/
   // unified?days=365 (superconjunto desta janela) e repassa o array direto,
@@ -109,7 +110,7 @@
   async function load(activitiesPreCarregadas) {
     const btn = $('m-pa-btn');
     if (!btn) return;
-    const gen = ++_gen;
+    const meuRender = _guarda.novo();
 
     // Vincula só uma vez — load() é re-chamado a cada visita à seção.
     if (!btn._wiredPerformanceAnalysisMobile) {
@@ -124,7 +125,7 @@
       let activities = activitiesPreCarregadas;
       if (!activities) {
         const unified = await window.UnifiedActivities.get(365).catch(() => ({ items: [] }));
-        if (gen !== _gen) return;
+        if (!meuRender.valido()) return;
         activities = (unified && unified.items) || [];
       }
 
@@ -146,14 +147,14 @@
       if (label) label.textContent = `Análise · ${grupoResumo.tamanho} saídas`;
 
       const cache = await window.Api.get('/performance-analysis?referenciaId=' + encodeURIComponent(resultado.referenciaId)).catch(() => null);
-      if (gen !== _gen) return;
+      if (!meuRender.valido()) return;
       if (cache && cache.ok) {
         mostrarResultado(cache.payload, cache.geradoEm, cache.vencida);
       } else {
         mostrarVazio('A análise é gerada automaticamente às 6h — toque em "Analisar de novo" pra forçar agora.');
       }
     } catch (err) {
-      if (gen !== _gen) return;
+      if (!meuRender.valido()) return;
       console.error('[performance-analysis-mobile]', err);
       mostrarVazio('Falha ao calcular o grupo de comparação.');
     }
@@ -163,7 +164,7 @@
     if (!_analiseAtual) return;
     const btn = $('m-pa-btn');
     if (!btn || btn.disabled) return;
-    const gen = _gen; // clique só acontece com a view ativa — não cria geração nova
+    const meuRender = _guarda.atual(); // clique só acontece com a view ativa
 
     const original = btn.innerHTML;
     btn.disabled = true;
@@ -171,12 +172,12 @@
 
     try {
       const resp = await window.Api.post('/performance-analysis', _analiseAtual);
-      if (gen !== _gen) return;
+      if (!meuRender.valido()) return;
       if (resp && resp.ok) {
         mostrarResultado(resp.payload, resp.geradoEm, false);
       }
     } catch (err) {
-      if (gen !== _gen) return;
+      if (!meuRender.valido()) return;
       console.error('[performance-analysis-mobile]', err);
       const corpo = err && err.body;
       if (corpo && corpo.cache) {
@@ -185,7 +186,9 @@
         mostrarVazio((corpo && corpo.error) || err.message || 'Análise indisponível no momento.');
       }
     } finally {
-      if (gen === _gen) {
+      // Só devolve o botão se este ainda é o render corrente — forma positiva
+      // do mesmo teste (#207).
+      if (meuRender.valido()) {
         btn.disabled = false;
         btn.innerHTML = original;
       }

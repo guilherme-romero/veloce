@@ -36,10 +36,12 @@ const path = require('path');
 const RAIZ = path.join(__dirname, '..');
 const { chromium } = require(require.resolve('playwright', { paths: [path.join(RAIZ, 'server')] }));
 
-/* Teto do boot. 13 é o medido na v2.12.32; o teste falha ACIMA disso, e quem
-   baixar o número de verdade deve baixar o teto junto — é o mesmo contrato do
-   SHELL em tests/shell-publico.js. */
-const TETO_BOOT = Number(process.env.TB_TETO_BOOT || 13);
+/* Teto do boot. Histórico: 39 antes da v2.12.32, 13 depois dela, **9** desde a
+   v2.12.35 (#216 — as coleções `weights` e `routes` saíram do caminho crítico e
+   o `renderAll` deixou de pintar quatro seções escondidas no boot). O teste
+   falha ACIMA do teto, e quem baixar o número de verdade baixa o teto junto —
+   mesmo contrato do SHELL em tests/shell-publico.js. */
+const TETO_BOOT = Number(process.env.TB_TETO_BOOT || 9);
 const PORTA = Number(process.env.TB_PORTA || 8141);
 
 const MIME = {

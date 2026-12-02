@@ -552,9 +552,10 @@ async function gatherAdherence() {
   } catch (_) { return null; }
 }
 
-let _waToken = 0;   // cancela respostas tardias de renders concorrentes (padrão _intensityToken)
+// Guarda de render única (#207); era um `_waToken` próprio.
+const _guardaWa = window.RenderGuard.criar('weight-analysis');
 async function renderWeightAnalysis() {
-  const myToken = ++_waToken;
+  const meuRender = _guardaWa.novo();
   const card = document.getElementById('weight-analysis');
   if (!card) return;
 
@@ -592,7 +593,7 @@ async function renderWeightAnalysis() {
   if (adBox)  adBox.hidden  = true;
 
   const aderencia = await gatherAdherence();
-  if (myToken !== _waToken) return;   // um render mais novo já assumiu
+  if (!meuRender.valido()) return;   // um render mais novo já assumiu
   const scenario  = WeightStats.metaScenario(a, { aderencia, pesoCorporal: a.pesoAtual });
 
   if (aderencia != null && isFinite(aderencia) && adBox) {
@@ -657,8 +658,15 @@ async function boot() {
     }
   };
 
-  // 1. Carrega todas as entidades do backend para os caches em memoria
-  await safe('Storage.loadAll()', () => Storage.loadAll());
+  /* 1. Coleções do CAMINHO CRÍTICO — as que a primeira tela (Início) e o sino
+        leem (#216). `profile` e `training-log` para a Home (getUser e a streak),
+        `rides` para o sino (RidesSchedule.nextRide em js/notifications.js:72).
+
+        `weights` e `routes` ficaram de fora: são lidas só por seções
+        (Perfil/Desempenho/Atividades e Rotas), que as pedem com
+        `Storage.ensure([...])` na entrada. É o padrão que o mobile já
+        documentava em js/mobile/boot.js. */
+  await safe('Storage.load(crítico)', () => Storage.load(['profile', 'training-log', 'rides']));
 
   // 1.1 Sinaliza falhas de carga (BUG-015) — evita o usuário pensar que
   // o banco sumiu e tentar recadastrar dados.
@@ -704,15 +712,22 @@ async function boot() {
      usuário podia nunca abrir, incluindo hr-zones e polyline por atividade.
 
      Quem chama agora é o js/router.js, com cache de 5 min por seção
-     (js/core/data-cache.js), então entrar e voltar não repete a carga.
-     `renderAll()` abaixo depende só do Storage — conferido: perfil, pesagens,
-     passeios, training-log e rotas, nada de Atividades ou Insights. */
+     (js/core/data-cache.js), então entrar e voltar não repete a carga. */
 
   // 6.8 Home (Fase 8.2) — landing page: esta FICA, é a tela que abre.
   await safe('Home.load()', () => window.Home && window.Home.load && window.Home.load());
 
-  // 7. Render global
-  await safe('renderAll()', () => renderAll());
+  /* 7. Render global — NÃO no boot (#216).
+        Medido: `renderAll()` pinta quatro superfícies e NENHUMA delas é a tela
+        que abre. `wa-msg` e `weightChart` vivem em #profile, `heatmap-card` em
+        #activities, `Rides.render()` no calendário de #rides, `Profile.render()`
+        em #profile — todas escondidas por `display:none` no boot. Início é
+        pintada pelo `Home.load()` acima.
+
+        Quem chama agora é o js/router.js, na entrada das seções que ele pinta.
+        Os caminhos de MUDANÇA de dado (salvar perfil, pesagem) seguem chamando
+        `renderAll()` direto, e isso não mudou — a função é idempotente e cada
+        render seu já no-opa quando o alvo não existe. */
 
   // 8. Wire dos botões fixos da nav
   await safe('Wire dos botões da nav', () => {
