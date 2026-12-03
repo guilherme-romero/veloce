@@ -21,13 +21,33 @@
   // Linha de provedor degradado (#186). Só aparece quando há algo errado:
   // com a Personal API respondendo, ou sem chave configurada, não há o que
   // dizer — e aviso que aparece sempre ninguém lê.
+  /* O que dizer por CAUSA da falha. Até a v2.12.39 havia uma frase só, com um
+     palpite no fim ("Se a chave expirou, gere outra") — e em 02/12/2026 a
+     Personal API caiu com HTTP 504, provedor fora, e a tela mandou gerar chave
+     nova. A causa vem classificada do backend desde sempre; o que faltava era
+     chegar aqui.
+
+     A ação é o que muda: `auth` é a única em que há algo a fazer. */
+  const CAUSA_TEXTO = {
+    auth:       { o: 'Chave da Personal API recusada',      fazer: 'A chave foi revogada ou expirou — gere outra no Garmin Developer Center.' },
+    servidor:   { o: 'Personal API fora do ar',             fazer: 'É do lado da Garmin; o conector Python está cobrindo. Nada a fazer.' },
+    transporte: { o: 'Personal API inalcançável',           fazer: 'Timeout ou rede; o conector Python está cobrindo. Nada a fazer.' },
+    rate_limit: { o: 'Personal API aplicou limite de uso',  fazer: 'Volta sozinho quando a janela de limite passar.' },
+    token:      { o: 'Personal API devolveu token estranho',fazer: 'Formato inesperado na troca de chave — vale olhar o log se persistir.' },
+  };
+  const CAUSA_PADRAO = { o: 'Personal API indisponível', fazer: 'O conector Python está cobrindo.' };
+
   function avisoProvedor(status) {
     if (!status.personalApiConfigured || !status.personalApiFalhaDesde) return '';
     const desde = fmtSyncParts(status.personalApiFalhaDesde);
-    const quando = desde.data === 'nunca' ? '' : ` desde ${esc(desde.data)}`;
+    // A idade é o que separa transitório de permanente — por isso ela fica,
+    // qualquer que seja a causa.
+    const quando = desde.data === 'nunca' ? ''
+      : ` desde ${esc(desde.data)}${desde.hora ? ' ' + esc(desde.hora) : ''}`;
+    const c = CAUSA_TEXTO[status.personalApiCausa] || CAUSA_PADRAO;
     return '<div class="conn-aviso-provedor">' +
-      `<i class="fa-solid fa-triangle-exclamation"></i> Personal API indisponível${quando}` +
-      ' — usando o conector Python. Se a chave expirou, gere outra no Garmin Developer Center.' +
+      `<i class="fa-solid fa-triangle-exclamation"></i> ${esc(c.o)}${quando}` +
+      ` — ${esc(c.fazer)}` +
       '</div>';
   }
   // Linha de extras parados (#194). Mesma filosofia do avisoProvedor acima:
