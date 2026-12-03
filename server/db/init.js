@@ -80,6 +80,13 @@ const migrations = [
   "ALTER TABLE garmin_sync_meta ADD COLUMN ultimo_provedor TEXT",
   'ALTER TABLE garmin_sync_meta ADD COLUMN personal_api_falha_desde TEXT',
   'ALTER TABLE garmin_sync_meta ADD COLUMN personal_api_ultimo_erro TEXT',
+  /* A CAUSA da falha, já classificada em services/garmin-personal.js ('auth',
+     'servidor', 'rate_limit', 'transporte', 'token') e até agora DESCARTADA no
+     caminho do banco. Sem ela o card de Conexões dizia a mesma frase para
+     tudo e sugeria a ação errada: em 02/12/2026 a Personal API caiu com HTTP
+     504 (provedor fora, nada a fazer) e a tela mandava "gere outra chave".
+     Mesma família da superfície que mentia o relógio do clima (#204). */
+  'ALTER TABLE garmin_sync_meta ADD COLUMN personal_api_causa TEXT',
   // #194: quando os EXTRAS (estado de treino, PRs, Hill+Endurance) foram
   // sincronizados pela última vez. Três trabalhos numa coluna: é o guard de
   // dedup do job diário (persistente, sobrevive a restart entre os ticks de

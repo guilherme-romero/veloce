@@ -533,13 +533,28 @@ function lerExtrasSync(db) {
 function persistirProvedor(db) {
   const info = providerInfo();
   try {
+    /* Upsert, não UPDATE — a mesma correção que o `marcarExtrasSync` logo
+       acima já tinha (#194), e que faltava aqui. A linha 1 nasce no primeiro
+       sync BEM-SUCEDIDO (routes/garmin.js, scheduler.js); num banco novo cuja
+       PRIMEIRA tentativa já encontra a Personal API fora, o UPDATE não
+       encontrava linha e o aviso de provedor degradado nunca aparecia — que é
+       exatamente o cenário para o qual a #186 existe. */
     db.prepare(`
-      UPDATE garmin_sync_meta SET ultimo_provedor = ?,
-        personal_api_falha_desde = ?, personal_api_ultimo_erro = ? WHERE id = 1
+      INSERT INTO garmin_sync_meta
+        (id, ultimo_provedor, personal_api_falha_desde, personal_api_ultimo_erro, personal_api_causa)
+      VALUES (1, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        ultimo_provedor          = excluded.ultimo_provedor,
+        personal_api_falha_desde = excluded.personal_api_falha_desde,
+        personal_api_ultimo_erro = excluded.personal_api_ultimo_erro,
+        personal_api_causa       = excluded.personal_api_causa
     `).run(
       info.ultimoProvedor,
       info.personalApiFalha?.desde || null,
       info.personalApiFalha?.erro  || null,
+      // A causa já vinha classificada e morria aqui. É ela que diz se a AÇÃO
+      // é "gere outra chave" (auth) ou "não há o que fazer" (servidor).
+      info.personalApiFalha?.causa || null,
     );
   } catch (_) { /* meta é diagnóstico: nunca derruba o sync */ }
 }

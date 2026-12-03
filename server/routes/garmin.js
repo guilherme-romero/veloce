@@ -73,7 +73,7 @@ async function routes(fastify) {
     const st = await garmin.status();
     const meta = fastify.db.prepare(`SELECT last_sync, last_count, last_total_count,
       ultimo_provedor, personal_api_falha_desde, personal_api_ultimo_erro,
-      extras_last_sync
+      personal_api_causa, extras_last_sync
       FROM garmin_sync_meta WHERE id = 1`).get();
     if (meta) {
       st.lastSyncAt = meta.last_sync;
@@ -86,6 +86,10 @@ async function routes(fastify) {
       st.personalApiConfigured = garmin.providerInfo().personalApiConfigured;
       st.personalApiFalhaDesde = meta.personal_api_falha_desde || null;
       st.personalApiUltimoErro = meta.personal_api_ultimo_erro || null;
+      // A causa classificada ('auth' | 'servidor' | 'rate_limit' | 'transporte'
+      // | 'token'). É o que deixa a tela AFIRMAR o que aconteceu em vez de
+      // supor "se a chave expirou…".
+      st.personalApiCausa = meta.personal_api_causa || null;
       // #194: os extras têm ciclo próprio (job diário). Sem este campo na
       // tela, a tabela congelar não aparece em lugar nenhum — foi assim que
       // cinco semanas sem fitness scores passaram sem ninguém ver.
