@@ -53,14 +53,10 @@
   // pedais de madrugada (start_date_local vem com "Z"). parseDT é hoisted.
   const fmtDate  = (iso) => { try { return parseDT(iso).toLocaleDateString('pt-BR'); } catch { return iso; } };
 
-  function delta(curr, prev, fmt) {
-    if (prev === 0 && curr === 0) return { txt: '—', cls: '' };
-    if (prev === 0)               return { txt: '+nova', cls: 'up' };
-    const pct = ((curr - prev) / prev) * 100;
-    const sign = pct >= 0 ? '▲ ' : '▼ ';
-    const cls  = pct >= 0 ? 'up' : 'down';
-    return { txt: sign + Math.abs(pct).toFixed(0) + '%', cls };
-  }
+  // Lógica pura, mora em js/core/activity-stats.js (carregado antes deste
+  // arquivo no index.html e já no SHELL do service worker) — é de lá que vem o
+  // teste. `fmt` formata o valor da semana passada que acompanha o percentual.
+  const delta = (curr, prev, fmt) => window.ActivityStats.weekDelta(curr, prev, fmt);
 
   // Normaliza timestamp Garmin ("YYYY-MM-DD HH:MM:SS") e Strava ("...Z") para Date local
   function parseDT(iso) {
@@ -254,14 +250,29 @@
     const calEl = $('week-cal');
     if (calEl) calEl.textContent = bucket.curr.calorias > 0 ? Math.round(bucket.curr.calorias).toLocaleString('pt-BR') + ' kcal' : '—';
 
-    const dKm   = delta(bucket.curr.km,       bucket.prev.km);
-    const dTime = delta(bucket.curr.time,     bucket.prev.time);
-    const dElev = delta(bucket.curr.elev,     bucket.prev.elev);
-    const dCnt  = delta(bucket.curr.count,    bucket.prev.count);
-    const dVel  = delta(bucket.curr.velMedia, bucket.prev.velMedia);
-    const dCal  = delta(bucket.curr.calorias, bucket.prev.calorias);
+    // O formatador casa a unidade do bloco: o número grande mostra só o valor
+    // (a unidade está no label), mas na linha do delta ela entra junto, senão o
+    // "111,2" ao lado do percentual fica solto.
+    const dKm   = delta(bucket.curr.km,       bucket.prev.km,       fmtKm);
+    const dTime = delta(bucket.curr.time,     bucket.prev.time,     fmtTime);
+    const dElev = delta(bucket.curr.elev,     bucket.prev.elev,     fmtElev);
+    const dCnt  = delta(bucket.curr.count,    bucket.prev.count,    (v) => String(v));
+    const dVel  = delta(bucket.curr.velMedia, bucket.prev.velMedia, (v) => v.toFixed(1).replace('.', ',') + ' km/h');
+    const dCal  = delta(bucket.curr.calorias, bucket.prev.calorias, (v) => Math.round(v).toLocaleString('pt-BR') + ' kcal');
 
-    const apply = (id, d) => { const el = $(id); if (!el) return; el.textContent = d.txt; el.className = 'week-stat-delta ' + d.cls; };
+    // Dois nós: a cor up/down fica no percentual, o valor da semana passada
+    // segue cinza pelo .week-stat-prev. createElement + textContent em vez de
+    // innerHTML — os valores são numéricos, mas não há motivo para montar HTML.
+    const apply = (id, d) => {
+      const el = $(id); if (!el) return;
+      el.className   = 'week-stat-delta ' + d.cls;
+      el.textContent = d.txt;
+      if (!d.prev) return;
+      const span = document.createElement('span');
+      span.className   = 'week-stat-prev';
+      span.textContent = ' · ' + d.prev;
+      el.appendChild(span);
+    };
     apply('week-km-delta',    dKm);
     apply('week-time-delta',  dTime);
     apply('week-elev-delta',  dElev);

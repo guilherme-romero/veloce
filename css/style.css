@@ -1354,6 +1354,9 @@ main {
 .week-stat-delta { margin-top: 6px; font-size: 11px; font-weight: 600; color: var(--muted2); }
 .week-stat-delta.up   { color: var(--green); }
 .week-stat-delta.down { color: var(--red); }
+/* Valor absoluto da semana passada ao lado do percentual: fica cinza,
+   enquanto o .up/.down colore só a seta e o %. */
+.week-stat-prev { color: var(--muted2); font-weight: 500; }
 
 .volume-card { padding: 18px; }
 .volume-card .chart-wrap { height: 220px; }
