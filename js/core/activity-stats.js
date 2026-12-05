@@ -126,7 +126,30 @@
     return { cells, ativos, dias, pct: dias ? (ativos / dias) * 100 : 0, padStart, padEnd };
   }
 
+  // Delta de uma métrica entre esta semana e a passada: texto pronto, classe de
+  // cor, e — desde a v2.12.41 — o valor ABSOLUTO da semana passada já formatado.
+  // O percentual sozinho não diz de onde você veio: "▲ 12%" tanto é 111→124 km
+  // quanto 8→9 km, e a leitura de "foi uma boa semana?" depende da base.
+  //
+  // `fmt` formata o valor anterior; sem ele, `prev` vem vazio e a linha fica só
+  // com o percentual — que é o comportamento de antes desta mudança.
+  //
+  // ⚠️ Quando não houve semana passada (prev === 0) NÃO há valor anterior a
+  // mostrar: "· 0" seria ruído, e o "+nova" já afirma o que aconteceu.
+  function weekDelta(curr, prev, fmt) {
+    if (prev === 0 && curr === 0) return { txt: '—',     cls: '',   prev: '' };
+    if (prev === 0)               return { txt: '+nova', cls: 'up', prev: '' };
+    const pct  = ((curr - prev) / prev) * 100;
+    const sign = pct >= 0 ? '▲ ' : '▼ ';
+    return {
+      txt:  sign + Math.abs(pct).toFixed(0) + '%',
+      cls:  pct >= 0 ? 'up' : 'down',
+      prev: fmt ? fmt(prev) : '',
+    };
+  }
+
   window.ActivityStats = {
     parseLocalDT, weekStatsFromActivities, totals, monthlyVolume, consistencyGrid,
+    weekDelta,
   };
 })();
