@@ -1,9 +1,21 @@
 # Dependências da venv do conector Garmin (server/garmin/venv).
 # A venv é gitignored; este arquivo documenta/pina a versão para reprodução.
 #
-# Recriar a venv:
-#   python3.12 -m venv server/garmin/venv
+# Recriar a venv (use o python3 DO SISTEMA, não uma versão fixa):
+#   python3 -m venv server/garmin/venv
 #   server/garmin/venv/bin/pip install -r server/garmin/requirements.txt
+#   server/garmin/venv/bin/python -c 'import garminconnect'   # confere
+#
+# ⚠️ NÃO prenda a um python3.X específico. Em 02/12/2026 um `apt upgrade` na LXC
+# trocou o Python 3.12 → 3.14 e REMOVEU o 3.12: o `venv/bin/python` (symlink
+# para `python3`) passou a resolver 3.14, o site-packages continuou em
+# `lib/python3.12/` e o conector morreu com `No module named 'garminconnect'`.
+# A falha é LATENTE — a Personal API seguiu cobrindo a saúde diária, e só as
+# atividades/readiness/pesos pararam, por três dias, sem ninguém notar.
+#
+# Assinatura para reconhecer de novo: `last_sync` congelado há dias enquanto
+# `extras_last_sync` está em dia (extras vêm da Personal API, em Node).
+# Depois de qualquer `apt upgrade` na LXC, rode o `import` acima.
 #
 # Fork mantido em github.com/guilherme-romero/python-garminconnect (v0.3.6).
 # Pin por commit para reprodutibilidade; @master move com o tempo.
