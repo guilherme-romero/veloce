@@ -30,9 +30,12 @@ const log = { info() {}, warn() {}, error() {} };
 let chamadas;
 function stubar({ status = [], prs = [], scores = [], readiness = [], falhar = null } = {}) {
   chamadas = { status: 0, prs: 0, scores: 0, readiness: 0 };
+  // `falhar` aceita string ou lista: o cenário de produção de 02–05/12/2026
+  // foi as TRÊS falharem juntas (venv do conector Python quebrado).
+  const quebradas = falhar == null ? [] : (Array.isArray(falhar) ? falhar : [falhar]);
   const resp = (nome, valor) => () => {
     chamadas[nome]++;
-    return falhar === nome ? Promise.reject(new Error('boom ' + nome)) : Promise.resolve(valor);
+    return quebradas.includes(nome) ? Promise.reject(new Error('boom ' + nome)) : Promise.resolve(valor);
   };
   garmin.listTrainingStatus    = resp('status', status);
   garmin.listPersonalRecords   = resp('prs', prs);
@@ -199,4 +202,180 @@ test('POST /api/garmin/sync-extras exige autenticação', async () => {
   // O webroot do nginx é público (BUG-072): toda rota precisa do gate.
   const res = await h.app.inject({ method: 'POST', url: '/api/garmin/sync-extras', payload: { days: 7 } });
   assert.equal(res.statusCode, 401);
+});
+
+/* ── O carimbo deixa de mentir ─────────────────────────────────────────
+ *
+ * Defeito encontrado em produção em 05/12/2026, depois de três dias ativo. O
+ * `apt upgrade` de 02/12 trocou o Python 3.12 → 3.14 e deixou o venv do
+ * conector órfão; as três chamadas de extras passaram a falhar com
+ * `No module named 'garminconnect'`. Como cada uma tinha `.catch(() => [])` e
+ * o `marcarExtrasSync` rodava INCONDICIONALMENTE depois, `extras_last_sync`
+ * foi gravado todo dia às 7h durante os três dias em que NADA chegou.
+ *
+ * O dano tem duas camadas, e a segunda é a pior:
+ *   1. a telemetria mentiu — investigando o incidente, `extras_last_sync` "de
+ *      hoje" foi o que me fez descartar o job de extras como suspeito;
+ *   2. o carimbo É o guard de dedup (`extrasRodouHoje`), então carimbar uma
+ *      falha SUPRIMIA a própria retentativa. O job se auto-silenciava.
+ *
+ * O `[]` por chamada continua certo (uma falha de PR não pode custar o score
+ * do dia). O que estava errado era descartar a informação de que falhou.
+ */
+
+test('falha nas três: NÃO carimba — era o que silenciava o job por dias', async () => {
+  const db = h.app.db;
+  limpar(db);
+  stubar({ status: [ITEM_STATUS], prs: [ITEM_PR], scores: [ITEM_SCORE],
+           falhar: ['status', 'prs', 'scores'] });
+
+  const r = await scheduler.syncGarminExtras(db, log);
+
+  assert.equal(garmin.lerExtrasSync(db), null,
+    'o carimbo cego aqui dizia "sincronizado hoje" com zero dado no banco');
+  assert.equal(r.completo, false);
+  assert.equal(r.falhas.length, 3, 'as três falhas são reportadas, não engolidas');
+});
+
+test('sem carimbo, a RETENTATIVA sobrevive — o tick de :30 ainda roda', async () => {
+  // A consequência que fecha o ciclo: extrasRodouHoje lê o carimbo. Se a falha
+  // carimbasse, o segundo tick da hora pularia e o dia inteiro ficava perdido
+  // com UMA falha transitória.
+  const db = h.app.db;
+  limpar(db);
+  stubar({ scores: [ITEM_SCORE], falhar: ['scores'] });
+
+  await scheduler.syncGarminExtras(db, log);
+
+  assert.equal(scheduler.extrasRodouHoje(db), false,
+    'falhou ⇒ o job precisa continuar elegível no tick de :30');
+});
+
+test('falha parcial: grava o que veio E não carimba', async () => {
+  // As duas metades juntas. O dado que chegou não se perde (resiliência da
+  // #194), e o carimbo não afirma frescor que os scores não têm.
+  const db = h.app.db;
+  limpar(db);
+  stubar({ status: [ITEM_STATUS], prs: [ITEM_PR], scores: [ITEM_SCORE], falhar: 'scores' });
+
+  const r = await scheduler.syncGarminExtras(db, log);
+
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM garmin_training_status').get().n, 1,
+    'o status entrou — falha de um não custa os outros');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM garmin_fitness_scores').get().n, 0);
+  assert.equal(garmin.lerExtrasSync(db), null, 'incompleto não carimba');
+  assert.equal(r.completo, false);
+  assert.deepEqual(r.falhas.map(f => f.split(':')[0]), ['scores'], 'a falha é NOMEADA');
+});
+
+test('falha NÃO avança um carimbo antigo (não basta "não gravar")', async () => {
+  // Um carimbo de ontem tem de CONTINUAR sendo de ontem. Se a falha o
+  // empurrasse para hoje, extrasRodouHoje voltaria a suprimir o job — o mesmo
+  // defeito por outro caminho.
+  const db = h.app.db;
+  limpar(db);
+  const ontem = new Date(Date.now() - 86400_000).toISOString();
+  garmin.marcarExtrasSync(db, ontem);
+  stubar({ falhar: ['status', 'prs', 'scores'] });
+
+  await scheduler.syncGarminExtras(db, log);
+
+  assert.equal(garmin.lerExtrasSync(db), ontem, 'o carimbo antigo fica intacto');
+  assert.equal(scheduler.extrasRodouHoje(db), false, 'e o job segue elegível hoje');
+});
+
+test('VAZIO não é falha: três listas vazias CARIMBAM', async () => {
+  // A distinção que o `.catch(() => [])` destruía. `listPersonalRecords`
+  // devolver [] é legítimo (nenhum recorde novo) e significa "consultei, não
+  // há nada" — isso é um sync bem-sucedido e tem de carimbar. Se este teste
+  // falhar, a correção virou o defeito oposto: o job nunca mais carimba em dia
+  // calmo e passa a repetir as 29 chamadas todo dia no tick de :30.
+  const db = h.app.db;
+  limpar(db);
+  stubar({ status: [], prs: [], scores: [] });
+
+  const r = await scheduler.syncGarminExtras(db, log);
+
+  assert.ok(garmin.lerExtrasSync(db), 'consultar e não achar nada é sucesso');
+  assert.equal(r.completo, true);
+  assert.deepEqual(r.falhas, []);
+});
+
+test('coletarExtras: separa falha de vazio e nomeia a chave quebrada', async () => {
+  const { dados, falhas } = await garmin.coletarExtras({
+    boa:   async () => [1, 2],
+    vazia: async () => [],
+    ruim:  async () => { throw new Error('explodiu'); },
+  });
+  assert.deepEqual(dados.boa, [1, 2]);
+  assert.deepEqual(dados.vazia, [], 'vazio legítimo passa como vazio');
+  assert.deepEqual(dados.ruim, [], 'falha também devolve [] — a resiliência fica');
+  assert.equal(falhas.length, 1, 'mas AGORA ela aparece');
+  assert.match(falhas[0], /^ruim: explodiu$/, 'com o nome da chamada e a mensagem');
+});
+
+/* ── A rota: mesma regra, mesmo motivo ────────────────────────────────── */
+
+test('rota sync-extras: falha ⇒ completo:false, sem carimbo, ok ainda true', async () => {
+  // A rota tinha o defeito idêntico, e nela é pior: um backfill manual que
+  // falha no meio carimbaria, e o carimbo suprimiria o job automático do dia —
+  // somando o buraco ao silêncio.
+  const db = h.app.db;
+  limpar(db);
+  stubar({ readiness: [], status: [ITEM_STATUS], prs: [ITEM_PR], scores: [ITEM_SCORE],
+           falhar: ['scores'] });
+
+  const res = await h.app.inject({
+    method: 'POST', url: '/api/garmin/sync-extras',
+    headers: { cookie }, payload: { days: 7 },
+  });
+  const body = res.json();
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(body.ok, true,
+    'a REQUISIÇÃO funcionou — js/garmin.js:340 e js/backup.js:477 julgam o passo por .error');
+  assert.equal(body.completo, false, 'quem quer saber se o dado chegou inteiro lê isto');
+  assert.deepEqual(body.falhas.map(f => f.split(':')[0]), ['scores']);
+  assert.equal(body.status, 1, 'o que veio foi gravado e contado');
+  assert.equal(garmin.lerExtrasSync(db), null, 'e não carimbou');
+});
+
+test('rota sync-extras: tudo OK ⇒ completo:true e carimba', async () => {
+  const db = h.app.db;
+  limpar(db);
+  stubar({ readiness: [], status: [ITEM_STATUS], prs: [ITEM_PR], scores: [ITEM_SCORE] });
+
+  const body = (await h.app.inject({
+    method: 'POST', url: '/api/garmin/sync-extras',
+    headers: { cookie }, payload: { days: 7 },
+  })).json();
+
+  assert.equal(body.completo, true);
+  assert.deepEqual(body.falhas, []);
+  assert.ok(garmin.lerExtrasSync(db), 'backfill manual completo dispensa o job do dia');
+});
+
+test('paridade do TRATAMENTO DE ERRO: rota e job decidem o carimbo igual', async () => {
+  // A #194 extraiu o SQL para o service para não haver duas cópias divergindo.
+  // O tratamento de erro era a parte ainda duplicada — e divergir aqui é como
+  // o defeito sobreviveria pela metade.
+  const db = h.app.db;
+  const cenario = { status: [ITEM_STATUS], prs: [ITEM_PR], scores: [ITEM_SCORE], falhar: ['prs'] };
+
+  limpar(db);
+  stubar(cenario);
+  const viaJob = await scheduler.syncGarminExtras(db, log);
+  const carimboJob = garmin.lerExtrasSync(db);
+
+  limpar(db);
+  stubar({ ...cenario, readiness: [] });
+  const viaRota = (await h.app.inject({
+    method: 'POST', url: '/api/garmin/sync-extras',
+    headers: { cookie }, payload: { days: 7 },
+  })).json();
+  const carimboRota = garmin.lerExtrasSync(db);
+
+  assert.equal(viaJob.completo, viaRota.completo, 'mesmo veredito de completude');
+  assert.equal(carimboJob, carimboRota, 'e mesma decisão de carimbo (ambos null)');
+  assert.equal(carimboJob, null);
 });

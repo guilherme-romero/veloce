@@ -158,13 +158,27 @@ async function syncGarminReadiness(db, log) {
 // dias, levando com ele o modal do Guia do Endurance Score.
 //
 // Cada chamada tem catch próprio devolvendo []: uma falha de PR não pode
-// custar o score do dia. Mesmo tratamento da rota.
+// custar o score do dia. Mesmo tratamento da rota (via garmin.coletarExtras).
+//
+// ⚠️ O CARIMBO SÓ SAI SE AS TRÊS PASSAREM. Em 02–05/12/2026 o venv do conector
+// Python quebrou, as três chamadas falharam, voltaram [] e o
+// `marcarExtrasSync` rodava de qualquer forma: `extras_last_sync` ficou "de
+// hoje às 7h" por três dias em que nada chegou, e como ele É o guard de dedup
+// (extrasRodouHoje), ele também SUPRIMIA a retentativa. O carimbo afirmava "o
+// job rodou" quando a leitura honesta era "os dados chegaram".
+//
+// Não carimbar numa falha custa no máximo UMA retentativa: o job só dispara
+// quando a hora é EXTRAS_HORA, que tem dois ticks (:00 e :30). O gate da hora
+// é o que impede isto de virar loop no ciclo de 30 min — e é a mesma
+// filosofia que extrasRodouHoje já aplica ao devolver false para lixo na
+// coluna: o modo de falha certo é rodar, não nunca rodar.
 async function syncGarminExtras(db, log) {
-  const [status, prs, scores] = await Promise.all([
-    garmin.listTrainingStatus(EXTRAS_DIAS).catch(e => { log.warn('[scheduler] extras status: ' + e.message); return []; }),
-    garmin.listPersonalRecords().catch(e => { log.warn('[scheduler] extras pr: ' + e.message); return []; }),
-    garmin.listFitnessScores(EXTRAS_DIAS).catch(e => { log.warn('[scheduler] extras scores: ' + e.message); return []; }),
-  ]);
+  const { dados: { status, prs, scores }, falhas } = await garmin.coletarExtras({
+    status: () => garmin.listTrainingStatus(EXTRAS_DIAS),
+    prs:    () => garmin.listPersonalRecords(),
+    scores: () => garmin.listFitnessScores(EXTRAS_DIAS),
+  });
+  falhas.forEach(f => log.warn('[scheduler] extras ' + f));
 
   const upStatus = db.prepare(garmin.TRAINING_STATUS_UPSERT_SQL);
   const upPR     = db.prepare(garmin.PERSONAL_RECORD_UPSERT_SQL);
@@ -176,9 +190,20 @@ async function syncGarminExtras(db, log) {
   });
   trx();
 
+  const contagens = { status: status.length, prs: prs.length, scores: scores.length };
+
+  if (falhas.length) {
+    // Sem carimbo: o tick de :30 tenta de novo, e se ele também falhar a
+    // janela de EXTRAS_DIAS do dia seguinte preenche o buraco — o
+    // auto-conserto que a #194 projetou e que o carimbo cego anulava.
+    log.warn({ ...contagens, falhas },
+             '[scheduler] garmin extras INCOMPLETO — carimbo não gravado');
+    return { ...contagens, completo: false, falhas };
+  }
+
   garmin.marcarExtrasSync(db);
-  log.info({ status: status.length, prs: prs.length, scores: scores.length },
-           '[scheduler] garmin extras');
+  log.info(contagens, '[scheduler] garmin extras');
+  return { ...contagens, completo: true, falhas: [] };
 }
 
 // Guard de dedup do job de extras. PERSISTENTE, não um Set em memória: a hora
