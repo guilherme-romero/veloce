@@ -700,12 +700,17 @@ async function routes(fastify) {
   fastify.post('/api/garmin/sync-extras', async (req, reply) => {
     const days = Math.min(Math.max(parseInt((req.body && req.body.days) || 7, 10) || 7, 1), 90);
     try {
-      const [readiness, status, prs, scores] = await Promise.all([
-        garmin.listTrainingReadiness(days, { noCache: true }).catch(e => { req.log.warn('readiness:' + e.message); return []; }),
-        garmin.listTrainingStatus(Math.min(days, 30), { noCache: true }).catch(e => { req.log.warn('status:' + e.message); return []; }),
-        garmin.listPersonalRecords({ noCache: true }).catch(e => { req.log.warn('pr:' + e.message); return []; }),
-        garmin.listFitnessScores(days, { noCache: true }).catch(e => { req.log.warn('scores:' + e.message); return []; }),
-      ]);
+      // coletarExtras distingue FALHA de VAZIO — paridade com o job do
+      // scheduler (#194 extraiu o SQL para o service justamente para não
+      // haver duas cópias divergindo; isto estende a regra ao tratamento de
+      // erro, que era a parte ainda duplicada).
+      const { dados: { readiness, status, prs, scores }, falhas } = await garmin.coletarExtras({
+        readiness: () => garmin.listTrainingReadiness(days, { noCache: true }),
+        status:    () => garmin.listTrainingStatus(Math.min(days, 30), { noCache: true }),
+        prs:       () => garmin.listPersonalRecords({ noCache: true }),
+        scores:    () => garmin.listFitnessScores(days, { noCache: true }),
+      });
+      falhas.forEach(f => req.log.warn('sync-extras ' + f));
 
       // Upserts — SQL vem do service (fonte única com o job do scheduler, #194)
       const upReadiness = fastify.db.prepare(garmin.READINESS_UPSERT_SQL);
@@ -720,10 +725,19 @@ async function routes(fastify) {
         scores.forEach(x    => upScore.run(garmin.bindFitnessScore(x)));
       });
       trx();
-      garmin.marcarExtrasSync(fastify.db);
 
+      // ⚠️ Carimbo só com as quatro chamadas OK. O carimbo é o guard de dedup
+      // do job diário (extrasRodouHoje): carimbar um backfill manual que
+      // falhou no meio suprimiria o job do dia, somando o buraco ao silêncio.
+      const completo = falhas.length === 0;
+      if (completo) garmin.marcarExtrasSync(fastify.db);
+
+      // `ok` segue true — a REQUISIÇÃO funcionou. Quem quer saber se o dado
+      // chegou inteiro lê `completo`/`falhas`. Mudar o `ok` quebraria os dois
+      // chamadores (js/garmin.js:340 e js/backup.js:477), que hoje julgam o
+      // passo por `.error` e pelas contagens.
       return {
-        ok: true, days,
+        ok: true, days, completo, falhas,
         readiness: readiness.length, status: status.length,
         prs: prs.length, scores: scores.length,
       };

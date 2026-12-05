@@ -522,6 +522,38 @@ function marcarExtrasSync(db, quando = new Date().toISOString()) {
   } catch (_) { /* meta é diagnóstico: nunca derruba o sync */ }
 }
 
+/* Coleta as chamadas de extras em paralelo distinguindo FALHA de VAZIO.
+ *
+ * ⚠️ O defeito que isto corrige (visto em produção em 02–05/12/2026): tanto o
+ * job quanto a rota tinham `.catch(() => [])` por chamada e chamavam
+ * `marcarExtrasSync` INCONDICIONALMENTE depois. Com o venv do conector Python
+ * quebrado, as três chamadas falharam, voltaram `[]`, e o carimbo foi gravado
+ * como se tivesse dado certo — `extras_last_sync` apareceu "de hoje às 7h"
+ * durante os três dias em que nada chegou. O carimbo dizia "o job rodou"
+ * quando a única leitura honesta seria "os dados chegaram".
+ *
+ * O `[]` por chamada CONTINUA certo: uma falha de PR não pode custar o score
+ * do dia. O que estava errado era perder a informação de que falhou. Aqui ela
+ * volta em `falhas`, e quem chama decide se carimba.
+ *
+ * Vazio ≠ falha: `listPersonalRecords` devolvendo `[]` legitimamente (sem
+ * recordes novos) não entra em `falhas`.
+ *
+ * @param {Record<string, () => Promise<any[]>>} chamadas
+ * @returns {Promise<{ dados: Record<string, any[]>, falhas: string[] }>}
+ */
+async function coletarExtras(chamadas) {
+  const nomes  = Object.keys(chamadas);
+  const falhas = [];
+  const vals = await Promise.all(nomes.map(async (nome) => {
+    try { return await chamadas[nome](); }
+    catch (e) { falhas.push(`${nome}: ${e.message}`); return []; }
+  }));
+  const dados = {};
+  nomes.forEach((n, i) => { dados[n] = vals[i]; });
+  return { dados, falhas };
+}
+
 /** Instante do último sync de extras, ou null. */
 function lerExtrasSync(db) {
   try {
@@ -562,7 +594,7 @@ function persistirProvedor(db) {
 module.exports = {
   isConfigured, status, login, logout,
   providerInfo, persistirProvedor, _resetProvider,
-  marcarExtrasSync, lerExtrasSync,
+  marcarExtrasSync, lerExtrasSync, coletarExtras,
   DAILY_HEALTH_UPSERT_SQL, DATAS_SEM_IDADE_FITNESS_SQL, bindDailyHealth,
   READINESS_UPSERT_SQL, bindReadiness,
   TRAINING_STATUS_UPSERT_SQL, bindTrainingStatus, TS_LABELS,
