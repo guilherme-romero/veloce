@@ -6,11 +6,15 @@
    e o HTML pede VERSIONADAS (`./js/app.js?v=2.12.41`) — e o fetch handler casa
    com `caches.match(req)` SEM `ignoreSearch`.
 
-   A medição confirmou o mecanismo e derrubou a conclusão: offline o app sobe.
-   Quem o sustenta é o CACHE HTTP do navegador (o nginx serve js/css com
+   A medição confirmou o mecanismo e derrubou a conclusão: offline o app subia.
+   Quem o sustentava era o CACHE HTTP do navegador (o nginx serve js/css com
    `expires 7d; immutable`), que satisfaz o `fetch()` do SW no miss — e o `put`
-   dinâmico do handler então conserta o Cache Storage, asset por asset.
-   Isolado o cache HTTP, sobra só o HTML: sem CSS, sem JS, APP_VERSION null.
+   dinâmico do handler então consertava o Cache Storage, asset por asset.
+   Isolado o cache HTTP, sobrava só o HTML: sem CSS, sem JS, APP_VERSION null.
+
+   Na v2.12.42 o pré-cache passou a ser versionado (`PRECACHE` em
+   service-worker.js), e a fase 3 daqui é a prova de que o conserto está em pé:
+   com o cache HTTP limpo, a página tem de subir inteira pelo SHELL.
 
    ⚠️ Duas armadilhas que este script carrega consertadas, porque custaram
       achados falsos antes:
@@ -41,8 +45,7 @@ const fs = require('fs');
 const path = require('path');
 const { launch, CDP, sleep } = require('./cdp.js');
 const { BASE } = require('./config.js');
-
-const RAIZ = path.join(__dirname, '..');
+const { lerShell, semQuery, RAIZ } = require('./shell-sw.js');
 const EXIGIR = process.argv.includes('--exigir-shell');
 const log = (...a) => console.log(...a);
 const inventario = `caches.keys().then(async ks => { const o = {}; for (const k of ks) {
@@ -163,37 +166,40 @@ function relatar(s) {
   s.servidas.filter((x) => /\.(js|css|html)(\?|$)/.test(x.url))
     .forEach((x) => log(`    ${x.url.replace(BASE, '')} → sw=${x.sw} disco=${x.disco}`));
   log(`  falhas (${s.falhas.length}):`);
-  s.falhas.forEach((f) => log(`    ${f.url.replace(BASE, '')} — ${f.erro}`));
+  s.falhas.forEach((f) => log(`    ${f.url.replace(BASE, '')} — ${f.erro}`
+    + (/\/api\/|\/cdn-cgi\//.test(f.url) ? '   [esperada offline, não é asset de SHELL]' : '')));
 }
 
-/* ── FASE 0 — estática: quanto do SHELL é inservível por construção ─────
-   Lê o SHELL de service-worker.js e cruza com os `?v=` dos três HTMLs. Não
-   precisa de browser nem de rede: é aritmética sobre o próprio repositório. */
-function quantificarShell() {
-  const sw = fs.readFileSync(path.join(RAIZ, 'service-worker.js'), 'utf8');
-  const bloco = sw.match(/const SHELL = \[([\s\S]*?)\n\];/);
-  if (!bloco) throw new Error('SHELL não encontrado em service-worker.js');
-  const shell = [...bloco[1].matchAll(/'(\.\/[^']*)'/g)].map((m) => m[1].replace(/^\.\//, ''));
+/* ── FASE 0 — estática: o pré-cache busca o que a página pede? ─────────
+   Era aqui que o defeito da #229 aparecia em aritmética: 84 das 103 entradas
+   (1.189 KB de 2.027 KB) eram pedidas com `?v=` e pré-cacheadas nuas, logo
+   inalcançáveis pelo `caches.match(req)` do handler. Não precisa de browser
+   nem de rede — é o `service-worker.js` cruzado com os três HTML.
 
+   O guarda de CI que impede a volta disso é `tests/shell-versionado.test.js`;
+   esta fase fica porque é o número que a #229 discute, e porque ela mede o
+   MESMO fato pelo caminho de fora. */
+function quantificarShell() {
+  const sw = lerShell();
   const pedidasComV = new Set();
   for (const h of ['index.html', 'login.html', 'mobile.html']) {
     const html = fs.readFileSync(path.join(RAIZ, h), 'utf8');
     for (const m of html.matchAll(/(?:src|href)="\.?\/?([^"?]+)\?v=/g)) pedidasComV.add(m[1]);
   }
-
-  const mortas = shell.filter((u) => pedidasComV.has(u));
+  const noPrecache = new Set(sw.precache.map((u) => u.replace(/^\.\//, '')));
+  const mortas = sw.arquivos.map((u) => u.replace(/^\.\//, ''))
+    .filter((rel) => pedidasComV.has(rel) && !noPrecache.has(rel + '?v=' + sw.versao));
   const peso = (lista) => lista.reduce((t, u) => {
-    try { return t + fs.statSync(path.join(RAIZ, u)).size; } catch (_) { return t; }
+    try { return t + fs.statSync(path.join(RAIZ, semQuery(u))).size; } catch (_) { return t; }
   }, 0);
 
-  log('\n== 0. estático: quanto do SHELL é inservível por construção ==');
-  log(`  entradas no SHELL: ${shell.length}  |  com ?v= no próprio SHELL: `
-    + shell.filter((u) => u.includes('?v=')).length);
-  log(`  pedidas pelas páginas COM ?v= (logo, nunca servidas): ${mortas.length}`);
-  log(`  restantes (html, manifest, webfonts, libs, ícones sem ?v=): ${shell.length - mortas.length}`);
-  log(`  peso das inservíveis: ${Math.round(peso(mortas) / 1024)} KB`
-    + `  de  ${Math.round(peso(shell) / 1024)} KB do SHELL local`);
-  return { shell: shell.length, mortas: mortas.length };
+  log('\n== 0. estático: o pré-cache busca o que a página pede? ==');
+  log(`  arquivos no SHELL: ${sw.arquivos.length}  |  URLs no pré-cache: ${sw.precache.length}`
+    + `  (versionadas: ${sw.precache.filter((u) => u.includes('?v=')).length})`);
+  log(`  pedidas com ?v= e pré-cacheadas de outra forma: ${mortas.length}`
+    + (mortas.length ? `  → ${Math.round(peso(mortas) / 1024)} KB inalcançáveis` : '  (nenhuma)'));
+  log(`  peso do pré-cache: ${Math.round(peso(sw.precache) / 1024)} KB`);
+  return { shell: sw.arquivos.length, mortas: mortas.length };
 }
 
 (async () => {
@@ -231,13 +237,24 @@ function quantificarShell() {
     relatar(c);
   } finally { c.fechar(); }
 
-  const shellSustenta = !!veredito && veredito.APP_VERSION !== null && c.falhas.length === 0;
+  /* O que conta como falha aqui é asset de SHELL. `/api/auth/me` falhar
+     offline é o comportamento CORRETO e deliberado — o handler nunca cacheia
+     `/api/auth/*`, porque um `/auth/me` em cache faria um usuário deslogado
+     parecer logado. O `/cdn-cgi/speculation` é da borda, não do app. Contar
+     esses dois reprovava o conserto da #229 com a página funcionando inteira
+     na tela, que é o veredito errado pelo motivo mais bobo. */
+  const falhasDeShell = c.falhas.filter((f) => !/\/api\/|\/cdn-cgi\//.test(f.url));
+  const shellSustenta = !!veredito && veredito.APP_VERSION !== null && falhasDeShell.length === 0;
   log('\n== conclusão ==');
-  log(`  ${estatico.mortas} das ${estatico.shell} entradas do SHELL são pedidas com ?v= e nunca servidas`);
+  log(`  entradas pedidas com ?v= e inalcançáveis no pré-cache: ${estatico.mortas}`
+    + ` (de ${estatico.shell} no SHELL)`);
   log(`  o SHELL sozinho sustenta a página offline: ${shellSustenta ? 'SIM' : 'NÃO'}`);
   if (!shellSustenta) {
-    log('  → offline hoje depende do cache HTTP do navegador (nginx: expires 7d, immutable),');
-    log('    não do SHELL. Sem ele e sem rede, sobra o HTML cru. É a #229.');
+    log('  → o offline está dependendo do cache HTTP do navegador (nginx: expires 7d,');
+    log('    immutable), não do SHELL. Sem ele e sem rede, sobra o HTML cru. É a #229.');
+  } else {
+    log('  → o pré-cache versionado (#229, v2.12.42) está em pé: o SW serve os assets');
+    log('    que a página pede, sem rede e sem cache HTTP.');
   }
   if (EXIGIR && !shellSustenta) {
     log('\nFAIL — --exigir-shell: o conserto da #229 não está em pé');

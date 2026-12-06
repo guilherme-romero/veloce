@@ -66,7 +66,8 @@ const ok = (nome, cond, extra = '') => {
 };
 
 async function checar(entrada) {
-  const rel = entrada.replace(/^\.\//, '');
+  const rel = entrada.replace(/^\.\//, '');          // pode levar `?v=…`
+  const arquivo = rel.split('?')[0];                  // é dele que sai a extensão
   const url = BASE.replace(/\/$/, '') + '/' + rel;
   let r;
   try {
@@ -75,7 +76,7 @@ async function checar(entrada) {
     return { rel, erro: e.message };
   }
   const ct = r.headers.get('content-type') || '';
-  const esperado = CT_ESPERADO[path.extname(rel).toLowerCase()];
+  const esperado = CT_ESPERADO[path.extname(arquivo).toLowerCase()];
   return {
     rel, status: r.status, ct,
     cf: r.headers.get('cf-ray') ? 'cloudflare' : '',
@@ -96,9 +97,12 @@ function motivo(r) {
 }
 
 (async () => {
-  const shell = arrayDoSW('SHELL');
+  // ⚠️ O que o `cache.addAll` busca não é o array SHELL: desde a #229
+  // (v2.12.42) 84 das 104 entradas vão com `?v=`. É a URL versionada que tem
+  // de servir 200 na borda — ela é que entra no pré-cache atômico. O caminho
+  // nu continua valendo para deduzir a extensão e o Content-Type esperado.
+  const shell = require('./shell-sw.js').lerShell().precache;
   const externos = arrayDoSW('EXTERNAL_ASSETS') || [];
-  if (!shell) { console.error('ERRO: não achei o array SHELL em service-worker.js'); process.exit(2); }
 
   const locais = shell.filter((e) => !/^https?:/.test(e));
   console.log(`\n  SHELL: ${shell.length} entradas (${locais.length} locais) · base: ${BASE}\n`);

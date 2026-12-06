@@ -55,10 +55,12 @@ const chk = (c, n, d) => c ? ok(n, d) : bad(n, d);
   console.log('  caches:', JSON.stringify(cache.contagem));
   chk(total >= 68, 'pre-cache do SHELL completou (>= 68 entradas)', `${total} entradas em ${cache.nomes.length} cache(s)`);
 
-  // Confere item a item se algo do SHELL ficou de fora.
-  const shell = fs.readFileSync(require('path').join(__dirname, '..', 'service-worker.js'), 'utf8')
-    .match(/const SHELL\s*=\s*\[([\s\S]*?)\];/)[1]
-    .match(/'([^']+)'/g).map(s => s.slice(1, -1));
+  // Confere item a item se algo do PRÉ-CACHE ficou de fora.
+  // ⚠️ Desde a #229 (v2.12.42) a lista certa NÃO é o array SHELL: o install
+  // busca as URLs com `?v=`, que são as que a página pede. Conferir contra os
+  // caminhos nus daria falso-negativo em 84 das 104 entradas — e conferir com
+  // `ignoreSearch` esconderia justamente o defeito que a #229 consertou.
+  const shell = require('./shell-sw.js').lerShell().precache;
   const faltando = await evalJson(cdp, sid, `
     const lista = ${JSON.stringify(shell)};
     const nomes = await caches.keys();
@@ -69,7 +71,7 @@ const chk = (c, n, d) => c ? ok(n, d) : bad(n, d);
       if (!achou) falta.push(item);
     }
     return falta;`);
-  chk(faltando.length === 0, `todos os ${shell.length} itens do SHELL estao no cache`,
+  chk(faltando.length === 0, `todos os ${shell.length} itens do PRE-CACHE estao no cache`,
       faltando.length ? faltando.join(', ') : '');
   out.info.faltando = faltando;
 
