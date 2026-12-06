@@ -28,6 +28,22 @@
    Default (config.js): http://127.0.0.1:8002 — isola o nginx e, por isso,
    NÃO cobre o Cloudflare, que é exatamente onde o incidente aconteceu. A
    execução que vale é contra a URL pública.
+
+   ⚠️ **SÓ DEPOIS DO DEPLOY.** Rodar isto contra a URL pública ANTES de o
+   código estar em produção ENVENENA a borda: desde a #229 as URLs levam `?v=`
+   da versão nova, o Cloudflare tem a query no cache key, e cada fetch daqui
+   grava o conteúdo ANTIGO sob a URL da versão nova — com `expires 7d`.
+
+   Aconteceu de verdade na v2.12.42: rodei este smoke na branch, antes do
+   merge, para provar que as 104 URLs versionadas serviam 200 na borda. Elas
+   serviam — e passaram a servir o corpo da v2.12.41. Depois do deploy, o
+   `?v=2.12.42` do `js/version.js` vinha HIT com `APP_VERSION = '2.12.41'`,
+   e a tela mostrava a versão velha com o HTML novo. O conserto foi relançar
+   como v2.12.43 (query nova, cache frio na borda).
+
+   Antes do deploy, valide contra o repo servido local
+   (`TB_BASE=http://127.0.0.1:8099`, com `python3 -m http.server`): prova a
+   integridade do pré-cache sem tocar na borda.
 ═══════════════════════════════════════════════════════════════════════ */
 'use strict';
 const fs = require('fs');

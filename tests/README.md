@@ -41,6 +41,31 @@ próprio nome, para falhar e cobrar atualização quando for corrigido.
 
 ## Armadilhas que custaram tempo
 
+### O smoke público ANTES do deploy envenena a borda (v2.12.42)
+
+Desde a #229 o pré-cache pede as URLs com `?v=` da versão nova, e o Cloudflare
+tem a **query string no cache key**. Rodar `shell-publico.js` ou `sw-offline.js`
+contra `https://veloce.arkhamcloud.net` **antes** de o código estar em produção
+grava o conteúdo **antigo** sob as URLs da versão nova, com `expires 7d`.
+
+Foi o que aconteceu na v2.12.42: o smoke rodou na branch (para provar que as 104
+URLs versionadas serviam 200 na borda — serviam), e depois do deploy o
+`js/version.js?v=2.12.42` vinha `HIT` com `APP_VERSION = '2.12.41'`. Conserto:
+relançar como v2.12.43, cuja query nunca tinha sido pedida.
+
+Para validar antes do deploy, sirva o repo local e aponte o `TB_BASE` para ele:
+
+```bash
+python3 -m http.server 8099 --bind 127.0.0.1     # na raiz do repo
+TB_BASE=http://127.0.0.1:8099 node tests/shell-publico.js
+TB_CHROME=/usr/bin/google-chrome-stable TB_BASE=http://127.0.0.1:8099 \
+  node tests/sw-offline.js --exigir-shell
+```
+
+localhost é secure context, então service worker e Cache API funcionam sem HTTPS.
+
+
+
 **Existir no disco não é ser servido (2026-11-09).** Entre o repositório e o navegador há nginx,
 Cloudflare, MIME e cache — quatro coisas que quebram em silêncio. A v2.12.19 subiu com os gráficos
 do desktop fora porque o WAF do Cloudflare bloqueia **qualquer caminho com `/vendor/`** (assinatura
