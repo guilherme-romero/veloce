@@ -5,7 +5,7 @@
    o CACHE_VERSION sincronizado manualmente — ele é a fonte da verdade do SW).
 ═══════════════════════════════════════════════════════════════════════ */
 
-const CACHE_VERSION = 'v2.12.41';
+const CACHE_VERSION = 'v2.12.42';
 const CACHE_NAME = `veloce-${CACHE_VERSION}`;
 
 // Cache das respostas de dados (/api/* GET). SEM versao de proposito: uma
@@ -136,6 +136,71 @@ const SHELL = [
   // dados_usuario.txt entra como cache opcional — não falha install se faltar
 ];
 
+/* ── O que o pré-cache REALMENTE busca (#229) ────────────────────────────
+   O array acima lista os ARQUIVOS. O que as páginas pedem é outra coisa: o
+   HTML carrega tudo com `?v=` (`./js/app.js?v=2.12.42`), e o handler de asset
+   casa com `caches.match(req)` **sem** `ignoreSearch`. Pré-cachear a URL nua,
+   portanto, guardava algo que nunca era servido.
+
+   Medido na v2.12.41, com `tests/sw-offline.js`: 84 das 103 entradas (1.189 KB
+   de 2.027 KB) eram inalcançáveis por construção. O app subia offline só
+   porque o `fetch()` do SW era atendido pelo CACHE HTTP do navegador (o nginx
+   serve js/css com `expires 7d; immutable`); isolado o cache HTTP, sobrava o
+   HTML cru — sem CSS, sem JS, `APP_VERSION` null.
+
+   ⚠️ `ignoreSearch: true` foi considerado e DESCARTADO: ele passaria a servir
+   as cópias nuas, e as da borda estavam velhas (`version.js` em 2.12.24).
+
+   ⚠️ Nem tudo leva `?v=`. Quem é pedido NU tem de ficar nu, ou volta a ser
+   peso morto — agora do outro lado. São quatro famílias, e cada uma tem um
+   requerente diferente do HTML:
+     · a navegação (`./`, os três HTML) — o fallback offline casa por nome;
+     · os ícones do manifest e o do push (`showNotification` pede nu);
+     · as webfonts, pedidas pelo `url()` dentro do CSS;
+     · as libs de `js/lib/`, que o `js/core/lazy-lib.js` injeta sem versão.
+
+   `tests/shell-versionado.test.js` confere esta classificação contra os três
+   HTML a cada CI — se um `?v=` novo aparecer no HTML, ou um sumir, o teste
+   falha em vez de a entrada virar peso morto em silêncio. */
+const SHELL_NU = new Set([
+  './',
+  './index.html',
+  './mobile.html',
+  './login.html',
+  './robots.txt',
+  './icons/icon-192.png',          // manifest + ícone do push (nu, no showNotification)
+  './icons/icon-512.png',
+  './icons/icon-192-maskable.png',
+  './icons/icon-512-maskable.png',
+  './css/fonts/archivo-variable.woff2',
+  './css/fonts/bebas-neue-400.woff2',
+  './css/webfonts/fa-solid-900.woff2',
+  './css/webfonts/fa-brands-400.woff2',
+  './js/lib/chart-4.4.0.umd.min.js',
+  './js/lib/leaflet-1.9.4/leaflet.js',
+  './js/lib/leaflet-1.9.4/leaflet.css',
+  './js/lib/leaflet-1.9.4/images/layers.png',
+  './js/lib/leaflet-1.9.4/images/layers-2x.png',
+  './js/lib/leaflet-1.9.4/images/marker-icon.png',
+]);
+
+// Pedidos das DUAS formas: o HTML pede com `?v=`, os dois manifests listam a
+// URL nua em `icons[].src`. Entra duas vezes — são 2 KB para não escolher.
+const SHELL_AMBOS = [
+  './icons/favicon.svg',
+];
+
+// `?v=` igual ao do HTML. O CACHE_VERSION é a fonte da verdade do SW; o `v` do
+// prefixo sai fora porque o HTML escreve `?v=2.12.42`, não `?v=v2.12.42`.
+const VERSAO_QS = '?v=' + CACHE_VERSION.replace(/^v/, '');
+
+// É ISTO que o install busca — e é por esta lista que o `caches.match(req)` do
+// handler passa a encontrar o que a página pediu.
+const PRECACHE = [
+  ...SHELL.map((u) => (SHELL_NU.has(u) ? u : u + VERSAO_QS)),
+  ...SHELL_AMBOS,
+];
+
 // Não há mais terceiros vindo de CDN: Font Awesome saiu na #9, Chart.js e
 // Leaflet na #169. O array EXTERNAL_ASSETS e o bloco que o consumia no install
 // foram REMOVIDOS aqui, de propósito — o fetch era `no-cors` e devolvia
@@ -148,8 +213,9 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
-      // Shell crítico
-      await cache.addAll(SHELL).catch(err => {
+      // Shell crítico — PRECACHE, não SHELL: as URLs versionadas são as que a
+      // página pede, e são elas que o handler consegue casar depois (#229).
+      await cache.addAll(PRECACHE).catch(err => {
         console.warn('[SW] addAll partial failure:', err);
       });
       // Ativa SEMPRE a nova versão imediatamente (não espera o banner).
