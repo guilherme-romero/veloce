@@ -903,6 +903,49 @@ function fmtTime(iso) {
   return new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 }
 
+/* Qualidade do ar (#203) — troca o placeholder pelas linhas reais.
+   Fora do openWeatherDetail porque o modal é sincrono e o dado é assincrono:
+   o clique abre na hora e as linhas chegam depois.
+
+   O fetch é no CLIQUE, não no boot: a #205 derrubou o boot de 39 para 13
+   requisições e tests/boot-requests.js fixa isso. `Api.getCached` guarda a
+   promessa e é limpo pelos syncs, então reabrir o modal não custa rede. */
+async function preencherArDoDia(root, dateStr) {
+  const slot = root.querySelector('[data-ar-slot]');
+  if (!slot || !window.AirQuality) return;
+
+  let dado = null;
+  try {
+    const ar = await window.Api.getCached('/weather/air-quality', WEATHER_TTL_MS);
+    dado = AirQuality.porData(ar)[dateStr] || null;
+  } catch (e) {
+    // Falha de rede cai na MESMA linha de "sem previsão": para quem olha, não
+    // ter o dado e não conseguir buscá-lo são a mesma coisa. O host do ar é
+    // separado do /forecast e cai sozinho (medido em 01/12/2026), então esta
+    // borda é rotina, não exceção.
+    dado = null;
+  }
+  if (!slot.isConnected) return;   // modal fechado antes da resposta chegar
+
+  /* `esc` direto, sem o `window.esc || (s => String(s))` que o resto do arquivo
+     usa: aquele fallback NÃO escapa nada (catalogado como MENOR em BUGS.md para
+     js/bikes.js), e aqui há texto derivado do upstream. js/utils.js carrega
+     antes deste arquivo nos dois HTML, então a ausência é bug de carga, não
+     caminho a cobrir com um fallback que silenciosamente deixa passar.
+
+     Escapa também `icone` e `token`, que vão para dentro de ATRIBUTO. Hoje os
+     dois saem de constantes do core, nunca do payload — mas o que separa isso
+     de uma injeção em `style=` é uma invariante não escrita, e um refactor que
+     faça `classificar()` ecoar rótulo do upstream a quebra em silêncio. */
+  const escFn = window.esc;
+  if (!escFn) return;
+  slot.outerHTML = AirQuality.linhasDoDia(dado).map(l => `
+    <div class="rws-detail-row">
+      <span class="rws-detail-key"><i class="fa-solid ${escFn(l.icone)}"></i> ${escFn(l.rotulo)}</span>
+      <span class="rws-detail-val"${l.token ? ` style="color:var(--${escFn(l.token)})"` : ''}>${escFn(l.valor)}</span>
+    </div>`).join('');
+}
+
 function openWeatherDetail(day) {
   if (!window.Modals) return;
   const escFn = window.esc || (s => String(s ?? ''));
@@ -934,6 +977,10 @@ function openWeatherDetail(day) {
         ${row('fa-wind', 'Vento máximo', `${Math.round(day.vento)} km/h`)}
         ${day.rajada != null ? row('fa-tornado', 'Rajadas', `${Math.round(day.rajada)} km/h`, day.rajada > 40 ? 'var(--red)' : '') : ''}
         ${day.uv != null ? row('fa-sun', 'Índice UV', `${Math.round(day.uv)}`, day.uv >= 8 ? 'var(--amber)' : '') : ''}
+        <div class="rws-detail-row" data-ar-slot>
+          <span class="rws-detail-key"><i class="fa-solid fa-smog"></i> Qualidade do ar</span>
+          <span class="rws-detail-val" style="color:var(--muted2)">carregando…</span>
+        </div>
         ${row('fa-sun', 'Nascer do sol', fmtTime(day.sunrise))}
         ${row('fa-moon', 'Pôr do sol', fmtTime(day.sunset))}
         ${row('fa-gauge', 'Esforço estimado', day.esf.severidade, day.esf.color)}
@@ -944,6 +991,7 @@ function openWeatherDetail(day) {
     actions: [
       { label: 'Fechar', kind: 'ghost', onClick: () => Modals.close() },
     ],
+    onMount: (root) => preencherArDoDia(root, day.dateStr),
   });
 }
 

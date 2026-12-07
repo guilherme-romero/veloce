@@ -177,11 +177,45 @@
           day.rajada > 40 ? 'red' : '') : ''}
         ${day.uv != null ? linha('fa-sun', 'Índice UV', String(Math.round(day.uv)),
           day.uv >= 8 ? 'amber' : '') : ''}
+        <div class="m-prow" data-ar-slot>
+          <span class="m-prow-key"><i class="fa-solid fa-smog"></i> Qualidade do ar</span>
+          <span class="m-prow-val" style="font-size:15px;color:var(--muted2)">carregando…</span>
+        </div>
         ${linha('fa-sun', 'Nascer do sol', hora(day.sunrise))}
         ${linha('fa-moon', 'Pôr do sol', hora(day.sunset))}
       `,
       actions: [{ label: 'Fechar', kind: 'ghost', onClick: () => Modals.close() }],
+      onMount: (root) => preencherAr(root, day.dateStr),
     });
+  }
+
+  /* Qualidade do ar (#203) — o sheet abre sincrono e as linhas chegam depois.
+     Mesma regra do desktop (js/core/air-quality.js), markup próprio: aqui o
+     helper de linha recebe o NOME do token, lá recebe `var(--token)`.
+
+     Busca no toque do dia, não no boot — a #205 derrubou o boot de 39 para 13
+     requisições. `Api.getCached` delega no DataCache, que coalesce chamadas
+     concorrentes e é limpo pelos syncs. */
+  async function preencherAr(root, dateStr) {
+    const slot = root.querySelector('[data-ar-slot]');
+    if (!slot || !window.AirQuality) return;
+
+    let dado = null;
+    try {
+      const ar = await Api.getCached('/weather/air-quality', WEATHER_TTL_MS);
+      dado = AirQuality.porData(ar)[dateStr] || null;
+    } catch (e) {
+      // Sem dado e sem conseguir buscar são a mesma linha para quem olha. O
+      // host do ar é separado do /forecast e cai sozinho (medido em 01/12).
+      dado = null;
+    }
+    if (!slot.isConnected) return;   // sheet fechado antes da resposta
+
+    slot.outerHTML = AirQuality.linhasDoDia(dado).map((l) => `
+      <div class="m-prow">
+        <span class="m-prow-key"><i class="fa-solid ${esc(l.icone)}"></i> ${esc(l.rotulo)}</span>
+        <span class="m-prow-val" style="font-size:15px${l.token ? `;color:var(--${esc(l.token)})` : ''}">${esc(l.valor)}</span>
+      </div>`).join('');
   }
 
   async function buscarClima() {

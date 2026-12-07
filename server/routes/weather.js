@@ -3,6 +3,10 @@
    Evita problemas de CORS/CSP no cliente ao fazer o fetch pelo servidor.
 ═══════════════════════════════════════════════════════════════════════ */
 const { requireAuth } = require('../middleware/auth');
+// A agregação do ar por dia é a MESMA regra que as duas UIs usam para pintar,
+// então vive em js/core e chega aqui pelo shim — o mesmo caminho pelo qual o
+// digest de push usa o WeatherRating (#203).
+const { AirQuality } = require('../utils/core-modules');
 
 const SP_LAT = -23.5505;
 const SP_LON = -46.6333;
@@ -44,6 +48,26 @@ function buildUrl({ lat, lon, days = 16, includeHourly = false }) {
   return url;
 }
 
+/* Qualidade do ar (#203) — OUTRO host do Open-Meteo, e de propósito: em
+   01/12/2026 o `/v1/forecast` passou horas em 503 enquanto o air-quality
+   respondia 200 do mesmo IP. São serviços separados, não caem junto.
+
+   `days = 5` porque é o que o upstream ENTREGA: pedindo 7 a partir de
+   07/12/2026, a última hora com dado foi `2026-12-11T21:00` e os dois dias
+   seguintes vieram 48 horas de `null`. Pedir mais só traria null.
+
+   Não há bloco `daily` para ar (`daily=european_aqi_max` é rejeitado com
+   `Cannot initialize ForecastVariableDaily`), então pedimos `hourly` e
+   agregamos em AirQuality.agregarPorDia. */
+const AIR_HOURLY_FIELDS = ['european_aqi', 'ozone'].join(',');
+
+function buildAirUrl({ lat, lon, days = 5 }) {
+  return `https://air-quality-api.open-meteo.com/v1/air-quality` +
+    `?latitude=${lat}&longitude=${lon}` +
+    `&hourly=${AIR_HOURLY_FIELDS}` +
+    `&timezone=America%2FSao_Paulo&forecast_days=${days}`;
+}
+
 // Cache em módulo por URL (lat/lon já arredondados por quem chama), TTL
 // 1 HORA — sem isso cada F5/aba nova/reabertura do PWA bate de novo no
 // upstream pros MESMOS pontos (São Paulo fixo em /forecast; rotas
@@ -70,28 +94,53 @@ const _cache = new Map();   // url -> { data, ts }
    por nada. */
 const STALE_MAX_MS = 24 * 60 * 60 * 1000;
 
+/* Teto PRÓPRIO do ar (#203). O de 24h acima se justifica pelo que o dado É,
+   "uma previsão de 16 DIAS" — algumas horas mudam pouco nela. O ar não tem
+   essa defesa: é série HORÁRIA, o que mostramos é o pico de uma janela de 12h,
+   e o horizonte todo são ~5 dias. Seis horas ainda descrevem a forma do mesmo
+   dia; um dia inteiro de atraso descreve outro dia. */
+const STALE_MAX_AR_MS = 6 * 60 * 60 * 1000;
+
+/* Teto do fetch. Antes era um `await fetch(url)` nu, à mercê do default do
+   Undici (~300 s de headers timeout): um upstream pendurado travava a faixa de
+   clima até o navegador desistir. Com dois hosts upstream desde a #203 a chance
+   dobrou, e desistir cedo é seguro justamente porque o `stale-if-error` abaixo
+   trata o timeout igual a um 503. */
+const FETCH_TIMEOUT_MS = 10 * 1000;
+
 /* Lança só quando NÃO há nada utilizável — o caller decide o status. Evita o
    antipadrão de escrever no reply dentro de um helper (BUG-011).
+   @param {number} [opts.staleMaxMs] — teto do stale-if-error desta chamada.
    @returns {{data: Object, fetchedAt: string, stale: boolean}} */
-async function fetchOpenMeteo(url) {
+async function fetchOpenMeteo(url, { staleMaxMs = STALE_MAX_MS } = {}) {
   const hit = _cache.get(url);
   if (hit && (Date.now() - hit.ts) < CACHE_TTL_MS) {
     return { data: hit.data, fetchedAt: new Date(hit.ts).toISOString(), stale: false };
   }
-  let resp;
+  /* UM try para as TRÊS formas de o upstream falhar — transporte, status e
+     corpo —, porque as três têm o mesmo tratamento: o `stale-if-error`.
+
+     ⚠️ O `resp.json()` tem de estar AQUI DENTRO. O `AbortSignal.timeout`
+     aborta a operação inteira, leitura do corpo inclusive: com headers em 3 s
+     e o corpo pendurado, o sinal dispara aos 10 s e o `json()` rejeita. Com
+     ele fora do try a exceção passava POR CIMA do `_staleOuLanca` e virava
+     502 mesmo havendo cache de 30 min — exatamente a troca de "dado levemente
+     velho por nada" que o teto de 24h existe para impedir. De quebra, cobre o
+     corpo não-JSON de um upstream degradado atrás de proxy. */
+  let data;
   try {
-    resp = await fetch(url);
+    const resp = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    if (!resp.ok) {
+      const err = new Error(`open-meteo respondeu ${resp.status}`);
+      err.upstreamStatus = resp.status;
+      throw err;
+    }
+    data = await resp.json();
   } catch (e) {
     // Falha de transporte (DNS, TCP, timeout) é tão "upstream fora" quanto um
     // 5xx, e antes desta mudança escapava sem passar pelo fallback.
-    return _staleOuLanca(url, e);
+    return _staleOuLanca(url, e, staleMaxMs);
   }
-  if (!resp.ok) {
-    const err = new Error(`open-meteo respondeu ${resp.status}`);
-    err.upstreamStatus = resp.status;
-    return _staleOuLanca(url, err);
-  }
-  const data = await resp.json();
   const ts = Date.now();
   _cache.set(url, { data, ts });
   // TTL só bloqueia leitura stale, não remove — sem isto o Map só cresce
@@ -101,7 +150,9 @@ async function fetchOpenMeteo(url) {
   if (_cache.size > 200) {
     for (const [k, v] of _cache) {
       // A poda respeita o TETO do stale, não o TTL: apagar aos 30 min
-      // destruiria justamente o que o `stale-if-error` serve numa queda.
+      // destruiria justamente o que o `stale-if-error` serve numa queda. Usa o
+      // teto MAIOR dos dois: podar pelo do ar (6h) jogaria fora previsão que
+      // ainda serviria por 18h.
       if (Date.now() - v.ts >= STALE_MAX_MS) _cache.delete(k);
     }
   }
@@ -110,10 +161,10 @@ async function fetchOpenMeteo(url) {
 
 /* Fallback do upstream fora: devolve o cache velho se ele existir e ainda
    estiver dentro do teto; senão relança, e aí o caller responde 502. */
-function _staleOuLanca(url, err) {
+function _staleOuLanca(url, err, staleMaxMs = STALE_MAX_MS) {
   const hit = _cache.get(url);
   if (hit) {
-    if ((Date.now() - hit.ts) < STALE_MAX_MS) {
+    if ((Date.now() - hit.ts) < staleMaxMs) {
       return { data: hit.data, fetchedAt: new Date(hit.ts).toISOString(), stale: true };
     }
   }
@@ -154,6 +205,27 @@ async function routes(fastify) {
     } catch (err) {
       req.log.warn({ err }, 'weather proxy falhou');
       return reply.code(502).send({ error: 'Previsão indisponível' });
+    }
+  });
+
+  /* ── GET /api/weather/air-quality — qualidade do ar de SP (#203) ──────
+     Devolve NÚMEROS, não julgamento: arrays paralelos no mesmo formato do
+     `daily` do /forecast, e quem classifica é js/core/air-quality.js no
+     cliente — a mesma divisão que o clima já tem com o WeatherRating.
+
+     O path PRECISA começar com `/api/weather/`: é o prefixo ao qual
+     service-worker.js restringe o fallback ao DATA_CACHE em 5xx, e assim o ar
+     herda a terceira camada de resiliência de graça. */
+  fastify.get('/api/weather/air-quality', async (req, reply) => {
+    try {
+      const { data, ...meta } = await fetchOpenMeteo(
+        buildAirUrl({ lat: SP_LAT, lon: SP_LON }),
+        { staleMaxMs: STALE_MAX_AR_MS },
+      );
+      return comIdade(AirQuality.agregarPorDia(data.hourly), meta);
+    } catch (err) {
+      req.log.warn({ err }, 'weather air-quality falhou');
+      return reply.code(502).send({ error: 'Qualidade do ar indisponível' });
     }
   });
 
