@@ -50,6 +50,20 @@ test('tudo que o HTML pede com ?v= está no pré-cache COM ?v=', () => {
   assert.deepEqual(faltando, [], 'pedidas com ?v= e pré-cacheadas de outra forma');
 });
 
+/* A asserção de cima percorre o SHELL e só olha o que JÁ está lá, então um
+   arquivo que o HTML pede e que ninguém pôs no SHELL é invisível para ela.
+   Descoberto na #203: tirei `js/core/air-quality.js` do SHELL de propósito e a
+   suíte inteira passou. É a #229 pelo avesso — o arquivo não fica como peso
+   morto no cache, fica FORA dele, e o app perde o offline daquele arquivo em
+   silêncio. A regra do CLAUDE.md ("arquivo novo em js/ vai para o SHELL")
+   existia; o que faltava era alguém conferindo.
+
+   `assets.test.js` cobre essa direção só para `js/lib/`. Aqui é para tudo. */
+test('tudo que o HTML pede com ?v= ESTÁ no SHELL — a direção contrária', () => {
+  const fora = [...html.comV].filter((rel) => !sw.arquivos.includes('./' + rel));
+  assert.deepEqual(fora, [], 'pedidas pelo HTML e ausentes do SHELL: não entram no pré-cache');
+});
+
 test('tudo que é pedido NU continua nu no pré-cache', () => {
   // O outro lado do erro. O ícone do push (`showNotification` pede
   // `./icons/icon-192.png` sem versão), as webfonts do `url()` do CSS e as

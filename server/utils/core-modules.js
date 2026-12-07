@@ -33,6 +33,7 @@ require(path.join(JS_DIR, 'utils.js'));
 
 const CORE_DIR = path.join(JS_DIR, 'core');
 require(path.join(CORE_DIR, 'weather-rating.js'));
+require(path.join(CORE_DIR, 'air-quality.js'));
 require(path.join(CORE_DIR, 'rides-schedule.js'));
 require(path.join(CORE_DIR, 'metrics.js'));
 require(path.join(CORE_DIR, 'weight-stats.js'));
@@ -40,6 +41,7 @@ require(path.join(CORE_DIR, 'weight-stats.js'));
 module.exports = {
   Utils: global.window.Utils,
   WeatherRating: global.window.WeatherRating,
+  AirQuality: global.window.AirQuality,
   RidesSchedule: global.window.RidesSchedule,
   Metrics: global.window.Metrics,
   WeightStats: global.window.WeightStats,

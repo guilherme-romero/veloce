@@ -29,15 +29,30 @@ const corpo = (t = '2026-12-01') => ({
   hourly: { time: [`${t}T06:00`], temperature_2m: [19] },
 });
 
+/* Payload do air-quality: outro host, outro formato — só `hourly`, porque a
+   API NÃO tem bloco `daily` para ar. Duas horas dentro da janela de luz e uma
+   fora, para o teste provar que a agregação é o pico das horas de luz. */
+const corpoAr = (dia = '2026-12-01') => ({
+  hourly: {
+    time: [`${dia}T03:00`, `${dia}T12:00`, `${dia}T15:00`],
+    european_aqi: [90, 33, 45],
+    ozone: [300, 80, 110],
+  },
+});
+
 let chamadas = 0;
 function stubFetch(modo) {
-  global.fetch = async () => {
+  // O stub olha a URL porque desde a #203 há DOIS hosts upstream com formatos
+  // de resposta diferentes — devolver o `daily` do forecast para o air-quality
+  // faria a agregação receber undefined e passar por acidente.
+  global.fetch = async (url) => {
     chamadas++;
     if (modo === 'rede') throw new Error('getaddrinfo ENOTFOUND');
     if (modo === '503') {
       return { ok: false, status: 503, json: async () => ({ error: true }) };
     }
-    return { ok: true, status: 200, json: async () => corpo() };
+    const ar = String(url).includes('air-quality');
+    return { ok: true, status: 200, json: async () => (ar ? corpoAr() : corpo()) };
   };
 }
 const avancar = (ms) => { const base = nowOriginal(); Date.now = () => base + ms; };
@@ -52,8 +67,9 @@ const get = (url) => h.app.inject({ method: 'GET', url, headers: { cookie } });
 // singleton no processo — sem isso um teste herdaria o cache do anterior.
 const ponto = (lat, extra = '') => `/api/weather/point?lat=${lat}&lon=-46.63${extra}`;
 
-test('401 sem autenticação nas duas rotas (webroot é público — BUG-072)', async () => {
-  for (const url of ['/api/weather/forecast', '/api/weather/point?lat=-23.5&lon=-46.6']) {
+test('401 sem autenticação nas três rotas (webroot é público — BUG-072)', async () => {
+  for (const url of ['/api/weather/forecast', '/api/weather/point?lat=-23.5&lon=-46.6',
+                     '/api/weather/air-quality']) {
     const r = await h.app.inject({ method: 'GET', url });
     assert.equal(r.statusCode, 401, url);
   }
@@ -172,4 +188,149 @@ test('/point?date= com stale: o dia vem inteiro e sem chave undefined', async ()
   for (const [k, v] of Object.entries(day)) {
     assert.notEqual(v, undefined, `a chave ${k} não pode vir undefined`);
   }
+});
+
+/* ── #203 — /api/weather/air-quality ──────────────────────────────────
+   ⚠️ Estes casos dividem UMA chave de cache. O `/point` dá a cada teste uma
+   lat própria (ver o comentário lá em cima), mas a rota do ar não tem
+   parâmetro nenhum — São Paulo é fixo —, então a URL é sempre a mesma e o
+   `_cache` é singleton no processo. Cada caso aqui avança o relógio para além
+   do TTL de 1h antes de medir, e por isso a ORDEM importa: eles leem o estado
+   que o anterior deixou, de propósito. */
+
+test('/air-quality agrega o hourly no PICO das horas de luz, em arrays paralelos', async () => {
+  stubFetch('200'); chamadas = 0;
+  const r = await get('/api/weather/air-quality');
+  assert.equal(r.statusCode, 200);
+  const b = r.json();
+  assert.deepEqual(b.time, ['2026-12-01'], 'um valor por DIA, não as 3 horas cruas');
+  assert.deepEqual(b.eaqi, [45], 'o 90 das 03h está fora da janela de luz');
+  assert.deepEqual(b.ozone, [110]);
+  assert.deepEqual(b.ozoneHora, ['15:00'], 'a hora do pico vem junto');
+  assert.equal(b._stale, undefined);
+  assert.ok(Date.parse(b._fetchedAt), '`_fetchedAt` é obrigatório: a resposta vai pro DATA_CACHE do SW');
+  assert.equal(chamadas, 1);
+});
+
+test('/air-quality pede o OUTRO host do Open-Meteo, com o fuso de SP', async () => {
+  let visto = null;
+  global.fetch = async (url) => { visto = String(url); return { ok: true, status: 200, json: async () => corpoAr() }; };
+  avancar(2 * HORA);                 // fura o TTL para forçar ida ao upstream
+  await get('/api/weather/air-quality');
+  assert.match(visto, /^https:\/\/air-quality-api\.open-meteo\.com\/v1\/air-quality\?/);
+  assert.match(visto, /hourly=european_aqi%2Cozone|hourly=european_aqi,ozone/);
+  assert.match(visto, /timezone=America%2FSao_Paulo/);
+  assert.match(visto, /forecast_days=5/, 'o horizonte do ar são ~5 dias; pedir mais só traz null');
+});
+
+test('/air-quality respeita o TTL de 1h do proxy', async () => {
+  stubFetch('200');
+  avancar(4 * HORA);                 // fura o TTL
+  await get('/api/weather/air-quality');
+  const antes = chamadas;
+
+  avancar(4 * HORA + 59 * 60 * 1000);  // +59 min do fetch acima
+  stubFetch('503');                     // se bater no upstream, o 503 denuncia
+  const r = await get('/api/weather/air-quality');
+  assert.equal(r.statusCode, 200, 'serviu do cache');
+  assert.equal(chamadas, antes, 'o upstream NÃO foi chamado de novo em 59 min');
+});
+
+test('503 com cache de 3h → 200 stale: dentro do teto de 6h do ar', async () => {
+  stubFetch('200');
+  avancar(10 * HORA);
+  await get('/api/weather/air-quality');
+
+  avancar(13 * HORA);                // 3h depois do fetch acima
+  stubFetch('503');
+  const r = await get('/api/weather/air-quality');
+  assert.equal(r.statusCode, 200);
+  const b = r.json();
+  assert.equal(b._stale, true);
+  assert.deepEqual(b.eaqi, [45], 'o dado agregado veio inteiro do cache');
+});
+
+/* A ÚNICA borda que distingue o ar da previsão, e a razão de o teto ser
+   parametrizável: 7h de atraso ainda serviria uma previsão de 16 dias (teto de
+   24h) e NÃO serve uma série horária cujo recorte é o pico de uma janela de
+   12h. Se alguém "simplificar" o `staleMaxMs` de volta para a constante única,
+   é este teste que cai. */
+test('TETO do ar: além de 6h volta o 502, mesmo com a previsão ainda valendo', async () => {
+  stubFetch('200');
+  avancar(30 * HORA);
+  await get('/api/weather/air-quality');
+
+  avancar(37 * HORA);                // 7h depois: passou de 6h, longe das 24h
+  stubFetch('503');
+  const r = await get('/api/weather/air-quality');
+  assert.equal(r.statusCode, 502);
+  assert.equal(r.json().error, 'Qualidade do ar indisponível');
+});
+
+test('dia inteiro sem dado não entra na resposta — é o "sem previsão" da UI', async () => {
+  global.fetch = async () => ({
+    ok: true, status: 200,
+    json: async () => ({ hourly: {
+      time: ['2026-12-05T12:00', '2026-12-06T12:00'],
+      european_aqi: [40, null],
+      ozone: [90, null],
+    } }),
+  });
+  avancar(50 * HORA);                // fura o TTL
+  const b = (await get('/api/weather/air-quality')).json();
+  assert.deepEqual(b.time, ['2026-12-05'], 'o dia de null fica FORA do mapa');
+  assert.equal(b.eaqi.length, 1);
+});
+
+test('timeout de fetch cai no mesmo fallback do 5xx, não vira 502 com cache bom', async () => {
+  // AbortSignal.timeout rejeita com AbortError, que é falha de TRANSPORTE —
+  // tem de passar pelo stale-if-error como um ENOTFOUND, senão o teto de 10s
+  // trocaria dado de 2h por nada.
+  stubFetch('200');
+  avancar(60 * HORA);
+  await get('/api/weather/air-quality');
+
+  avancar(62 * HORA);                // 2h depois, dentro do teto do ar
+  global.fetch = async () => { const e = new Error('The operation was aborted'); e.name = 'AbortError'; throw e; };
+  const r = await get('/api/weather/air-quality');
+  assert.equal(r.statusCode, 200);
+  assert.equal(r.json()._stale, true);
+});
+
+/* Achado da revisão de segurança do #203, e regressão que o teto de fetch
+   introduziu: o `AbortSignal.timeout` aborta a operação INTEIRA, leitura do
+   corpo inclusive. Headers em 3 s + corpo pendurado = `resp.json()` rejeitando
+   aos 10 s. Enquanto o `json()` estava fora do `try`, essa exceção passava por
+   cima do `_staleOuLanca` e virava 502 com cache bom na mão. Vale para as duas
+   rotas, então mede no /point, que tem chave própria por lat. */
+test('corpo que rejeita (abort no meio do stream) cai no stale, não no 502', async () => {
+  stubFetch('200');
+  await get(ponto(-9.99));
+
+  avancar(2 * HORA);                 // dentro do teto de 24h do /forecast
+  global.fetch = async () => ({
+    ok: true, status: 200,
+    json: async () => { const e = new Error('The operation was aborted'); e.name = 'AbortError'; throw e; },
+  });
+  const r = await get(ponto(-9.99));
+  assert.equal(r.statusCode, 200, 'previsão de 2h vale mais que um 502');
+  assert.equal(r.json()._stale, true);
+});
+
+test('corpo não-JSON de upstream degradado também cai no stale', async () => {
+  // 200 com HTML de erro de um proxy no caminho: `json()` lança SyntaxError.
+  stubFetch('200');
+  await get(ponto(-10.1));
+  avancar(70 * HORA);                // relógio já está adiantado; +2h do fetch
+  stubFetch('200');
+  await get(ponto(-10.1));
+
+  avancar(72 * HORA);
+  global.fetch = async () => ({
+    ok: true, status: 200,
+    json: async () => { throw new SyntaxError('Unexpected token < in JSON at position 0'); },
+  });
+  const r = await get(ponto(-10.1));
+  assert.equal(r.statusCode, 200);
+  assert.equal(r.json()._stale, true);
 });
