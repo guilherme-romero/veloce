@@ -9,6 +9,7 @@ const { runMatching }  = require('./utils/activity-matcher');
 const { getUnifiedActivities } = require('./services/activities');
 const { analisar, lerCache, gerarEArmazenarAnalise } = require('./services/performance-analysis');
 const pushDigest = require('./services/push-digest');
+const calendarOutbox = require('./services/calendar-outbox');
 const treinoIa = require('./services/weekly-training-plan');
 const { diaLocalKey } = require('./utils/datas');
 const { Utils } = require('./utils/core-modules');
@@ -632,9 +633,22 @@ function setup(db, log) {
         .then(() => pushDigest.runDigest(db, log))
         .catch(e => log.error({ err: e }, '[scheduler] erro no digest de push'));
     }
+
+    // Fila do Google Calendar — em todo SLOT (:00 e :30), sem gate de hora.
+    // Não é job diário, é retentativa: o caminho normal é a drenagem imediata
+    // que a rota de passeios dispara, e isto é a rede de segurança para 5xx,
+    // timeout e rate limit, com no máximo 30 min de atraso.
+    //
+    // E não precisa de guard em banco, ao contrário dos jobs acima: não há
+    // trabalho a duplicar. Rodar duas vezes no mesmo slot só encontraria a
+    // fila vazia na segunda, porque sucesso REMOVE a linha — a idempotência
+    // mora na própria fila, não num carimbo. Fila vazia é um SELECT indexado.
+    chain = chain
+      .then(() => calendarOutbox.drenar(db, log))
+      .catch(e => log.error({ err: e }, '[scheduler] erro na fila do calendario'));
   }, CHECK_INTERVAL_MS);
 
-  log.info(`[scheduler] ativo — sync a cada ${SYNC_INTERVAL_MIN} min, análise de performance às ${ANALISE_HORA}h, treino IA diário às ${TREINO_IA_HORA}h (gera só se a semana estiver descoberta), extras do Garmin às ${EXTRAS_HORA}h, relatório mensal (Telegram) dia 1º às ${RELATORIO_HORA}h, digest de push às ${PUSH_HORA}h`);
+  log.info(`[scheduler] ativo — sync a cada ${SYNC_INTERVAL_MIN} min, análise de performance às ${ANALISE_HORA}h, treino IA diário às ${TREINO_IA_HORA}h (gera só se a semana estiver descoberta), extras do Garmin às ${EXTRAS_HORA}h, relatório mensal (Telegram) dia 1º às ${RELATORIO_HORA}h, digest de push às ${PUSH_HORA}h, fila do Google Calendar a cada slot`);
 }
 
 module.exports = { setup, syncAutoLigado, syncGarminExtras, extrasRodouHoje };

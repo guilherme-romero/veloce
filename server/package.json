@@ -1,6 +1,6 @@
 {
   "name": "veloce-api",
-  "version": "2.12.44",
+  "version": "2.12.45",
   "private": true,
   "description": "Backend do Veloce — Fastify + SQLite + auth",
   "main": "index.js",

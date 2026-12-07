@@ -62,4 +62,20 @@ module.exports = {
   VAPID_PUBLIC_KEY:  process.env.VAPID_PUBLIC_KEY  || '',
   VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY || '',
   VAPID_SUBJECT:     process.env.VAPID_SUBJECT     || 'mailto:guilhermeromero@gmail.com',
+
+  // Google Calendar (opcional — reflete os passeios num calendario dedicado).
+  // ⚠️ A credencial e' uma chave privada RSA, PEM MULTILINHA: nao cabe no .env,
+  // mora em arquivo 0600 (mesmo padrao do data/strava_token.json). Sem o par
+  // arquivo+calendar_id, o envio e' pulado — opt-in, como Telegram e VAPID.
+  //
+  // O default fica em DATA_DIR de proposito, junto dos outros segredos
+  // (strava_token.json, garmin_session/), e NAO fora do repo: o webroot do
+  // nginx e' a raiz do repositorio, entao qualquer lugar dentro dele seria
+  // igualmente servido — concentrar em data/ e' o que torna um unico
+  // `deny ^~ /data` suficiente para todos. A defesa que nao depende da config
+  // de borda e' o fail-closed por permissao em services/google-calendar.js.
+  GOOGLE_SA_KEY_FILE: process.env.GOOGLE_SA_KEY_FILE
+    || path.join(process.env.DATA_DIR || path.resolve(__dirname, '..', 'data'), 'google-sa.json'),
+  GOOGLE_CALENDAR_ID: process.env.GOOGLE_CALENDAR_ID || '',
+  GOOGLE_CALENDAR_TZ: process.env.GOOGLE_CALENDAR_TZ || 'America/Sao_Paulo',
 };

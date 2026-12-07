@@ -68,6 +68,9 @@ const PROFILE_FIELDS = {
   // sincronizando, ao contrário do toggle do Telegram, que é opt-in.
   stravaSyncAuto:  (v) => (typeof v === 'boolean' ? v : undefined),
   garminSyncAuto:  (v) => (typeof v === 'boolean' ? v : undefined),
+  // Passeios no Google Calendar. OPT-IN como o do Telegram, e pelo mesmo
+  // motivo: escreve em serviço de terceiro. Ausente = desligado.
+  googleCalendarSync: (v) => (typeof v === 'boolean' ? v : undefined),
 };
 const ALLOWED_PROFILE_KEYS = new Set(Object.keys(PROFILE_FIELDS));
 const MAX_PROFILE_BYTES = 16 * 1024; // perfil e pequeno; teto generoso

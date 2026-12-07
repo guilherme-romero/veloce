@@ -29,6 +29,17 @@
       </div>
 
       <div class="m-card">
+        <span class="m-eyebrow">Google Calendar</span>
+        <label style="display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;margin-top:10px">
+          <input type="checkbox" id="mcfg-google-calendar" ${u.googleCalendarSync ? 'checked' : ''} />
+          <span>Refletir os passeios num calendário do Google</span>
+        </label>
+        <p class="m-sub" style="margin-top:10px">
+          Só de ida: mudança feita no Google não volta.
+        </p>
+      </div>
+
+      <div class="m-card">
         <span class="m-eyebrow">Notificações</span>
         <label style="display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;margin-top:10px">
           <input type="checkbox" id="mcfg-push-optin" disabled />
@@ -43,6 +54,12 @@
       // getUser() devolve o merge completo; só trocamos o toggle, o resto fica.
       Storage.setUser({ ...Storage.getUser(), relatorioMensalTelegram: cb.checked });
       window.toast?.(cb.checked ? 'Relatório mensal ativado' : 'Relatório mensal desativado');
+    });
+
+    const cbCal = document.getElementById('mcfg-google-calendar');
+    cbCal?.addEventListener('change', () => {
+      Storage.setUser({ ...Storage.getUser(), googleCalendarSync: cbCal.checked });
+      window.toast?.(cbCal.checked ? 'Calendário do Google ativado' : 'Calendário do Google desativado');
     });
 
     wirePushToggle();
