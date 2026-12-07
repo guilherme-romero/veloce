@@ -69,6 +69,33 @@ CREATE TABLE IF NOT EXISTS rides (
 );
 CREATE INDEX IF NOT EXISTS idx_rides_data ON rides(data);
 
+-- Fila de saída para o Google Calendar (sincronização unidirecional dos
+-- passeios). É um MAPA DE ESTADO DESEJADO por passeio, não um log: `ride_id`
+-- é PRIMARY KEY e o enqueue é UPSERT, então o último estado ganha. Criar e
+-- excluir antes de drenar colapsam numa linha 'delete' e nenhum evento chega
+-- a existir; três edições viram uma escrita. Sem payload de propósito — o
+-- drenador lê `rides` na hora, e por isso nunca manda estado velho.
+-- `event_id` é derivado do `ride_id` (sha1 hex, o alfabeto que o Google
+-- exige), mas fica MATERIALIZADO para poder divergir se um dia precisarmos
+-- de um id que o Google tenha gerado.
+CREATE TABLE IF NOT EXISTS calendar_outbox (
+  ride_id     TEXT PRIMARY KEY,
+  op          TEXT NOT NULL,                     -- 'upsert' | 'delete'
+  event_id    TEXT NOT NULL,
+  status      TEXT NOT NULL DEFAULT 'pendente',  -- 'pendente' | 'morto'
+  tentativas  INTEGER NOT NULL DEFAULT 0,
+  next_at     TEXT,                              -- backoff: só drena quando vence
+  ultimo_erro TEXT,
+  updated_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_calendar_outbox_fila ON calendar_outbox(status, next_at);
+
+CREATE TABLE IF NOT EXISTS calendar_sync_meta (
+  id         INTEGER PRIMARY KEY CHECK (id = 1),
+  last_ok_at TEXT,
+  resync_at  TEXT
+);
+
 -- Tipos de componente custom do usuário (opção "Outro (novo)"), reutilizáveis
 -- entre bikes; editar o nome corrige em todos os componentes que referenciam.
 CREATE TABLE IF NOT EXISTS custom_component_types (

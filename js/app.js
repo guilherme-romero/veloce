@@ -228,6 +228,18 @@ function profileTreinoIaFieldsHTML(u) {
     </div>
 
     <div style="border-top:1px solid var(--border); padding-top:16px; margin-top:16px;">
+      <label class="field-label" style="display:block;margin-bottom:8px;">Google Calendar</label>
+      <label style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text2);cursor:pointer;">
+        <input type="checkbox" id="f-google-calendar" ${u.googleCalendarSync ? 'checked' : ''} />
+        Refletir os passeios num calendário do Google
+      </label>
+      <p style="font-size:11px;color:var(--muted2);margin-top:6px;">
+        Só de ida: criar, editar e excluir aqui muda o calendário. Mudança feita
+        no Google não volta. Requer a conta de serviço configurada no servidor.
+      </p>
+    </div>
+
+    <div style="border-top:1px solid var(--border); padding-top:16px; margin-top:16px;">
       <label class="field-label" style="display:block;margin-bottom:8px;">Notificações no celular</label>
       <label style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text2);cursor:pointer;">
         <input type="checkbox" id="f-push-optin" disabled />
@@ -408,6 +420,7 @@ function saveProfile(modal) {
     diaLongao:        get('f-tia-longao'),
     nivelExperiencia: get('f-tia-nivel'),
     relatorioMensalTelegram: !!modal.querySelector('#f-relatorio-telegram')?.checked,
+    googleCalendarSync:      !!modal.querySelector('#f-google-calendar')?.checked,
   };
 
   if (!updated.nome)                          { toast('Informe seu nome', { kind: 'error' }); return; }

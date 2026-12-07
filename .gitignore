@@ -31,6 +31,12 @@ dados_garmin.txt
 # Tokens do Strava (refresh/access token vivos)
 data/strava_token.json
 
+# Chave da service account do Google Calendar (private_key RSA em PEM).
+# ⚠️ data/ É SERVIDO PELO NGINX — o que protege os outros segredos ali é a
+# permissão 0600 dos arquivos, não a config. Este tem bloco `deny ^~ /data`
+# desde a v2.12.45, e o arquivo nasce 0600 de qualquer forma.
+data/google-sa.json
+
 # Cache do conector Garmin (DiskCache SQLite, garminconnect 0.3.6)
 data/garmin_cache/
 
