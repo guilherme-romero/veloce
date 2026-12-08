@@ -2,6 +2,7 @@
    ROTAS — /api/profile (perfil singleton) + /api/user/avatar
 ═══════════════════════════════════════════════════════════════════════ */
 const path = require('path');
+const config = require('../config');
 const fs   = require('fs');
 const { requireAuth } = require('../middleware/auth');
 
@@ -75,7 +76,14 @@ const PROFILE_FIELDS = {
 const ALLOWED_PROFILE_KEYS = new Set(Object.keys(PROFILE_FIELDS));
 const MAX_PROFILE_BYTES = 16 * 1024; // perfil e pequeno; teto generoso
 
-const AVATAR_DIR  = path.resolve(__dirname, '..', '..', 'data', 'avatars');
+// DATA_DIR vem do config, nao de path.resolve(__dirname, ...): o comentario em
+// config.js:27-29 promete que DATA_DIR permite uma 2a instancia (demo) isolada,
+// mas ate 2026-12-08 SO o banco (db/init.js) respeitava a variavel -- avatares,
+// snapshots e o token do Strava iam para o data/ de producao de qualquer jeito.
+// Em producao o valor e' identico (o default do config aponta para o mesmo
+// diretorio), entao isto nao muda nada la; muda o isolamento de testes e da
+// demo, e permite testar o fail-closed do avatar (#243 A1).
+const AVATAR_DIR  = path.join(config.DATA_DIR, 'avatars');
 const AVATAR_JPG  = path.join(AVATAR_DIR, 'avatar.jpg');
 const AVATAR_PNG  = path.join(AVATAR_DIR, 'avatar.png');
 const MAX_BYTES   = 3 * 1024 * 1024;        // 3 MB
@@ -116,9 +124,30 @@ function clearAvatars() {
   }
 }
 
+/**
+ * Caminho do avatar atual — FAIL-CLOSED contra symlink (#243 A1).
+ *
+ * `fs.existsSync` SEGUE symlink, então um `avatar.jpg -> server/.env` fazia
+ * esta rota entregar o `.env` com `Content-Type: image/jpeg`. A porta de
+ * entrada era o restore de ZIP (o `unzip` restaura symlink e o `cpSync` o
+ * preserva), já fechada em routes/backup.js — isto é a segunda barreira, no
+ * ponto onde o arquivo é LIDO, e vale também para um link criado por qualquer
+ * outro caminho.
+ *
+ * `lstatSync` não segue o link, então symlink reprova no `isFile()`. Não uso
+ * `realpathSync` comparando com o próprio caminho de propósito: qualquer
+ * symlink no meio do caminho de deploy (ex.: `/home/prod/env/prod`) faria a
+ * comparação falhar e o avatar legítimo desapareceria.
+ */
 function currentAvatarPath() {
-  if (fs.existsSync(AVATAR_PNG)) return { file: AVATAR_PNG, mime: 'image/png' };
-  if (fs.existsSync(AVATAR_JPG)) return { file: AVATAR_JPG, mime: 'image/jpeg' };
+  // O diretório também: `avatars` sendo um link levaria a leitura para fora.
+  try { if (!fs.lstatSync(AVATAR_DIR).isDirectory()) return null; }
+  catch (_) { return null; }
+
+  for (const [file, mime] of [[AVATAR_PNG, 'image/png'], [AVATAR_JPG, 'image/jpeg']]) {
+    try { if (fs.lstatSync(file).isFile()) return { file, mime }; }
+    catch (_) { /* ausente: tenta o próximo */ }
+  }
   return null;
 }
 

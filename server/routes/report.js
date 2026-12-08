@@ -859,7 +859,14 @@ async function routes(fastify) {
   // a 1ª chamada do mês gera via IA; as seguintes batem no cache. Falha de IA
   // NUNCA quebra o relatório — responde {observacao:null} e o client omite a
   // seção (o resto do PNG renderiza igual).
-  fastify.post('/api/report/monthly-analysis', async (req, reply) => {
+  // Rate limit (#243 A5): dispara a cascata de services/ai-providers.js — ate
+  // 4 chamadas Gemini/Groq por request, 8192 tokens de saida. Era a unica rota
+  // cara sem teto; as vizinhas (weekly-training-plan, report/pdf, avatar,
+  // backup/snapshot, calendar/resync) ja declaravam o opt-in. Com cookie
+  // vazado, ou um laco acidental no front, isso e' queima de cota e dinheiro.
+  fastify.post('/api/report/monthly-analysis', {
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
     const { mes, dados } = req.body || {};
     if (!mes || !/^\d{4}-\d{2}$/.test(String(mes))) {
       reply.code(400);

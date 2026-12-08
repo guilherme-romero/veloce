@@ -6,10 +6,18 @@
    Uso: node server/scripts/snapshot.js
 ═══════════════════════════════════════════════════════════════════════ */
 const path = require('path');
+const config = require('../../config');
 const fs   = require('fs');
 const archiver = require('archiver');
 
-const DATA_DIR    = path.resolve(__dirname, '..', '..', 'data');
+// DATA_DIR vem do config, nao de path.resolve(__dirname, ...): o comentario em
+// config.js:27-29 promete que DATA_DIR permite uma 2a instancia (demo) isolada,
+// mas ate 2026-12-08 SO o banco (db/init.js) respeitava a variavel -- avatares,
+// snapshots e o token do Strava iam para o data/ de producao de qualquer jeito.
+// Em producao o valor e' identico (o default do config aponta para o mesmo
+// diretorio), entao isto nao muda nada la; muda o isolamento de testes e da
+// demo, e permite testar o fail-closed do avatar (#243 A1).
+const DATA_DIR    = config.DATA_DIR;
 const DB_FILE     = path.join(DATA_DIR, 'training.db');
 const AVATARS_DIR = path.join(DATA_DIR, 'avatars');
 const BACKUPS_DIR = path.join(DATA_DIR, 'backups');

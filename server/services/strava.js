@@ -22,7 +22,14 @@ const CALL_TIMEOUT_MS  = 20_000;
 // eventualmente devolve um novo refresh_token e invalida o antigo —
 // salvamos aqui para que o próximo refresh já use o novo, sem exigir
 // edição manual do .env.
-const TOKEN_FILE = path.resolve(__dirname, '..', '..', 'data', 'strava_token.json');
+// DATA_DIR vem do config, nao de path.resolve(__dirname, ...): o comentario em
+// config.js:27-29 promete que DATA_DIR permite uma 2a instancia (demo) isolada,
+// mas ate 2026-12-08 SO o banco (db/init.js) respeitava a variavel -- avatares,
+// snapshots e o token do Strava iam para o data/ de producao de qualquer jeito.
+// Em producao o valor e' identico (o default do config aponta para o mesmo
+// diretorio), entao isto nao muda nada la; muda o isolamento de testes e da
+// demo, e permite testar o fail-closed do avatar (#243 A1).
+const TOKEN_FILE = path.join(config.DATA_DIR, 'strava_token.json');
 
 function readPersistedRefresh() {
   try {

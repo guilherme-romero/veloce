@@ -170,7 +170,11 @@ def cmd_cache_prune(args):
         # porque as paginas novas ainda estao no WAL. Mesmo motivo do
         # wal_checkpoint(TRUNCATE) em server/db/init.js:127.
         t = 0
-        for suf in ("", "-wal", "-shm"):
+        # O -shm NAO entra: e' memoria compartilhada de tamanho fixo, recriada
+        # pela primeira conexao depois do VACUUM. Contando ele, uma segunda
+        # passada sem nada a podar reportava "bytes_liberados: -32768" --
+        # numero negativo num log semanal, que e' pior que nenhum numero.
+        for suf in ("", "-wal"):
             p = db_path.parent / (db_path.name + suf)
             if p.exists():
                 t += p.stat().st_size

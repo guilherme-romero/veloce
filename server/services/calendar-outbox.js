@@ -287,6 +287,16 @@ function resync(db, log) {
  * e-mail que o usuário precisa autorizar no compartilhamento do calendário, e
  * nenhum dos dois é segredo. A rota exige sessão.
  */
+/**
+ * ⚠️ CONTRATO XSS (#243): `ultimoErro` sai CRU, e quem renderizar DEVE escapar.
+ *
+ * Hoje nenhum arquivo do front consome GET /api/calendar/status, então não há
+ * XSS — mas a armadilha está armada: num 400 do Calendar o corpo do Google
+ * ECOA valores do payload que enviamos, e esse payload carrega `summary` e
+ * `description`, montados de `destino` e `notas` do usuário (texto livre). Uma
+ * UI de diagnóstico da fila que interpole isto em HTML sem `esc()` tem XSS por
+ * caminho indireto. Mesmo padrão de aviso de js/notifications.js:155-157.
+ */
 function status(db) {
   const base = {
     configurado: googleCalendar.isConfigured(),

@@ -71,7 +71,7 @@ function diasAtras(n, hoje = new Date()) {
 /** Soma do .db + -wal + -shm: é isso que ocupa disco de fato. */
 function tamanhoTotal(arquivo, fs = fsReal) {
   let t = 0;
-  for (const suf of ['', '-wal', '-shm']) {
+  for (const suf of ['', '-wal']) {
     try { t += fs.statSync(arquivo + suf).size; } catch (_) { /* pode não existir */ }
   }
   return t;

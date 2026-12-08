@@ -51,7 +51,14 @@ async function routes(fastify) {
   // Força uma análise nova agora (botão secundário na UI) — o caminho comum
   // é o job automático das 6h (server/scheduler.js), que só chama a IA
   // quando a Atividade de referência muda.
-  fastify.post('/api/performance-analysis', async (req, reply) => {
+  // Rate limit (#243 A5): dispara a cascata de services/ai-providers.js — ate
+  // 4 chamadas Gemini/Groq por request, 8192 tokens de saida. Era a unica rota
+  // cara sem teto; as vizinhas (weekly-training-plan, report/pdf, avatar,
+  // backup/snapshot, calendar/resync) ja declaravam o opt-in. Com cookie
+  // vazado, ou um laco acidental no front, isso e' queima de cota e dinheiro.
+  fastify.post('/api/performance-analysis', {
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
     const { referenciaId, deltas, grupoResumo } = req.body || {};
     if (!referenciaId || !deltas || !grupoResumo) {
       reply.code(400);
