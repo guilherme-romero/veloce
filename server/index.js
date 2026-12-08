@@ -8,6 +8,7 @@
    (`require.main === module`).
 ═══════════════════════════════════════════════════════════════════════ */
 const config = require('./config');
+const net = require('net');
 const path = require('path');
 const fs   = require('fs');
 const { requireAuth } = require('./middleware/auth');
@@ -82,10 +83,34 @@ function buildApp(opts = {}) {
   });
 
   // Rate-limit — registrado como opt-in (global:false). Só rotas que declaram
-  // `config.rateLimit` sao limitadas (hoje: POST /api/auth/login), para nao
-  // estrangular a API do app single-user.
+  // `config.rateLimit` sao limitadas, para nao estrangular a API do app
+  // single-user.
+  //
+  // ⚠️ keyGenerator — o conserto do #243 A2, e ele tem um pre-requisito.
+  //
+  // Com o default (`req.ip`) o balde era UNICO PARA O MUNDO: o nginx roda num
+  // host e o tunnel noutro, entao `trustProxy: 1` (ver o comentario acima)
+  // resolve sempre no endereco do proxy. Medido: dois IPs diferentes somavam
+  // 5 tentativas e ambos tomavam 429. Qualquer pessoa, de qualquer lugar,
+  // mantinha o login em 429 com 5 POSTs por minuto — lockout de custo zero.
+  //
+  // `CF-Connecting-IP` e' posto pela Cloudflare e ela RECUSA (403) requisicao
+  // em que o cliente manda o header — verificado na borda. Isso o torna
+  // confiavel, MAS SO ENQUANTO o nginx aceitar conexao apenas do host do
+  // tunnel: alcancado o nginx por fora da Cloudflare, o header volta a ser
+  // forjavel e o BUG-058 reabre por outra porta. O `allow`/`deny` na config do
+  // nginx faz parte DESTA correcao, nao e' detalhe de operacao.
+  //
+  // Sem o header (smoke em localhost, dev) cai no `req.ip` de sempre.
   fastify.register(require('@fastify/rate-limit'), {
     global: false,
+    keyGenerator: (req) => {
+      const h = req.headers['cf-connecting-ip'];
+      // Uma unica string, e um IP de verdade: array (header repetido) ou lista
+      // separada por virgula sao sinal de manipulacao e caem no fallback.
+      if (typeof h === 'string' && net.isIP(h.trim())) return h.trim();
+      return req.ip;
+    },
   });
 
   // DB — abre/cria training.db e expoe em fastify.db

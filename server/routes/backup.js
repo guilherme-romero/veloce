@@ -7,19 +7,33 @@
    POST /api/backup/restore        → restaura training.db a partir de um ZIP (Fase 15.1)
 ═══════════════════════════════════════════════════════════════════════ */
 const path = require('path');
+const config = require('../config');
 const fs = require('fs');
 const { execFileSync, spawn } = require('child_process');
 const Database = require('better-sqlite3');
 const archiver = require('archiver');
 const { requireAuth } = require('../middleware/auth');
 
-const DATA_DIR    = path.resolve(__dirname, '..', '..', 'data');
+// DATA_DIR vem do config, nao de path.resolve(__dirname, ...): o comentario em
+// config.js:27-29 promete que DATA_DIR permite uma 2a instancia (demo) isolada,
+// mas ate 2026-12-08 SO o banco (db/init.js) respeitava a variavel -- avatares,
+// snapshots e o token do Strava iam para o data/ de producao de qualquer jeito.
+// Em producao o valor e' identico (o default do config aponta para o mesmo
+// diretorio), entao isto nao muda nada la; muda o isolamento de testes e da
+// demo, e permite testar o fail-closed do avatar (#243 A1).
+const DATA_DIR    = config.DATA_DIR;
 const DB_FILE     = path.join(DATA_DIR, 'training.db');
 const AVATARS_DIR = path.join(DATA_DIR, 'avatars');
 const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
 const RESTORE_TMP = path.join(DATA_DIR, 'restore-tmp');
 const RETENTION   = 8;  // mantém últimos 8 snapshots (≈ 2 meses semanais)
 const RESTORE_MAX = 50 * 1024 * 1024;  // 50 MB — limite do upload de restore
+// ⚠️ RESTORE_MAX limita o upload COMPRIMIDO. Um ZIP de 50 MB de zeros expande
+// para dezenas de GB em restore-tmp/, no mesmo filesystem do training.db — o
+// `timeout` do unzip limita o tempo, não o disco já escrito. Este teto é sobre
+// o tamanho DESCOMPRIMIDO, conferido no diretório central do ZIP antes de
+// extrair um único byte. 500 MB é folga larga: um backup real tem ~2 MB.
+const RESTORE_MAX_DESCOMPRIMIDO = 500 * 1024 * 1024;
 
 // ⚠️ Backup é SEGREDO: cada ZIP leva o `training.db` inteiro. Em 2026-12-08
 // descobriu-se que os 8 snapshots e um `pre-restore` estavam **644** num
@@ -45,6 +59,60 @@ function todayISO() {
 }
 
 // Cria pasta backups/ se não existir (idempotente)
+/**
+ * Soma declarada do conteúdo descomprimido do ZIP, sem extrair (#243 A6).
+ *
+ * `unzip -Z -t` lê só o diretório central e imprime
+ * "N files, M bytes uncompressed, ...". É declaração do próprio ZIP, não
+ * medição — mas o `unzip` recusa na extração quando o tamanho real divergir,
+ * então mentir no cabeçalho não contorna o teto.
+ *
+ * FAIL-CLOSED: se não der para determinar o tamanho, devolve null e o chamador
+ * recusa. Preferir recusar um restore legítimo a extrair uma bomba.
+ */
+function tamanhoDescomprimido(zipPath) {
+  try {
+    const saida = String(execFileSync('unzip', ['-Z', '-t', zipPath], { timeout: 15000 }));
+    const m = saida.match(/([\d,.]+)\s+bytes\s+uncompressed/i);
+    if (!m) return null;
+    const n = parseInt(m[1].replace(/[,.]/g, ''), 10);
+    return Number.isFinite(n) ? n : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Recusa qualquer entrada que não seja arquivo regular ou diretório (#243 A1).
+ *
+ * O `unzip` do Info-ZIP já bloqueia zip-slip (`../` e caminho absoluto), mas
+ * **restaura symlink normalmente** — e o `fs.cpSync` preserva o link, porque
+ * `dereference` é false por default. O resultado, medido: um ZIP com
+ * `avatars/avatar.jpg -> server/.env` fazia `GET /api/user/avatar` entregar o
+ * `.env` com `Content-Type: image/jpeg`, ou seja, JWT_SECRET, ADMIN_PASS_HASH e
+ * todos os tokens. Transformava "cookie de sessão roubado" em "todas as chaves
+ * do servidor".
+ *
+ * Roda ANTES do swap do banco, de propósito: validar na hora de copiar os
+ * avatares cairia no catch de rollback, que responderia 500 e desfaria um
+ * restore legítimo por causa de uma entrada ruim.
+ */
+function entradaProibida(dir) {
+  let itens;
+  try { itens = fs.readdirSync(dir, { withFileTypes: true }); }
+  catch (e) { return `nao foi possivel ler ${path.basename(dir)}`; }
+  for (const it of itens) {
+    // withFileTypes usa lstat: symlink aparece como symlink, não como o alvo.
+    if (it.isSymbolicLink()) return `link simbolico: ${it.name}`;
+    if (!it.isFile() && !it.isDirectory()) return `entrada especial: ${it.name}`;
+    if (it.isDirectory()) {
+      const dentro = entradaProibida(path.join(dir, it.name));
+      if (dentro) return dentro;
+    }
+  }
+  return null;
+}
+
 function ensureBackupsDir() {
   if (!fs.existsSync(BACKUPS_DIR)) fs.mkdirSync(BACKUPS_DIR, { recursive: true, mode: MODO_DIR });
   // Também aperta um diretório que já exista frouxo (o de produção era 775).
@@ -267,11 +335,32 @@ async function routes(fastify) {
       // 1. Grava e extrai (unzip CLI, sem shell)
       fs.writeFileSync(zipPath, buf);
       fs.mkdirSync(extractDir, { recursive: true });
+
+      // 1a. Teto do tamanho DESCOMPRIMIDO, antes de extrair um byte (#243 A6).
+      const descomprimido = tamanhoDescomprimido(zipPath);
+      if (descomprimido === null) {
+        req.log.warn('nao foi possivel ler o diretorio central do ZIP');
+        return reply.code(400).send({ error: 'nao foi possivel inspecionar o ZIP' });
+      }
+      if (descomprimido > RESTORE_MAX_DESCOMPRIMIDO) {
+        req.log.warn({ descomprimido }, 'ZIP descomprimido acima do teto');
+        return reply.code(413).send({
+          error: `conteudo descomprimido de ${Math.round(descomprimido / 1048576)} MB excede o limite de ${RESTORE_MAX_DESCOMPRIMIDO / 1048576} MB`,
+        });
+      }
+
       try {
         execFileSync('unzip', ['-o', '-q', zipPath, '-d', extractDir], { timeout: 30000 });
       } catch (e) {
         req.log.error({ err: e }, 'unzip falhou');
         return reply.code(400).send({ error: 'falha ao extrair o ZIP' });
+      }
+
+      // 1b. Nenhum symlink ou arquivo especial passa (#243 A1).
+      const proibida = entradaProibida(extractDir);
+      if (proibida) {
+        req.log.warn({ proibida }, 'ZIP com entrada proibida — restore recusado');
+        return reply.code(400).send({ error: `o ZIP contem uma entrada nao permitida (${proibida})` });
       }
 
       // 2. Valida METADATA (backup do veloce; aceita também o legado treino-bike)
@@ -317,7 +406,11 @@ async function routes(fastify) {
         }
         // Avatars (opcional) — substitui o diretório se presente no ZIP.
         const newAvatars = path.join(extractDir, 'avatars');
-        if (fs.existsSync(newAvatars) && fs.statSync(newAvatars).isDirectory()) {
+        // lstatSync, não statSync: `avatars` sendo um symlink para `/` passaria
+        // no statSync (que segue o link) e viraria um AVATARS_DIR apontando
+        // para fora. O entradaProibida() acima já recusaria, e isto é a
+        // segunda barreira no ponto exato da cópia.
+        if (fs.existsSync(newAvatars) && fs.lstatSync(newAvatars).isDirectory()) {
           rmrf(AVATARS_DIR);
           fs.cpSync(newAvatars, AVATARS_DIR, { recursive: true });
         }
