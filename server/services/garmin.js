@@ -591,8 +591,25 @@ function persistirProvedor(db) {
   } catch (_) { /* meta é diagnóstico: nunca derruba o sync */ }
 }
 
+/**
+ * Poda o DiskCache do garminconnect e devolve o espaço ao disco.
+ *
+ * O cache persiste entre spawns (cada chamada do CLI é um processo novo) e
+ * nunca era podado: a lib tem `prune()` e `clear()`, e ninguém chamava. Em
+ * produção chegou a 46 MB com 99,9% das 4.708 entradas expiradas — 27× o
+ * `training.db`. Ver `cmd_cache_prune` em garmin/garmin_cli.py.
+ *
+ * NÃO é `exclusive`: não fala com a Garmin, então não disputa rate-limit. Mas
+ * roda no mesmo arquivo que um sync concorrente leria — o DiskCache usa WAL e
+ * a poda só remove o que já estava expirado, então o pior caso é um sync
+ * perder um acerto de cache e buscar fresco.
+ */
+async function podarCache() {
+  return runCli(['cache-prune'], { timeoutMs: 120 * 1000 });
+}
+
 module.exports = {
-  isConfigured, status, login, logout,
+  isConfigured, status, login, logout, podarCache,
   providerInfo, persistirProvedor, _resetProvider,
   marcarExtrasSync, lerExtrasSync, coletarExtras,
   DAILY_HEALTH_UPSERT_SQL, DATAS_SEM_IDADE_FITNESS_SQL, bindDailyHealth,

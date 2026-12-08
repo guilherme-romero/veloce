@@ -21,6 +21,16 @@ const RESTORE_TMP = path.join(DATA_DIR, 'restore-tmp');
 const RETENTION   = 8;  // mantém últimos 8 snapshots (≈ 2 meses semanais)
 const RESTORE_MAX = 50 * 1024 * 1024;  // 50 MB — limite do upload de restore
 
+// ⚠️ Backup é SEGREDO: cada ZIP leva o `training.db` inteiro. Em 2026-12-08
+// descobriu-se que os 8 snapshots e um `pre-restore` estavam **644** num
+// diretório que o nginx servia — e o nome não era aleatório: o prefixo
+// `veloce-data-` e este diretório estão neste arquivo, num repositório
+// PÚBLICO, com snapshot semanal de domingo. A URL era, na prática, publicada.
+// O `deny ^~ /data` fechou a porta; isto garante que arquivo novo já nasça
+// fechado, sem depender da config de borda nem do umask de quem rodar.
+const MODO_SEGREDO = 0o600;   // arquivos
+const MODO_DIR     = 0o700;   // o diretório: sem +x, ninguém sequer atravessa
+
 // Transição treino-bike → veloce (#16): gera snapshots com o prefixo/app NOVOS,
 // mas list/restore aceitam também os LEGADOS para não perder os backups que já
 // existem em produção nem travar o restore de um ZIP antigo.
@@ -36,7 +46,9 @@ function todayISO() {
 
 // Cria pasta backups/ se não existir (idempotente)
 function ensureBackupsDir() {
-  if (!fs.existsSync(BACKUPS_DIR)) fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+  if (!fs.existsSync(BACKUPS_DIR)) fs.mkdirSync(BACKUPS_DIR, { recursive: true, mode: MODO_DIR });
+  // Também aperta um diretório que já exista frouxo (o de produção era 775).
+  try { fs.chmodSync(BACKUPS_DIR, MODO_DIR); } catch (_) { /* não fatal */ }
 }
 
 // Lista snapshots ordenados do mais novo para o mais antigo.
@@ -66,7 +78,12 @@ function buildZipToFile(destPath, fastify) {
     const out = fs.createWriteStream(destPath);
     const archive = archiver('zip', { zlib: { level: 9 } });
 
-    out.on('close', () => resolve({ path: destPath, size: archive.pointer() }));
+    out.on('close', () => {
+      // Fecha a permissão ANTES de resolver: quem chama já pode listar o
+      // arquivo, e não deve existir instante em que ele esteja legível.
+      try { fs.chmodSync(destPath, MODO_SEGREDO); } catch (_) { /* não fatal */ }
+      resolve({ path: destPath, size: archive.pointer() });
+    });
     archive.on('warning', (err) => { if (err.code !== 'ENOENT') console.warn('[snapshot] warn', err); });
     archive.on('error', reject);
 
@@ -284,6 +301,7 @@ async function routes(fastify) {
       try { fastify.db.pragma('wal_checkpoint(TRUNCATE)'); } catch (e) { /* não fatal */ }
       try {
         fs.copyFileSync(DB_FILE, preRestore);
+        try { fs.chmodSync(preRestore, MODO_SEGREDO); } catch (_) { /* não fatal */ }
       } catch (e) {
         req.log.error({ err: e }, 'falha ao criar backup pré-restore');
         return reply.code(500).send({ error: 'não foi possível salvar backup de segurança; restore abortado' });
