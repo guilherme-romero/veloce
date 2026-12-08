@@ -147,6 +147,67 @@ def cmd_logout(args):
     emit({"ok": True})
 
 
+def cmd_cache_prune(args):
+    """Poda o DiskCache e devolve o espaco ao sistema.
+
+    O DiskCache persiste entre spawns e NUNCA era podado: a lib implementa
+    prune() (DELETE WHERE expires_at < agora) e clear(), e nada no projeto
+    chamava. Em producao isso chegou a 4.708 entradas, 4.703 EXPIRADAS
+    (99,9%), ocupando 46 MB -- 27x o training.db.
+
+    O VACUUM e' obrigatorio, nao enfeite: o prune() apaga as linhas mas o
+    SQLite guarda as paginas na freelist, e o arquivo NAO encolhe. Sem o
+    VACUUM a poda nao devolve um byte ao disco.
+    """
+    import sqlite3
+    db_path = CACHE_DIR / "cache.sqlite3"
+    if not db_path.exists():
+        emit({"ok": True, "pulado": "cache inexistente", "removidas": 0,
+              "bytes_antes": 0, "bytes_depois": 0, "bytes_liberados": 0})
+
+    def tamanho():
+        # O -wal conta: medir so o .db logo apos o VACUUM reporta "0 liberados"
+        # porque as paginas novas ainda estao no WAL. Mesmo motivo do
+        # wal_checkpoint(TRUNCATE) em server/db/init.js:127.
+        t = 0
+        for suf in ("", "-wal", "-shm"):
+            p = db_path.parent / (db_path.name + suf)
+            if p.exists():
+                t += p.stat().st_size
+        return t
+
+    antes = tamanho()
+    removidas = None
+    cache = make_cache()
+    if cache is not None:
+        try:
+            removidas = int(cache.prune())
+        except Exception:
+            removidas = None
+    if removidas is None:
+        # Fallback: a lib e' um fork nosso, e prune() pode sair de lugar. O
+        # schema (entries.expires_at REAL em segundos unix) e' estavel.
+        import time
+        with sqlite3.connect(str(db_path)) as c:
+            removidas = c.execute(
+                "DELETE FROM entries WHERE expires_at < ?", (time.time(),)
+            ).rowcount
+
+    # VACUUM precisa de conexao propria e nao roda dentro de transacao.
+    con = sqlite3.connect(str(db_path), isolation_level=None)
+    try:
+        con.execute("VACUUM")
+        # Sem o checkpoint o ganho fica no -wal e o relatorio mente.
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        con.close()
+
+    depois = tamanho()
+    emit({"ok": True, "removidas": removidas,
+          "bytes_antes": antes, "bytes_depois": depois,
+          "bytes_liberados": antes - depois})
+
+
 def cmd_activities(args):
     client, _ = make_client()
     authenticate(client)
@@ -517,6 +578,8 @@ def main():
 
     sub.add_parser("personal-records")
 
+    sub.add_parser("cache-prune")
+
     phs = sub.add_parser("hill-score")
     phs.add_argument("--days", type=int, default=7)
 
@@ -536,6 +599,7 @@ def main():
         "training-readiness": cmd_training_readiness,
         "training-status": cmd_training_status,
         "personal-records": cmd_personal_records,
+        "cache-prune": cmd_cache_prune,
         "hill-score": cmd_hill_score,
         "activity-polyline": cmd_activity_polyline,
         "hr-zones": cmd_hr_zones,

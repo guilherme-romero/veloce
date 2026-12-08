@@ -10,6 +10,7 @@ const { getUnifiedActivities } = require('./services/activities');
 const { analisar, lerCache, gerarEArmazenarAnalise } = require('./services/performance-analysis');
 const pushDigest = require('./services/push-digest');
 const calendarOutbox = require('./services/calendar-outbox');
+const manutencao = require('./services/manutencao');
 const treinoIa = require('./services/weekly-training-plan');
 const { diaLocalKey } = require('./utils/datas');
 const { Utils } = require('./utils/core-modules');
@@ -35,6 +36,14 @@ const EXTRAS_HORA       = 7;
 // preenche o buraco sem ninguém clicar em nada. Teto do training-status no
 // CLI é 30 — manter abaixo disso.
 const EXTRAS_DIAS       = 7;
+
+// Manutenção/expurgo: DOMINGO às 3h30. Meia hora depois do snapshot semanal
+// (veloce-backup.timer, domingo 03:00) de propósito — o VACUUM reescreve o
+// banco, e é melhor que o backup da semana seja tirado ANTES disso, não no
+// meio. Fora da janela de uso em qualquer caso.
+const MANUTENCAO_DIA  = 0;   // 0 = domingo (Date.getDay)
+const MANUTENCAO_HORA = 3;
+const MANUTENCAO_MIN  = 30;
 
 // Evita disparo duplo no mesmo slot (chave = "YYYY-MM-DD:HH:bloco")
 const _synced = new Set();
@@ -646,9 +655,23 @@ function setup(db, log) {
     chain = chain
       .then(() => calendarOutbox.drenar(db, log))
       .catch(e => log.error({ err: e }, '[scheduler] erro na fila do calendario'));
+
+    // Manutenção semanal — o primeiro expurgo periódico do projeto. Domingo
+    // 3h30, encadeado no fim para não competir com o sync.
+    //
+    // Sem Set de dedup, e por um motivo: o job é idempotente por natureza.
+    // Rodar duas vezes no mesmo slot acha o cache já podado, zero
+    // `pre-restore` sobrando e o banco já compactado — a segunda passada é
+    // um readdir e um VACUUM de banco limpo. O guard aqui seria cerimônia.
+    if (now.getDay() === MANUTENCAO_DIA && now.getHours() === MANUTENCAO_HORA
+        && now.getMinutes() === MANUTENCAO_MIN) {
+      chain = chain
+        .then(() => manutencao.rodar(db, log))
+        .catch(e => log.error({ err: e }, '[scheduler] erro na manutencao'));
+    }
   }, CHECK_INTERVAL_MS);
 
-  log.info(`[scheduler] ativo — sync a cada ${SYNC_INTERVAL_MIN} min, análise de performance às ${ANALISE_HORA}h, treino IA diário às ${TREINO_IA_HORA}h (gera só se a semana estiver descoberta), extras do Garmin às ${EXTRAS_HORA}h, relatório mensal (Telegram) dia 1º às ${RELATORIO_HORA}h, digest de push às ${PUSH_HORA}h, fila do Google Calendar a cada slot`);
+  log.info(`[scheduler] ativo — sync a cada ${SYNC_INTERVAL_MIN} min, análise de performance às ${ANALISE_HORA}h, treino IA diário às ${TREINO_IA_HORA}h (gera só se a semana estiver descoberta), extras do Garmin às ${EXTRAS_HORA}h, relatório mensal (Telegram) dia 1º às ${RELATORIO_HORA}h, digest de push às ${PUSH_HORA}h, fila do Google Calendar a cada slot, manutencao/expurgo domingo ${MANUTENCAO_HORA}h${MANUTENCAO_MIN}`);
 }
 
 module.exports = { setup, syncAutoLigado, syncGarminExtras, extrasRodouHoje };

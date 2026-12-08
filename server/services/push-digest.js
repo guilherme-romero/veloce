@@ -10,6 +10,7 @@
 ═══════════════════════════════════════════════════════════════════════ */
 'use strict';
 const pushDefault = require('./push');
+const manutencao = require('./manutencao');
 const weatherDefault = require('../routes/weather');
 const { WeatherRating, RidesSchedule } = require('../utils/core-modules');
 
@@ -123,6 +124,16 @@ async function runDigest(db, log = console, deps = {}) {
   if (res.sent > 0) {
     const marca = db.prepare('INSERT OR IGNORE INTO push_sent (ride_id, dia) VALUES (?, ?)');
     db.transaction(() => { for (const r of doDia) marca.run(r.id, amanhaISO); })();
+    // Poda no mesmo caminho que faz crescer, no molde de
+    // weekly-training-plan.js:535. `push_sent` era a única tabela append-only
+    // do banco sem poda nenhuma: 1 linha por passeio notificado por dia, para
+    // sempre. A implementação é compartilhada com o job de manutenção semanal
+    // para a retenção viver num lugar só — aqui é a rede que não depende de
+    // outro job ter rodado.
+    try {
+      const { removidas } = manutencao.podarPushSent(db);
+      if (removidas) log.info?.({ removidas }, '[push-digest] push_sent podado');
+    } catch (_) { /* poda nunca atrapalha o envio */ }
   }
 
   log.info?.({ passeios: doDia.length, ...res }, '[push-digest] processado');
