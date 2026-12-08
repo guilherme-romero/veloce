@@ -30,4 +30,19 @@ function loadCore(...files) {
   return global.window;
 }
 
-module.exports = { loadCore };
+/**
+ * Carrega `js/utils.js` no mesmo shim. Precisa existir porque vários módulos de
+ * `js/core/` chamam `window.Utils.dataLocalISO` como fonte única de data local
+ * (#151 / BUG-#88) — e `Utils` NÃO mora em `js/core/`, então o `loadCore` não
+ * o alcança. No browser o `utils.js` é carregado antes dos módulos de core;
+ * aqui reproduzimos essa ordem. Ele não toca `document` no carregamento.
+ */
+function loadUtils() {
+  if (!global.window) global.window = {};
+  const abs = path.join(__dirname, '..', 'js', 'utils.js');
+  delete require.cache[require.resolve(abs)];
+  require(abs);
+  return global.window;
+}
+
+module.exports = { loadCore, loadUtils };

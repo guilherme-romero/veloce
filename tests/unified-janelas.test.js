@@ -16,7 +16,7 @@
  */
 const test = require('node:test');
 const assert = require('node:assert');
-const { loadCore } = require('./core-load.js');
+const { loadCore, loadUtils } = require('./core-load.js');
 
 const DIA = 86400000;
 const iso = (dias) => new Date(Date.now() - dias * DIA).toISOString().slice(0, 10);
@@ -46,6 +46,10 @@ function montar() {
       };
     },
   };
+  // Utils ANTES do módulo de core: o `fatiar` usa Utils.dataLocalISO para o
+  // corte da janela (BUG-#88 — toISOString resolve em UTC e corta um dia à
+  // frente à noite no fuso de SP).
+  loadUtils();
   const w = loadCore('unified-activities.js');
   return { UA: w.UnifiedActivities, chamadas };
 }

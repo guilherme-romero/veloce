@@ -14,15 +14,18 @@
 
   let _all = [];        // todas as atividades carregadas (5 anos, como o desktop)
   let _year = 'all';
+  let _month = 'all';   // 'all' | 1–12, e só vale dentro de um ano (#245)
   let _chart = null;
   let _yearInited = false;   // default de ano só na 1a carga, não a cada onEnter
 
-  const forYear = () => _year === 'all'
-    ? _all
-    : _all.filter(a => {
-        const d = ActivityStats.parseLocalDT(a.inicio || a.data);
-        return d && d.getFullYear() === _year;
-      });
+  // Mesma função que o desktop chama (js/core/activity-stats.js). Antes daqui
+  // cada plataforma tinha a SUA cópia da regra de ano — e divergir em silêncio
+  // era questão de tempo.
+  //
+  // ⚠️ No mobile não existe lista de atividades (só KPIs, constância, última e
+  // o volume), então o filtro de mês atua nos KPIs e no destaque do gráfico.
+  // Criar a lista aqui é outra feature, não carona desta.
+  const forPeriodo = () => ActivityStats.filtrarPorPeriodo(_all, _year, _month);
 
   function kpiCard(label, value, unit, sub) {
     return `<div class="m-kpi">
@@ -39,6 +42,7 @@
     return `
       ${MShell.segmentAtividades('atividades')}
       <div class="m-chiprow" id="m-act-chips"></div>
+      <div class="m-chiprow" id="m-act-chips-mes" style="display:none;"></div>
       <div class="m-kpigrid" id="m-act-kpis"></div>
 
       <div class="m-card">
@@ -87,7 +91,41 @@
       btn.addEventListener('click', () => {
         const y = btn.dataset.year;
         _year = y === 'all' ? 'all' : parseInt(y, 10);
+        _month = 'all';   // mês não sobrevive à troca de ano (#245)
         renderChips();
+        renderChipsMes();
+        renderAll();
+      });
+    });
+  }
+
+  /** Chips de mês — espelho do desktop. Mês sem dados fica desabilitado. */
+  function renderChipsMes() {
+    const el = document.getElementById('m-act-chips-mes');
+    if (!el) return;
+    if (_year === 'all') { el.style.display = 'none'; el.innerHTML = ''; return; }
+
+    const comDados = new Set(
+      ActivityStats.filtrarPorPeriodo(_all, _year, 'all').map(a => {
+        const d = ActivityStats.parseLocalDT(a.inicio || a.data);
+        return d && (d.getMonth() + 1);
+      })
+    );
+    const meses = ActivityStats.MESES_CURTOS;
+    let html = `<button class="m-chip ${_month === 'all' ? 'is-active' : ''}" data-month="all" type="button">Ano</button>`;
+    for (let m = 1; m <= 12; m++) {
+      const tem = comDados.has(m);
+      html += `<button class="m-chip ${_month === m ? 'is-active' : ''}" data-month="${m}"`
+            + ` type="button"${tem ? '' : ' disabled'}>${meses[m - 1]}</button>`;
+    }
+    el.innerHTML = html;
+    el.style.display = '';
+    el.querySelectorAll('.m-chip').forEach(btn => {
+      if (btn.disabled) return;
+      btn.addEventListener('click', () => {
+        const m = btn.dataset.month;
+        _month = m === 'all' ? 'all' : parseInt(m, 10);
+        renderChipsMes();
         renderAll();
       });
     });
@@ -96,8 +134,9 @@
   function renderKpis() {
     const el = document.getElementById('m-act-kpis');
     if (!el) return;
-    const t = ActivityStats.totals(forYear());
-    const periodo = _year === 'all' ? 'total' : String(_year);
+    const t = ActivityStats.totals(forPeriodo());
+    const periodo = _year === 'all' ? 'total'
+      : ActivityStats.rotuloPeriodo(_year, _month);
     el.innerHTML =
       kpiCard('Distância', Math.round(t.km).toLocaleString('pt-BR'), 'km', periodo) +
       kpiCard('Tempo', Math.round(t.segs / 3600).toLocaleString('pt-BR'), 'h', periodo) +
@@ -122,7 +161,7 @@
   function renderLast() {
     const el = document.getElementById('m-act-last');
     if (!el) return;
-    const a = forYear()[0];
+    const a = forPeriodo()[0];
     if (!a) { el.innerHTML = `<div class="m-empty">Nenhuma atividade no período.</div>`; return; }
     const km   = isFinite(a.distanciaKm) ? fmtNum(a.distanciaKm, 1) : '—';
     const vel  = isFinite(a.velMediaKmh) ? fmtNum(a.velMediaKmh, 1) : '—';
@@ -150,10 +189,16 @@
     if (!canvas) return;
     if (tag) tag.textContent = _year === 'all' ? 'todos os anos' : String(_year);
 
+    // ⚠️ O volume IGNORA o filtro de mês (#245): com um mês escolhido viraria
+    // uma barra só. Ele segue sendo do ANO, e o mês filtrado é destacado — as
+    // outras barras esmaecem. Daí passar `_month: 'all'` aqui de propósito.
     const buckets = ActivityStats.monthlyVolume(
-      _year === 'all' ? _all : forYear(),
+      _year === 'all' ? _all : ActivityStats.filtrarPorPeriodo(_all, _year, 'all'),
       _year === 'all' ? null : _year
     );
+    const destaque = _year === 'all' ? null : _month;
+    const corBarra = (i) => (destaque === 'all' || destaque == null || (i + 1) === destaque)
+      ? '#c6f135' : 'rgba(198,241,53,0.22)';
 
     window.ChartBase.destruirEm('m-act-volume'); _chart = null;   // #206
     _chart = mChart(canvas, {
@@ -162,7 +207,7 @@
         labels: buckets.map(b => b.label),
         datasets: [{
           data: buckets.map(b => Math.round(b.km)),
-          backgroundColor: '#c6f135',
+          backgroundColor: buckets.map((_, i) => corBarra(i)),
           borderRadius: 4,
           maxBarThickness: 18,
         }],
@@ -227,6 +272,7 @@
     }
 
     renderChips();
+    renderChipsMes();
     renderAll();
   }
 
