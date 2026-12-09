@@ -60,7 +60,11 @@
      dedup Garmin × Strava do servidor roda sobre a janela, então um par cujo
      gêmeo cai fora de uma janela curta aparece duplicado nela e não na longa. */
   function fatiar(resp, days) {
-    const corte = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+    // Utils.dataLocalISO, não toISOString().slice(0,10): aquele resolve em UTC e,
+    // à noite no fuso de SP, corta um dia à frente — a fatia perdia o dia mais
+    // antigo da janela, justamente a borda que esta função existe para acertar.
+    // BUG-#88.
+    const corte = window.Utils.dataLocalISO(new Date(Date.now() - days * 86400000));
     const items = ((resp && resp.items) || []).filter((a) => String(a.data || a.inicio || '').slice(0, 10) >= corte);
     const counts = { ...((resp && resp.counts) || {}) };
     // `counts` descrevia a janela de origem. Recontar evita que alguém leia

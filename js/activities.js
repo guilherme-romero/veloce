@@ -143,19 +143,22 @@
     return buckets;
   }
 
-  // ── Filtro por ano (KPIs + Volume Mensal + lista) ───────────────
-  let _histAll  = [];
-  let _histYear = 'all';
+  // ── Filtro por ano e mês (KPIs + Volume Mensal + lista) ─────────
+  let _histAll   = [];
+  let _histYear  = 'all';
+  let _histMonth = 'all';   // 'all' | 1–12, e só vale dentro de um ano (#245)
 
-  function histActsForYear() {
-    if (_histYear === 'all') return _histAll;
-    return _histAll.filter(a => parseDT(a.inicio).getFullYear() === _histYear);
+  // A regra mora em js/core/activity-stats.js, compartilhada com o mobile — era
+  // o único jeito de os dois não divergirem (cada um tinha a sua cópia do
+  // filtro de ano) e de ela ter teste.
+  function histActsFiltradas() {
+    return window.ActivityStats.filtrarPorPeriodo(_histAll, _histYear, _histMonth);
   }
 
   function renderHistKpis() {
     const kpisEl = document.getElementById('hist-kpis');
     if (kpisEl) kpisEl.style.display = '';
-    const acts = histActsForYear();
+    const acts = histActsFiltradas();
     const totKm   = acts.reduce((s, a) => s + (a.distanciaKm || 0), 0);
     const totS    = acts.reduce((s, a) => s + (a.tempoMovS   || 0), 0);
     const totElev = acts.reduce((s, a) => s + (a.elevacaoM   || 0), 0);
@@ -165,7 +168,7 @@
     set('hist-kpi-elev',  (totElev / 1000).toFixed(1).replace('.', ','));
     set('hist-kpi-ativ',  acts.length.toLocaleString('pt-BR'));
     // Badge de período: replicada em todos os blocos que alternam pelo filtro.
-    const periodo = _histYear === 'all' ? 'Total' : String(_histYear);
+    const periodo = window.ActivityStats.rotuloPeriodo(_histYear, _histMonth);
     ['hist-kpi-dist-tag', 'hist-kpi-tempo-tag', 'hist-kpi-elev-tag', 'hist-kpi-ativ-tag',
      'hist-tag-volume', 'hist-tag-last5'].forEach(id => {
       const el = document.getElementById(id);
@@ -190,7 +193,51 @@
       btn.onclick = () => {
         const y = btn.dataset.year;
         _histYear = (y === 'all') ? 'all' : parseInt(y, 10);
+        // Trocar de ano zera o mês: o mês selecionado podia não existir no ano
+        // novo, e "Tudo" não aceita mês (#245).
+        _histMonth = 'all';
         renderYearChips();
+        renderMonthChips();
+        applyYearFilter();
+      };
+    });
+  }
+
+  /**
+   * Chips de mês (#245). Só aparecem com um ano selecionado.
+   *
+   * Mês SEM dados no ano fica DESABILITADO em vez de escondido: a fileira de 12
+   * manter posição fixa é o que deixa "não pedalei em agosto" legível — se os
+   * vazios desaparecessem, a ausência passaria batida.
+   */
+  function renderMonthChips() {
+    const cont = document.getElementById('hist-month-filters');
+    if (!cont) return;
+    if (_histYear === 'all') {
+      cont.style.display = 'none';
+      cont.innerHTML = '';
+      return;
+    }
+    const comDados = new Set(
+      window.ActivityStats.filtrarPorPeriodo(_histAll, _histYear, 'all')
+        .map(a => parseDT(a.inicio).getMonth() + 1)
+    );
+    const meses = window.ActivityStats.MESES_CURTOS;
+    let html = `<button class="year-chip ${_histMonth === 'all' ? 'is-active' : ''}" data-month="all">Ano todo</button>`;
+    for (let m = 1; m <= 12; m++) {
+      const tem = comDados.has(m);
+      html += `<button class="year-chip ${_histMonth === m ? 'is-active' : ''}"`
+            + ` data-month="${m}"${tem ? '' : ' disabled'}`
+            + `${tem ? '' : ' title="sem atividade neste mês"'}>${meses[m - 1]}</button>`;
+    }
+    cont.innerHTML = html;
+    cont.style.display = '';
+    cont.querySelectorAll('.year-chip').forEach(btn => {
+      if (btn.disabled) return;
+      btn.onclick = () => {
+        const m = btn.dataset.month;
+        _histMonth = (m === 'all') ? 'all' : parseInt(m, 10);
+        renderMonthChips();
         applyYearFilter();
       };
     });
@@ -198,9 +245,17 @@
 
   function applyYearFilter() {
     _last5Page = 0;
-    const acts = histActsForYear();
+    const acts = histActsFiltradas();
     renderHistKpis();
-    renderVolume(_histYear === 'all' ? bucketByCalendarMonth(_histAll) : bucketMonthsOfYear(acts, _histYear));
+    // ⚠️ O gráfico de volume IGNORA o filtro de mês, de propósito (#245): ele
+    // desenha os 12 meses do ano, e com um mês escolhido viraria uma barra só,
+    // perdendo a função. Em vez disso o mês selecionado fica DESTACADO. Há
+    // precedente de bloco que ignora o filtro: renderLastActivity ignora o ano.
+    const doAno = window.ActivityStats.filtrarPorPeriodo(_histAll, _histYear, 'all');
+    renderVolume(
+      _histYear === 'all' ? bucketByCalendarMonth(_histAll) : bucketMonthsOfYear(doAno, _histYear),
+      _histYear === 'all' ? null : _histMonth
+    );
     renderLast5(acts);
   }
 
@@ -281,10 +336,21 @@
     apply('week-cal-delta',   dCal);
   }
 
-  function renderVolume(buckets) {
+  /**
+   * @param {Array} buckets  12 meses
+   * @param {?number} mesDestaque  1–12 do mês filtrado, ou null (#245)
+   */
+  function renderVolume(buckets, mesDestaque = null) {
     const canvas = $('volumeChart');
     if (!canvas || !window.Chart) return;
     window.ChartBase.destruirEm(canvas);   // #206
+    // Com um mês filtrado, as outras 11 barras esmaecem em vez de sumir: o
+    // gráfico continua sendo do ano (o filtro de mês não o reduz a uma barra),
+    // e o mês escolhido é que ganha contraste. Sem filtro, todas iguais.
+    const corBarra = (i) => (mesDestaque == null || (i + 1) === mesDestaque)
+      ? 'rgba(198,241,53,0.5)' : 'rgba(198,241,53,0.12)';
+    const corBorda = (i) => (mesDestaque == null || (i + 1) === mesDestaque)
+      ? window.ChartBase.cor('lime') : 'rgba(198,241,53,0.25)';
     _volumeChart = new Chart(canvas, {
       data: {
         labels: buckets.map(b => b.label),
@@ -293,8 +359,8 @@
             type: 'bar',
             label: 'Distância (km)',
             data: buckets.map(b => +b.km.toFixed(1)),
-            backgroundColor: 'rgba(198,241,53,0.5)',
-            borderColor: window.ChartBase.cor('lime'),
+            backgroundColor: buckets.map((_, i) => corBarra(i)),
+            borderColor: buckets.map((_, i) => corBorda(i)),
             borderWidth: 1,
             borderRadius: 4,
             yAxisID: 'y',
@@ -423,7 +489,9 @@
       const anos = [...new Set(combined.map(a => parseDT(a.inicio).getFullYear()))]
         .filter(y => isFinite(y)).sort((a, b) => b - a);
       _histYear = anos[0] ?? 'all';
+      _histMonth = 'all';        // o ano abre inteiro; o mês é escolha explícita
       renderYearChips();
+      renderMonthChips();
       applyYearFilter();
     } catch (err) {
       console.error('[activities]', err);
@@ -447,7 +515,10 @@
     if (!card || !list) return;
 
     const log = (window.Storage && Storage.getTrainingLog) ? Storage.getTrainingLog() : [];
-    const cutoff = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10);
+    // Utils.dataLocalISO, não toISOString().slice(0,10): aquele resolve em UTC e,
+    // entre 21h e meia-noite no fuso de SP, devolve o dia SEGUINTE — o corte de
+    // 7 dias saltava um dia e sumia com o item mais antigo da revisão. BUG-#88.
+    const cutoff = window.Utils.dataLocalISO(new Date(Date.now() - 7 * 86400_000));
     // Itens com payload.bike preenchido por sync (fonte != manual) E nao confirmados manualmente
     const items = log
       .filter(e => e.data >= cutoff)

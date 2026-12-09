@@ -357,6 +357,10 @@ main {
 }
 .year-chip:hover { color: var(--text); }
 .year-chip.is-active { background: var(--teal-dim); border-color: var(--teal); color: var(--teal); }
+/* Mês sem atividade no ano fica desabilitado, não escondido (#245): a fileira
+   de 12 manter posição fixa é o que deixa "não pedalei em agosto" legível. */
+.year-chip:disabled { opacity: 0.32; cursor: default; }
+.year-chip:disabled:hover { color: var(--muted2); }
 .hist-kpi-tag {
   display: inline-block; margin-left: 5px; vertical-align: middle;
   font-size: 9px; font-weight: 700; letter-spacing: 0.04em;

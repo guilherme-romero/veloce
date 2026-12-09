@@ -148,8 +148,51 @@
     };
   }
 
+  const MESES_CURTOS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun',
+                        'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+
+  /**
+   * Filtra atividades por ano e, dentro dele, por mês (#245).
+   *
+   * Mora aqui, e não no `js/activities.js`, pelo mesmo motivo do `weekDelta`:
+   * é regra, não desenho, e assim ganha teste. O desktop e o mobile consomem
+   * a MESMA função, que é o que impede os dois de divergirem em silêncio —
+   * eles já tinham duas cópias da regra de ano (`histActsForYear` e `forYear`).
+   *
+   * ⚠️ `mes` só vale DENTRO de um ano (a decisão do produto): com
+   * `ano === 'all'`, "março" significaria "todo março de todos os anos", que é
+   * análise de sazonalidade, outro conceito. Então o mês é ignorado.
+   *
+   * ⚠️ A data vem de `parseLocalDT(a.inicio || a.data)` — nunca de
+   * `new Date(a.inicio)` cru nem de `toISOString()`, que resolvem em UTC e
+   * jogam uma atividade de 23h30 para o dia (e o mês) seguinte. É o BUG-#88.
+   *
+   * @param {Array} items
+   * @param {'all'|number} ano
+   * @param {'all'|number} mes  1–12
+   */
+  function filtrarPorPeriodo(items, ano = 'all', mes = 'all') {
+    const lista = Array.isArray(items) ? items : [];
+    if (ano === 'all' || ano == null) return lista;
+    const anoN = Number(ano);
+    const mesN = (mes === 'all' || mes == null) ? null : Number(mes);
+    return lista.filter(a => {
+      const d = parseLocalDT(a.inicio || a.data);
+      if (!d || isNaN(d.getTime())) return false;
+      if (d.getFullYear() !== anoN) return false;
+      return mesN == null || (d.getMonth() + 1) === mesN;
+    });
+  }
+
+  /** Rótulo do período para as badges: "2026", "mar/2026" ou "Total". */
+  function rotuloPeriodo(ano, mes, meses = MESES_CURTOS) {
+    if (ano === 'all' || ano == null) return 'Total';
+    if (mes === 'all' || mes == null) return String(ano);
+    return `${meses[Number(mes) - 1]}/${ano}`;
+  }
+
   window.ActivityStats = {
     parseLocalDT, weekStatsFromActivities, totals, monthlyVolume, consistencyGrid,
-    weekDelta,
+    weekDelta, filtrarPorPeriodo, rotuloPeriodo, MESES_CURTOS,
   };
 })();

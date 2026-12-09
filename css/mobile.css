@@ -274,6 +274,8 @@ img { max-width: 100%; }
 .m-chip.is-active {
   background: var(--lime-dim); border-color: var(--lime); color: var(--lime);
 }
+/* Mesma regra do desktop (#245): mês sem dados fica apagado, não some. */
+.m-chip:disabled { opacity: 0.3; }
 
 /* Card de atividade */
 .m-act {
