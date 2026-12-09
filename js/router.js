@@ -142,7 +142,21 @@
       });
     }
     if (route.section === 'rides' && window.Rides?.render) {
+      // Pinta já, do cache — a lista é o conteúdo da tela e não pode esperar
+      // rede. Em seguida o `ensure` revalida: desde a fatia 1 da #240 o
+      // Google pode CRIAR passeio, então a verdade deixou de vir só do que
+      // esta aba sabe. O TTL de 5 min vive em js/storage.js, e o `ensure`
+      // custa ZERO enquanto a marca está fresca — repinta só se buscou de
+      // fato (o mobile já tinha esta guarda, em js/mobile/rides-mobile.js).
       try { window.Rides.render(); } catch (e) { console.error('[router] Rides.render:', e); }
+      // `precisaBuscar` e não a resposta do `ensure`: ele devolve a lista de
+      // FALHAS, e `[]` quer dizer tanto "estava fresco" quanto "buscou e deu
+      // certo" — repintar pela resposta repintaria sempre.
+      if (window.Storage?.precisaBuscar?.(['rides'])?.length) {
+        window.Storage.ensure(['rides'])
+          .then(() => { try { window.Rides.render(); } catch (_) {} })
+          .catch((e) => console.error('[router] ensure(rides):', e));
+      }
     }
     if (route.section === 'routes') {
       carregarSecao('rotas-colecao', () => window.Storage?.ensure(['routes'])

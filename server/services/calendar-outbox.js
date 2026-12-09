@@ -90,6 +90,60 @@ function habilitado(db) {
   return googleCalendar.isConfigured() && toggleLigado(db);
 }
 
+/* ── O id do evento, e por que ele não é SÓ o sha1 (#240 fatia 1) ──────
+   Enquanto a sincronização era de ida, `event_id = sha1(ride_id)` bastava:
+   todo evento tinha nascido aqui. Com a volta, existe passeio cujo evento
+   nasceu NO GOOGLE, com id aleatório do Google — e para ele o sha1 aponta
+   para um evento que não existe.
+
+   ⚠️ Sem esta consulta, editar no Veloce um passeio importado criaria um
+   SEGUNDO evento (o do id derivado) e deixaria o original intocado: o
+   passeio apareceria duplicado no calendário, e para sempre. O vínculo é a
+   fonte da verdade quando existe; o sha1 é o default de quem nasceu aqui. */
+function eventIdDe(db, rideId) {
+  try {
+    const l = db.prepare('SELECT event_id FROM calendar_links WHERE ride_id = ? LIMIT 1')
+      .get(rideId);
+    if (l && l.event_id) return l.event_id;
+  } catch (_) { /* banco antigo sem a tabela: cai no derivado */ }
+  return CE.eventIdDeRide(rideId);
+}
+
+/**
+ * Registra o vínculo depois de escrever no Google, com o marcador do estado
+ * que acabamos de gravar.
+ *
+ * É o que SUPRIME O ECO: no pull seguinte, o evento volta com exatamente
+ * estes cinco campos, o hash bate e o Veloce não importa de volta o que
+ * acabou de exportar. O marcador é calculado sobre a PROJEÇÃO do evento em
+ * campos de passeio — nunca sobre o JSON, que o Google normaliza.
+ */
+function _vincularAposUpsert(db, rideId, event) {
+  try {
+    const marcador = CE.marcadorDeEvento(event, { timeZone: config.GOOGLE_CALENDAR_TZ });
+    const atual = db.prepare('SELECT origem FROM calendar_links WHERE event_id = ?').get(event.id);
+    db.prepare(`INSERT INTO calendar_links (event_id, ride_id, origem, marcador, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(event_id) DO UPDATE SET
+        ride_id = excluded.ride_id, marcador = excluded.marcador,
+        updated_at = excluded.updated_at`)
+      .run(event.id, rideId, (atual && atual.origem) || 'veloce', marcador, _agoraISO());
+  } catch (_) { /* vínculo é reconciliação, não entrega: nunca falha o upsert */ }
+}
+
+/** De onde veio o evento deste vínculo: 'veloce' | 'google' | null. */
+function _origemDoEvento(db, eventId) {
+  try {
+    const l = db.prepare('SELECT origem FROM calendar_links WHERE event_id = ?').get(eventId);
+    return l ? l.origem : null;
+  } catch (_) { return null; }
+}
+
+function _desvincular(db, eventId) {
+  try { db.prepare('DELETE FROM calendar_links WHERE event_id = ?').run(eventId); }
+  catch (_) { /* idem */ }
+}
+
 /**
  * Registra o estado desejado de um passeio. Barato e local: um UPSERT.
  *
@@ -121,9 +175,10 @@ function enfileirar(db, { rideId, op, ride }) {
       (ride_id, op, event_id, status, tentativas, next_at, ultimo_erro, updated_at)
       VALUES (?, ?, ?, 'pendente', 0, NULL, NULL, ?)
     ON CONFLICT(ride_id) DO UPDATE SET
-      op = excluded.op, status = 'pendente', tentativas = 0,
-      next_at = NULL, ultimo_erro = NULL, updated_at = excluded.updated_at`)
-    .run(rideId, op, CE.eventIdDeRide(rideId), _agoraISO());
+      op = excluded.op, event_id = excluded.event_id, status = 'pendente',
+      tentativas = 0, next_at = NULL, ultimo_erro = NULL,
+      updated_at = excluded.updated_at`)
+    .run(rideId, op, eventIdDe(db, rideId), _agoraISO());
   return { enfileirado: true };
 }
 
@@ -177,7 +232,12 @@ async function _passada(db, log, deps = {}) {
     try {
       if (op === 'delete') {
         await cal.deleteEvent(item.event_id);
+        // O evento não existe mais: o vínculo tem de sair junto, senão um
+        // passeio novo que caísse no mesmo id herdaria um marcador velho.
+        _desvincular(db, item.event_id);
       } else {
+        // ⚠️ O id do EVENTO vem da fila, não do sha1: passeio importado do
+        // Google tem evento com id do Google (ver `eventIdDe`).
         const r = CE.montarEvento(_rowToRide(ride), { timeZone: config.GOOGLE_CALENDAR_TZ });
         if (!r.ok) {
           // Dado que o Google rejeitaria sempre: morre aqui, sem gastar rede.
@@ -185,7 +245,28 @@ async function _passada(db, log, deps = {}) {
           mortos++;
           continue;
         }
-        await cal.upsertEvent(r.event);
+        const evento = { ...r.event, id: item.event_id };
+        /* ⚠️ PUT substitui o RECURSO INTEIRO. Num evento que o usuário criou
+           na interface do Google — e desde a fatia 1 da #240 existe passeio
+           assim — o PUT apagaria convidados, local, cor e anexos: dado dele,
+           no calendário dele, destruído por uma edição feita aqui. Para
+           esses, PATCH só do que é nosso.
+
+           Para evento que NASCEU aqui o PUT continua certo: somos a fonte
+           inteira do recurso, e é o PUT que ressuscita evento cancelado
+           (o POST devolveria 409). */
+        if (_origemDoEvento(db, item.event_id) === 'google') {
+          const existe = await cal.patchEvent(evento.id, {
+            summary: evento.summary, description: evento.description,
+            start: evento.start, end: evento.end,
+          });
+          // 404: o usuário apagou o evento no Google. Recria com o id dele —
+          // o passeio continua existindo aqui, e é ele que manda.
+          if (!existe) await cal.upsertEvent(evento);
+        } else {
+          await cal.upsertEvent(evento);
+        }
+        _vincularAposUpsert(db, item.ride_id, evento);
       }
       db.prepare('DELETE FROM calendar_outbox WHERE ride_id = ?').run(item.ride_id);
       ok++;
@@ -331,5 +412,5 @@ function _reset() {
 
 module.exports = {
   enfileirar, drenar, agendarDrenagem, resync, status, habilitado, toggleLigado,
-  _reset, _rowToRide, DRAIN_MAX_OPS, MAX_TENTATIVAS, DEBOUNCE_MS,
+  eventIdDe, _reset, _rowToRide, DRAIN_MAX_OPS, MAX_TENTATIVAS, DEBOUNCE_MS,
 };

@@ -1,0 +1,578 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   CALENDAR-INBOX — a volta: o que mudou no Google entra no Veloce (#240,
+   fatia 1). Cria passeio para evento novo e aplica edição em passeio que
+   já existe. **Não apaga nada** — exclusão bidirecional é a fatia 2, a
+   única parte desta feature que destrói dado de treino.
+
+   ── Por que NÃO é uma fila, ao contrário do outbox ─────────────────────
+   O `calendar-outbox` é fila porque existe um TERCEIRO para quem retentar:
+   o Google pode estar fora, e o estado desejado tem de sobreviver até ele
+   voltar. Aqui não há terceiro — o pull lê, decide e grava em `rides` na
+   mesma passada, tudo local. Uma tabela de entrada só adicionaria um
+   estado intermediário para alguém esquecer de drenar.
+
+   Se o Google estiver fora, o pull falha e a próxima passada tenta de
+   novo com o mesmo `syncToken`: o cursor só avança quando a leitura dá
+   certo, então nada se perde por não haver fila.
+
+   ── ⚠️ A ARMADILHA PRINCIPAL: o eco dos nossos próprios 26 eventos ─────
+   A v2.12.45 exportou 26 passeios para o calendário SEM a marca de
+   origem — aquela versão não a escrevia. No primeiro pull, a supressão de
+   eco por `extendedProperties` não reconheceria nenhum deles e os 26
+   passeios voltariam DUPLICADOS.
+
+   O que salva é o id: para todo evento que nós criamos,
+   `event_id = sha1(ride_id)`. Então, antes de importar qualquer coisa, o
+   pull confere o id do evento contra o sha1 dos ids de passeio que já
+   existem (`_mapaDerivado`). Bate = é nosso, e nunca vira criação.
+
+   E quando um evento nosso aparece sem `marcador` registrado, o pull
+   **ADOTA** o marcador atual sem tocar no passeio. Isso é uma decisão, não
+   um descuido: o estado do Veloce é o autoritativo (foi ele que escreveu o
+   evento), e a alternativa — aplicar — significaria importar o nosso
+   próprio export como se fosse edição de alguém. O custo honesto: se o
+   usuário editou um desses 26 eventos no Google ANTES desta versão, essa
+   edição não entra. Antes desta versão ela também não entrava, então nada
+   se perde em relação a hoje.
+
+   ── O teto de janela, e por que ele mora aqui ──────────────────────────
+   Recorrência criada no Google é expandida em instâncias
+   (`singleEvents=true`), e uma recorrência sem data final é INFINITA.
+   A chamada incremental não aceita `timeMax`, então o teto não pode viver
+   só no filtro da API: ele é aplicado aqui, por evento, e vale para os
+   dois caminhos. Quem quiser 52 semanas cria pelo Veloce, onde esse teto
+   já existe e é consciente.
+═══════════════════════════════════════════════════════════════════════ */
+'use strict';
+const crypto = require('crypto');
+const CE = require('./calendar-event');
+const googleCalendar = require('./google-calendar');
+const outbox = require('./calendar-outbox');
+const config = require('../config');
+const { diaLocalKey } = require('../utils/datas');
+
+// Teto da janela de importação, em dias à frente de hoje.
+const JANELA_DIAS = 180;
+
+/* Teto de passeios CRIADOS por passada.
+   ⚠️ O teto de 180 dias limita a JANELA, não a quantidade dentro dela: uma
+   recorrência de 15 em 15 minutos (criada por engano, ou por uma conta
+   comprometida que tenha escrita no calendário) expande para ~17 mil
+   instâncias, todas dentro da janela. Sem este teto, uma passada inseriria
+   5.000 linhas — e `GET /api/rides` não pagina, então a aba de Passeios
+   ficaria inutilizável muito antes de o disco encher.
+   Bater no teto NÃO avança o cursor: a passada seguinte relê o mesmo trecho,
+   e aí os já importados são reconhecidos pelo vínculo. Progresso sem engolir
+   o excedente. */
+const MAX_IMPORTADOS_POR_PASSADA = 200;
+
+/* Idade máxima do último FULL sync antes de forçar outro.
+   ⚠️ Não é higiene: o `syncToken` do Google carrega CONGELADAS as restrições
+   do pedido que o originou. Medido contra a API real em 09/12/2026 —
+   `syncToken` junto de `timeMin` devolve **400 syncTokenWithRequestRestrictions**,
+   que é a API dizendo que as restrições são dela agora. Logo o
+   `timeMax = hoje + 180d` do primeiro full vale enquanto o token viver, e o
+   horizonte PARA de andar: em março, "180 dias à frente" ainda significaria
+   junho. Um full por semana mantém o horizonte a no máximo 7 dias de atraso,
+   ao custo de uma listagem semanal. */
+const FULL_MAX_DIAS = 7;
+
+// Defaults do passeio importado. Um evento do Google não tem como saber
+// distância nem altimetria, e `dificuldade` tem CHECK no schema.
+// ⚠️ `distancia: 0` NÃO contamina CTL/ATL/TSB — verificado: a carga de
+// treino vem de `UnifiedActivities` (js/insights.js:166 e :1015, via
+// `trimpDeAtividade`), nunca de `rides`. Passeio é planejamento;
+// atividade é o que foi pedalado.
+const IMPORT_DISTANCIA = 0;
+const IMPORT_ALTITUDE = 0;
+const IMPORT_DIFICULDADE = 'media';
+
+let _puxando = null;   // single-flight: o scheduler e a rota compartilham a passada
+
+function _agoraISO() { return new Date().toISOString(); }
+
+/** Id de passeio no formato do cliente (js/storage.js:79), sem colisão. */
+function novoRideId() {
+  // 4 bytes de aleatoriedade em vez dos 3 caracteres base36 do cliente: um
+  // pull pode criar dezenas de passeios no MESMO milissegundo (recorrência
+  // expandida), e aí os 46.656 valores do sufixo do cliente deixam de ser
+  // folgados — colisão viraria INSERT recusado e evento perdido em silêncio.
+  return `ride_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+}
+
+/* ── Gates ──────────────────────────────────────────────────────────────
+   Toggle PRÓPRIO, separado do `googleCalendarSync`. A decisão registrada:
+   quem aceitou escrever no Google não aceitou automaticamente que o Google
+   escreva de volta — o sentido da volta é o que pode criar passeio que o
+   usuário não criou. Opt-in, como todo toggle que envolve terceiro. */
+
+function toggleLigado(db) {
+  try {
+    const row = db.prepare('SELECT payload FROM user_profile WHERE id = 1').get();
+    if (!row || !row.payload) return false;
+    return !!JSON.parse(row.payload).googleCalendarImport;
+  } catch (_) {
+    return false;   // falha de leitura nunca LIGA a importação por acidente
+  }
+}
+
+function habilitado(db) {
+  return googleCalendar.isConfigured() && toggleLigado(db);
+}
+
+/* ── Meta (cursor + diagnóstico) ────────────────────────────────────── */
+
+function _lerMeta(db) {
+  try {
+    return db.prepare('SELECT * FROM calendar_sync_meta WHERE id = 1').get() || {};
+  } catch (_) { return {}; }
+}
+
+function _salvarToken(db, token) {
+  try {
+    db.prepare(`INSERT INTO calendar_sync_meta (id, sync_token) VALUES (1, ?)
+      ON CONFLICT(id) DO UPDATE SET sync_token = excluded.sync_token`).run(token || null);
+  } catch (_) { /* meta é diagnóstico: nunca derruba o pull */ }
+}
+
+function _salvarFullAt(db) {
+  try {
+    db.prepare(`INSERT INTO calendar_sync_meta (id, inbox_full_at) VALUES (1, ?)
+      ON CONFLICT(id) DO UPDATE SET inbox_full_at = excluded.inbox_full_at`).run(_agoraISO());
+  } catch (_) { /* idem */ }
+}
+
+/** O último full sync é velho demais? (ver FULL_MAX_DIAS) */
+function _fullVencido(quando) {
+  const t = Date.parse(String(quando || ''));
+  if (!isFinite(t)) return true;   // nunca carimbado = vencido
+  return (Date.now() - t) > FULL_MAX_DIAS * 24 * 3600 * 1000;
+}
+
+function _carimbar(db, c) {
+  try {
+    db.prepare(`INSERT INTO calendar_sync_meta
+        (id, inbox_at, inbox_importados, inbox_atualizados, inbox_ignorados, inbox_erro)
+        VALUES (1, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        inbox_at = excluded.inbox_at, inbox_importados = excluded.inbox_importados,
+        inbox_atualizados = excluded.inbox_atualizados,
+        inbox_ignorados = excluded.inbox_ignorados, inbox_erro = excluded.inbox_erro`)
+      .run(_agoraISO(), c.importados | 0, c.atualizados | 0, c.ignorados | 0,
+        c.erro ? String(c.erro).slice(0, 300) : null);
+  } catch (_) { /* idem */ }
+}
+
+/* ── Vínculos ───────────────────────────────────────────────────────── */
+
+function _lerVinculos(db) {
+  const m = new Map();
+  try {
+    for (const l of db.prepare('SELECT * FROM calendar_links').all()) m.set(l.event_id, l);
+  } catch (_) { /* banco antigo sem a tabela: tudo vira "sem vínculo" */ }
+  return m;
+}
+
+/**
+ * sha1(ride_id) → ride_id, para TODO passeio do banco.
+ *
+ * É a rede de segurança da armadilha do eco descrita no topo, e vale
+ * também quando o banco foi restaurado de um backup que não tinha a tabela
+ * de vínculos. Custa um SELECT de uma coluna e um sha1 por passeio —
+ * `rides` é tabela de planejamento, da ordem de centenas de linhas.
+ */
+function _mapaDerivado(db) {
+  const m = new Map();
+  for (const r of db.prepare('SELECT id FROM rides').all()) {
+    m.set(CE.eventIdDeRide(r.id), r.id);
+  }
+  return m;
+}
+
+/* A forma do id que NÓS derivamos: sha1 em hex, 40 caracteres. Id do Google
+   tem ~26 e usa letras fora do alfabeto hexadecimal (medido em produção:
+   `0v572q0k8s0bblrmrivgsp9v93`). A coincidência é teoricamente possível e
+   custaria um evento do Google não importado — contra o risco de ressuscitar
+   um passeio apagado, é a troca certa. */
+const RE_ID_DERIVADO = /^[0-9a-f]{40}$/;
+
+/** Este passeio já está vinculado a OUTRO evento? */
+function _rideJaVinculado(db, rideId, exceto) {
+  try {
+    return !!db.prepare('SELECT 1 FROM calendar_links WHERE ride_id = ? AND event_id <> ?')
+      .get(rideId, exceto);
+  } catch (_) { return false; }
+}
+
+/** Há exclusão deste passeio ainda na fila de saída? */
+function _exclusaoPendente(db, rideId) {
+  try {
+    return !!db.prepare(`SELECT 1 FROM calendar_outbox
+        WHERE ride_id = ? AND op = 'delete' AND status = 'pendente'`).get(rideId);
+  } catch (_) { return true; }   // na dúvida, NÃO desvincula
+}
+
+function _desvincular(db, eventId) {
+  try { db.prepare('DELETE FROM calendar_links WHERE event_id = ?').run(eventId); }
+  catch (_) { /* vínculo órfão não impede nada */ }
+}
+
+function _gravarVinculo(db, { eventId, rideId, origem, marcador }) {
+  db.prepare(`INSERT INTO calendar_links (event_id, ride_id, origem, marcador, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(event_id) DO UPDATE SET
+      ride_id = excluded.ride_id, origem = excluded.origem,
+      marcador = excluded.marcador, updated_at = excluded.updated_at`)
+    .run(eventId, rideId, origem, marcador || null, _agoraISO());
+}
+
+/* ── Conflito ───────────────────────────────────────────────────────── */
+
+/**
+ * A edição do Google é mais nova que a do Veloce?
+ *
+ * Last-write-wins com o **Veloce ganhando o empate** — a decisão do refino.
+ * `updated_at` NULL significa passeio que ninguém tocou desde que a coluna
+ * existe: aí a edição do Google é, por definição, a mais recente. E um
+ * evento sem `updated` legível não ganha de nada: na dúvida, não sobrescreve
+ * o que o usuário digitou aqui.
+ */
+function _googleGanha(event, ride) {
+  const g = Date.parse(String(event && event.updated || ''));
+  if (!isFinite(g)) return false;
+  const v = Date.parse(String(ride && ride.updated_at || ''));
+  if (!isFinite(v)) return true;
+  return g > v;
+}
+
+/* ── Escrita em `rides` ─────────────────────────────────────────────── */
+
+function _criarRide(db, campos, quando) {
+  const id = novoRideId();
+  db.prepare(`INSERT INTO rides
+      (id, data, destino, distancia, altitude, hora_inicio, tempo_estimado,
+       dificuldade, notas, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, campos.data, campos.destino, IMPORT_DISTANCIA, IMPORT_ALTITUDE,
+      campos.horaInicio, campos.tempoEstimado, IMPORT_DIFICULDADE, campos.notas, quando);
+  return id;
+}
+
+const COLUNA_DE = {
+  data: 'data', horaInicio: 'hora_inicio', tempoEstimado: 'tempo_estimado',
+  destino: 'destino', notas: 'notas',
+};
+
+/**
+ * A projeção do passeio como ELE está agora — o lado de cá da comparação.
+ *
+ * Monta o evento que o passeio GERARIA e o projeta de volta. Parece uma
+ * volta inútil, e é o oposto: é o único jeito de comparar maçã com maçã. O
+ * campo cru do passeio e o campo que volta do Google passam por conversões
+ * diferentes, e comparar os dois direto acusaria diferença onde não há.
+ */
+function _projecaoDoRide(row, tz) {
+  const r = CE.montarEvento(outbox._rowToRide(row), { timeZone: tz });
+  if (!r.ok) return null;
+  const p = CE.eventoParaRide(r.event, { timeZone: tz });
+  return p.ok ? p.campos : null;
+}
+
+/**
+ * Só os campos que o Google REALMENTE mudou.
+ *
+ * ⚠️ Aplicar os cinco campos de uma vez APAGA DADO, e isto não é hipótese —
+ * está medido: passeio com `horaInicio` vazio e `tempoEstimado` "2h" sai
+ * como evento de DIA INTEIRO, cuja projeção de volta tem `tempoEstimado`
+ * vazio (o `end.date` do dia inteiro é exclusivo, não carrega duração).
+ * Então uma edição de TÍTULO no Google zeraria a duração do passeio. Idem
+ * para `tempoEstimado` ilegível ("tarde toda" vira "1h 30min", o default).
+ *
+ * Comparando com a projeção do próprio passeio, campo que o Google não
+ * tocou não entra no UPDATE, e o que a ida perde no caminho fica onde está.
+ */
+function _delta(camposGoogle, projRide) {
+  const d = {};
+  for (const k of CE.CAMPOS_DA_VOLTA) {
+    // Sem projeção (passeio que nem gera evento válido) não há com o que
+    // comparar: aplica tudo, que é o comportamento conservador aqui.
+    if (!projRide || camposGoogle[k] !== projRide[k]) d[k] = camposGoogle[k];
+  }
+  return d;
+}
+
+/**
+ * Aplica o delta. Nunca `distancia`, `altitude` nem `dificuldade`.
+ *
+ * O SQL é montado, mas os nomes de coluna saem de `COLUNA_DE` — uma lista
+ * fixa no código, nunca do request. Os VALORES seguem parametrizados.
+ */
+function _aplicarEdicao(db, rideId, delta, quando) {
+  const cols = Object.keys(delta).filter((k) => COLUNA_DE[k]);
+  if (!cols.length) return false;
+  const sets = cols.map((k) => `${COLUNA_DE[k]} = ?`).join(', ');
+  db.prepare(`UPDATE rides SET ${sets}, updated_at = ? WHERE id = ?`)
+    .run(...cols.map((k) => delta[k]), quando, rideId);
+  return true;
+}
+
+/* ── A passada ──────────────────────────────────────────────────────── */
+
+/**
+ * Lê o calendário e reconcilia. Single-flight: o slot do scheduler e a rota
+ * manual compartilham a mesma passada.
+ *
+ * @return {Promise<Object>} contadores, ou `{pulado}`/`{erro}`
+ */
+function puxar(db, log, deps = {}) {
+  if (_puxando) return _puxando;
+  _puxando = _passada(db, log, deps).finally(() => { _puxando = null; });
+  return _puxando;
+}
+
+async function _passada(db, log, deps = {}) {
+  const cal = deps.calendar || googleCalendar;
+  if (!habilitado(db)) return { pulado: 'desligado' };
+
+  const tz = config.GOOGLE_CALENDAR_TZ;
+  const meta = _lerMeta(db);
+  // Full sync quando não há cursor OU quando o último full envelheceu —
+  // ver FULL_MAX_DIAS: é o que faz o horizonte de 180 dias continuar andando.
+  const forcarFull = _fullVencido(meta.inbox_full_at);
+  const token = forcarFull ? null : (meta.sync_token || null);
+
+  let r;
+  try {
+    r = await cal.listarEventos({ syncToken: token, janelaDias: JANELA_DIAS });
+    if (r.expirado) {
+      // 410 `fullSyncRequired` (medido contra a API real): o token morreu de
+      // velho. Não é falha — é "recomece do zero". Sem este caminho, toda
+      // passada seguinte repetiria o mesmo token morto, em silêncio.
+      if (log) log.warn('[calendar] syncToken expirado (410) — recomecando com full sync');
+      _salvarToken(db, null);
+      r = await cal.listarEventos({ syncToken: null, janelaDias: JANELA_DIAS });
+    }
+  } catch (e) {
+    // ⚠️ O cursor NÃO avança: a próxima passada tenta a mesma leitura. É o
+    // que dispensa fila de entrada — nada se perde numa falha de rede.
+    const msg = String(e && e.message || 'falha ao ler o calendario').slice(0, 300);
+    _carimbar(db, { erro: msg });
+    if (log) log.warn({ err: e }, '[calendar] pull falhou');
+    return { erro: msg };
+  }
+
+  // Hoje no fuso do CALENDÁRIO, não no do processo. `campos.data` sai do fuso
+  // do calendário; comparar com o dia local da LXC erraria um dia à noite se
+  // alguém mudasse `GOOGLE_CALENDAR_TZ` (hoje os dois coincidem).
+  const agoraNoFuso = CE.instanteNoFuso(new Date().toISOString(), tz);
+  const hoje = agoraNoFuso ? agoraNoFuso.data : diaLocalKey(new Date());
+  const limite = CE.somaDias(hoje, JANELA_DIAS);
+  const vinculos = _lerVinculos(db);
+  let derivado = null;   // só paga o sha1 de `rides` se algum evento precisar
+
+  const c = {
+    lidos: r.eventos.length, importados: 0, atualizados: 0, adotados: 0,
+    conflitos: 0, cancelados: 0, foraDaJanela: 0, ignorados: 0, erros: 0,
+    full: !!r.full, truncado: !!r.truncado, tetoAtingido: false,
+  };
+
+  for (const ev of r.eventos) {
+    // ⚠️ try/catch POR EVENTO. Sem ele, uma exceção numa linha (SQLITE_BUSY,
+    // CHECK, disco cheio) abortava a passada inteira: `_carimbar` nunca
+    // rodava, o diagnóstico ficava mudo e a falha aparecia só no log — o
+    // modo de falha do #194 outra vez.
+    try {
+      if (!ev || !ev.id) { c.ignorados++; continue; }
+
+      // Exclusão feita no Google: fatia 2. Contada à parte de propósito — é
+      // o número que vai dizer se a fatia 2 vale a pena.
+      if (ev.status === 'cancelled') { c.cancelados++; continue; }
+
+      const proj = CE.eventoParaRide(ev, { timeZone: tz });
+      if (!proj.ok) {
+        c.ignorados++;
+        if (log) log.debug({ eventId: ev.id, motivo: proj.motivo }, '[calendar] evento ilegivel');
+        continue;
+      }
+      const campos = proj.campos;
+
+      // Teto da janela. Passado também fica fora: o escopo acordado é "só os
+      // futuros", e importar histórico do Google não serve a ninguém.
+      if (campos.data < hoje || campos.data > limite) { c.foraDaJanela++; continue; }
+
+      const marcador = CE.marcadorDeCampos(campos);
+      const vinculo = vinculos.get(ev.id) || null;
+
+      // Quem é este evento? Vínculo, depois a marca que nós mesmos gravamos,
+      // depois o id derivado (a rede de segurança dos eventos da v2.12.45).
+      let rideId = vinculo ? vinculo.ride_id : null;
+      if (!rideId) {
+        const marcado = CE.rideIdMarcado(ev);
+        // ⚠️ A marca é AFIRMAÇÃO DO EVENTO, não prova. Um evento novo criado
+        // no Google com `veloceRideId` apontando para um passeio que já tem
+        // outro evento sequestraria aquele passeio: a passada seguinte
+        // aplicaria nele os cinco campos do evento intruso, e o evento
+        // legítimo ficaria órfão. Com um vínculo já existente para aquele
+        // passeio, a marca está disputada — e aí não se adivinha.
+        if (marcado && !_rideJaVinculado(db, marcado, ev.id)) rideId = marcado;
+        else if (marcado) {
+          c.ignorados++;
+          if (log) log.warn({ eventId: ev.id, rideId: marcado }, '[calendar] marca de passeio disputada');
+          continue;
+        }
+      }
+      if (!rideId) {
+        if (!derivado) derivado = _mapaDerivado(db);
+        rideId = derivado.get(ev.id) || null;
+      }
+
+      const ride = rideId
+        ? db.prepare('SELECT * FROM rides WHERE id = ?').get(rideId)
+        : null;
+
+      if (!ride) {
+        // Já conhecíamos este evento e o passeio não está mais lá: ele foi
+        // excluído NO VELOCE, e o outbox cuida de apagar o evento.
+        // ⚠️ Criar passeio aqui ressuscitaria o que o usuário apagou — é o
+        // pior defeito possível numa sincronização de ida e volta.
+        if (rideId) {
+          // ⚠️ E o vínculo só sai DEPOIS que a exclusão no Google terminou.
+          // Apagá-lo antes tiraria a própria proteção: o evento voltaria no
+          // pull seguinte sem vínculo nenhum e viraria passeio novo. A
+          // drenagem tem teto por passada e backoff, então essa janela
+          // existe de verdade.
+          if (!_exclusaoPendente(db, rideId)) _desvincular(db, ev.id);
+          c.ignorados++;
+          continue;
+        }
+        // ⚠️ Evento com id de 40 hex é id DERIVADO POR NÓS (`sha1(ride_id)`),
+        // e um id do Google não tem essa forma — o medido em produção é
+        // `0v572q0k8s0bblrmrivgsp9v93`, 26 caracteres com letras fora do
+        // alfabeto hexadecimal. Então "40 hex sem passeio correspondente" é
+        // evento NOSSO cujo passeio já foi apagado: órfão da v2.12.45, de
+        // antes da marca de origem existir. Importar seria ressurreição pela
+        // porta de trás, a mesma do caso acima sem o vínculo para avisar.
+        if (RE_ID_DERIVADO.test(ev.id)) {
+          c.ignorados++;
+          if (log) log.warn({ eventId: ev.id }, '[calendar] evento nosso sem passeio — orfao, nao importado');
+          continue;
+        }
+        if (c.importados >= MAX_IMPORTADOS_POR_PASSADA) { c.tetoAtingido = true; c.ignorados++; continue; }
+        // Evento nascido no Google: vira passeio. A criação e o vínculo numa
+        // transação só — separados, uma exceção no meio deixaria o passeio
+        // sem vínculo, e a passada seguinte (cursor não avançou) o importaria
+        // DE NOVO, duplicando a cada tentativa.
+        db.transaction(() => {
+          const novoId = _criarRide(db, campos, String(ev.updated || _agoraISO()));
+          _gravarVinculo(db, { eventId: ev.id, rideId: novoId, origem: 'google', marcador });
+        })();
+        c.importados++;
+        // ⚠️ Nada de enfileirar upsert aqui: reescreveríamos o evento do
+        // usuário com o nosso `🚲` e o rodapé "— Veloce" no mesmo instante em
+        // que ele acabou de criá-lo no Google.
+        continue;
+      }
+
+      // Evento nosso, ou já vinculado, e o passeio existe.
+      if (!vinculo || !vinculo.marcador) {
+        // Primeira vez que vemos este evento com vínculo registrado: ADOTA o
+        // marcador e não toca no passeio (ver o bloco no topo do arquivo).
+        _gravarVinculo(db, {
+          eventId: ev.id, rideId: ride.id,
+          origem: vinculo ? vinculo.origem : 'veloce', marcador,
+        });
+        c.adotados++;
+        continue;
+      }
+
+      if (vinculo.marcador === marcador) { c.ignorados++; continue; }   // eco / nada mudou
+
+      if (_googleGanha(ev, ride)) {
+        const delta = _delta(campos, _projecaoDoRide(ride, tz));
+        const quando = String(ev.updated || _agoraISO());
+        db.transaction(() => {
+          const mexeu = _aplicarEdicao(db, ride.id, delta, quando);
+          _gravarVinculo(db, { eventId: ev.id, rideId: ride.id, origem: vinculo.origem, marcador });
+          if (mexeu) c.atualizados++; else c.ignorados++;   // só mudou formato
+        })();
+      } else {
+        // O Veloce é mais novo (ou empatou): ele ganha, e o estado dele volta
+        // para o Google pela fila de saída. Sem isto o calendário ficaria
+        // divergente para sempre, e o próximo pull veria a mesma diferença.
+        try { outbox.enfileirar(db, { rideId: ride.id, op: 'sync', ride: outbox._rowToRide(ride) }); }
+        catch (_) { /* fila indisponível não pode derrubar o pull */ }
+        c.conflitos++;
+      }
+    } catch (e) {
+      c.erros++;
+      if (log) log.warn({ err: e, eventId: ev && ev.id }, '[calendar] evento falhou, seguindo');
+    }
+  }
+
+  /* O cursor só avança com a leitura INTEIRA e aproveitada:
+       • `truncado` — a leitura não chegou ao fim (teto de páginas ou de tempo);
+       • `tetoAtingido` — sobrou evento para importar nesta janela;
+       • `erros` — alguma linha não foi aplicada.
+     Em qualquer dos três, salvar o cursor ENGOLIRIA o que ficou de fora, e
+     ele nunca mais seria visto. Reler custa uma listagem; perder evento em
+     silêncio custa confiança na feature. */
+  const aproveitada = !c.truncado && !c.tetoAtingido && !c.erros;
+  if (r.nextSyncToken && aproveitada) _salvarToken(db, r.nextSyncToken);
+  if (r.full && aproveitada) _salvarFullAt(db);
+
+  if (!aproveitada) {
+    c.erro = c.truncado ? 'leitura parcial (teto de paginas ou de tempo)'
+      : c.tetoAtingido ? `teto de ${MAX_IMPORTADOS_POR_PASSADA} importacoes por passada atingido`
+        : `${c.erros} evento(s) falharam`;
+    if (log) log.warn(c, '[calendar] pull incompleto — cursor NAO avancado');
+  }
+  _carimbar(db, c);
+
+  // Fila de saída pode ter ganhado linhas na resolução de conflito.
+  if (c.conflitos) outbox.agendarDrenagem(db, log);
+
+  if (log && (c.importados || c.atualizados || c.conflitos)) {
+    log.info(c, '[calendar] pull aplicado');
+  }
+  return c;
+}
+
+/**
+ * Para o diagnóstico: o que o último pull fez. Sem isso a fatia 1 falha
+ * CALADA, que é exatamente o erro do #194 — cinco semanas sem sincronizar
+ * sem nada aparecer em tela nenhuma.
+ */
+function status(db) {
+  const base = {
+    ligado: toggleLigado(db),
+    janelaDias: JANELA_DIAS,
+    temSyncToken: false, vinculos: 0,
+    ultimoPullAt: null, ultimoFullAt: null,
+    importados: null, atualizados: null, ignorados: null,
+    // ⚠️ CONTRATO XSS: `erro` sai CRU, e quem renderizar DEVE escapar — é a
+    // mesma via indireta do `ultimoErro` do outbox (corpo de erro do Google
+    // ecoa valores do payload, que carrega texto livre do usuário).
+    erro: null,
+  };
+  try {
+    const m = _lerMeta(db);
+    base.temSyncToken = !!m.sync_token;
+    base.ultimoPullAt = m.inbox_at || null;
+    base.importados = m.inbox_importados == null ? null : m.inbox_importados;
+    base.atualizados = m.inbox_atualizados == null ? null : m.inbox_atualizados;
+    base.ignorados = m.inbox_ignorados == null ? null : m.inbox_ignorados;
+    base.erro = m.inbox_erro || null;
+    base.ultimoFullAt = m.inbox_full_at || null;
+    const v = db.prepare('SELECT COUNT(*) AS n FROM calendar_links').get();
+    base.vinculos = (v && v.n) || 0;
+  } catch (_) { /* banco antigo sem as colunas não derruba o status */ }
+  return base;
+}
+
+/** Só para teste: zera o single-flight entre casos. */
+function _reset() { _puxando = null; }
+
+module.exports = {
+  puxar, status, habilitado, toggleLigado, novoRideId, _reset,
+  JANELA_DIAS, IMPORT_DIFICULDADE, MAX_IMPORTADOS_POR_PASSADA, FULL_MAX_DIAS,
+};

@@ -11,6 +11,19 @@ const outbox = require('../services/calendar-outbox');
 const DIFICULDADES = ['baixa', 'media', 'alta'];
 
 /**
+ * O carimbo de última escrita, em ISO 8601 UTC (#240 fatia 1).
+ *
+ * ⚠️ É o que decide CONFLITO quando o mesmo passeio foi editado aqui e no
+ * Google antes do pull: `calendar-inbox` compara este valor com o `updated`
+ * do evento. Sem o carimbo, toda edição do Google passaria a ganhar — e com
+ * ele, o Veloce ganha o empate, que é a decisão registrada.
+ *
+ * UTC de propósito, e não data local: o `updated` do Google também é UTC, e
+ * a comparação tem de ser entre instantes do mesmo relógio.
+ */
+function agoraISO() { return new Date().toISOString(); }
+
+/**
  * Registra o passeio na fila do Google Calendar e pede uma drenagem.
  *
  * ⚠️ Nada aqui pode alterar a resposta da rota: o passeio é o produto, o
@@ -78,9 +91,9 @@ async function routes(fastify) {
     const n = normalize(body);
     try {
       fastify.db.prepare(`INSERT INTO rides
-        (id, data, destino, distancia, altitude, duracao, hora_inicio, tempo_estimado, dificuldade, nota, notas)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(body.id, n.data, n.destino, n.distancia, n.altitude, n.duracao, n.horaInicio, n.tempoEstimado, n.dificuldade, n.nota, n.notas);
+        (id, data, destino, distancia, altitude, duracao, hora_inicio, tempo_estimado, dificuldade, nota, notas, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(body.id, n.data, n.destino, n.distancia, n.altitude, n.duracao, n.horaInicio, n.tempoEstimado, n.dificuldade, n.nota, n.notas, agoraISO());
     } catch (e) {
       return reply.code(409).send({ error: 'ride ja existe' });
     }
@@ -98,8 +111,9 @@ async function routes(fastify) {
     const n = normalize(merged);
     fastify.db.prepare(`UPDATE rides SET
       data = ?, destino = ?, distancia = ?, altitude = ?, duracao = ?,
-      hora_inicio = ?, tempo_estimado = ?, dificuldade = ?, nota = ?, notas = ? WHERE id = ?`)
-      .run(n.data, n.destino, n.distancia, n.altitude, n.duracao, n.horaInicio, n.tempoEstimado, n.dificuldade, n.nota, n.notas, id);
+      hora_inicio = ?, tempo_estimado = ?, dificuldade = ?, nota = ?, notas = ?,
+      updated_at = ? WHERE id = ?`)
+      .run(n.data, n.destino, n.distancia, n.altitude, n.duracao, n.horaInicio, n.tempoEstimado, n.dificuldade, n.nota, n.notas, agoraISO(), id);
     const ride = rowToRide(fastify.db.prepare('SELECT * FROM rides WHERE id = ?').get(id));
     aoCalendario(fastify, req, { rideId: id, op: 'sync', ride });
     return ride;

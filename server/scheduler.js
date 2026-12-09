@@ -10,6 +10,7 @@ const { getUnifiedActivities } = require('./services/activities');
 const { analisar, lerCache, gerarEArmazenarAnalise } = require('./services/performance-analysis');
 const pushDigest = require('./services/push-digest');
 const calendarOutbox = require('./services/calendar-outbox');
+const calendarInbox = require('./services/calendar-inbox');
 const manutencao = require('./services/manutencao');
 const treinoIa = require('./services/weekly-training-plan');
 const { diaLocalKey } = require('./utils/datas');
@@ -656,6 +657,19 @@ function setup(db, log) {
       .then(() => calendarOutbox.drenar(db, log))
       .catch(e => log.error({ err: e }, '[scheduler] erro na fila do calendario'));
 
+    // A VOLTA (#240 fatia 1) — lê o que mudou no Google, DEPOIS da drenagem.
+    //
+    // ⚠️ A ORDEM É A REGRA, não uma preferência. Invertida, o pull leria
+    // eventos que a drenagem está a ponto de sobrescrever: veria o estado
+    // ANTIGO no Google, o compararia com o passeio já editado aqui e
+    // decidiria conflito contra um dado que ele mesmo tornaria obsoleto
+    // meio segundo depois. Drenar primeiro significa que o Google já reflete
+    // o Veloce quando a leitura começa, e toda diferença que sobra é
+    // genuinamente de lá.
+    chain = chain
+      .then(() => calendarInbox.puxar(db, log))
+      .catch(e => log.error({ err: e }, '[scheduler] erro no pull do calendario'));
+
     // Manutenção semanal — o primeiro expurgo periódico do projeto. Domingo
     // 3h30, encadeado no fim para não competir com o sync.
     //
@@ -671,7 +685,7 @@ function setup(db, log) {
     }
   }, CHECK_INTERVAL_MS);
 
-  log.info(`[scheduler] ativo — sync a cada ${SYNC_INTERVAL_MIN} min, análise de performance às ${ANALISE_HORA}h, treino IA diário às ${TREINO_IA_HORA}h (gera só se a semana estiver descoberta), extras do Garmin às ${EXTRAS_HORA}h, relatório mensal (Telegram) dia 1º às ${RELATORIO_HORA}h, digest de push às ${PUSH_HORA}h, fila do Google Calendar a cada slot, manutencao/expurgo domingo ${MANUTENCAO_HORA}h${MANUTENCAO_MIN}`);
+  log.info(`[scheduler] ativo — sync a cada ${SYNC_INTERVAL_MIN} min, análise de performance às ${ANALISE_HORA}h, treino IA diário às ${TREINO_IA_HORA}h (gera só se a semana estiver descoberta), extras do Garmin às ${EXTRAS_HORA}h, relatório mensal (Telegram) dia 1º às ${RELATORIO_HORA}h, digest de push às ${PUSH_HORA}h, fila do Google Calendar (ida e volta) a cada slot, manutencao/expurgo domingo ${MANUTENCAO_HORA}h${MANUTENCAO_MIN}`);
 }
 
 module.exports = { setup, syncAutoLigado, syncGarminExtras, extrasRodouHoje };

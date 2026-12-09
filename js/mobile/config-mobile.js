@@ -34,8 +34,13 @@
           <input type="checkbox" id="mcfg-google-calendar" ${u.googleCalendarSync ? 'checked' : ''} />
           <span>Refletir os passeios num calendário do Google</span>
         </label>
+        <label style="display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer;margin-top:10px">
+          <input type="checkbox" id="mcfg-google-calendar-import" ${u.googleCalendarImport ? 'checked' : ''} />
+          <span>Trazer para cá o que eu criar no Google</span>
+        </label>
         <p class="m-sub" style="margin-top:10px">
-          Só de ida: mudança feita no Google não volta.
+          A volta entra a cada 30 min, até 180 dias à frente. Excluir no Google
+          não exclui aqui.
         </p>
       </div>
 
@@ -60,6 +65,12 @@
     cbCal?.addEventListener('change', () => {
       Storage.setUser({ ...Storage.getUser(), googleCalendarSync: cbCal.checked });
       window.toast?.(cbCal.checked ? 'Calendário do Google ativado' : 'Calendário do Google desativado');
+    });
+
+    const cbImp = document.getElementById('mcfg-google-calendar-import');
+    cbImp?.addEventListener('change', () => {
+      Storage.setUser({ ...Storage.getUser(), googleCalendarImport: cbImp.checked });
+      window.toast?.(cbImp.checked ? 'Importação do Google ativada' : 'Importação do Google desativada');
     });
 
     wirePushToggle();

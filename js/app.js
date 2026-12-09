@@ -233,9 +233,15 @@ function profileTreinoIaFieldsHTML(u) {
         <input type="checkbox" id="f-google-calendar" ${u.googleCalendarSync ? 'checked' : ''} />
         Refletir os passeios num calendário do Google
       </label>
+      <label style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--text2);cursor:pointer;margin-top:8px;">
+        <input type="checkbox" id="f-google-calendar-import" ${u.googleCalendarImport ? 'checked' : ''} />
+        Trazer para cá o que eu criar ou editar no Google
+      </label>
       <p style="font-size:11px;color:var(--muted2);margin-top:6px;">
-        Só de ida: criar, editar e excluir aqui muda o calendário. Mudança feita
-        no Google não volta. Requer a conta de serviço configurada no servidor.
+        A ida é imediata. A volta entra a cada 30 minutos, importa até 180 dias
+        à frente e traz data, horário, duração, destino e notas — distância e
+        altimetria continuam só suas. Excluir no Google <strong>não</strong>
+        exclui aqui. Requer a conta de serviço configurada no servidor.
       </p>
     </div>
 
@@ -421,6 +427,7 @@ function saveProfile(modal) {
     nivelExperiencia: get('f-tia-nivel'),
     relatorioMensalTelegram: !!modal.querySelector('#f-relatorio-telegram')?.checked,
     googleCalendarSync:      !!modal.querySelector('#f-google-calendar')?.checked,
+    googleCalendarImport:    !!modal.querySelector('#f-google-calendar-import')?.checked,
   };
 
   if (!updated.nome)                          { toast('Informe seu nome', { kind: 'error' }); return; }

@@ -93,6 +93,22 @@ const migrations = [
   // :00 e :30), é telemetria, e é o que o card de Conexões mostra — a lacuna
   // de cinco semanas da #194 passou em branco porque nada falhava alto.
   'ALTER TABLE garmin_sync_meta ADD COLUMN extras_last_sync TEXT',
+  /* #240 fatia 1 — a leitura do Google Calendar.
+     `rides.updated_at` e' o que permite decidir conflito: o mesmo passeio
+     editado nos dois lados antes do pull. NULL em passeio antigo, e aa falta
+     de dado o empate vai para o Veloce (decisao registrada no refino).
+     As colunas de `calendar_sync_meta` guardam o cursor do sync incremental
+     e o diagnostico do ultimo pull — sem eles a fatia 1 falha CALADA, que e'
+     exatamente o erro do #194. A tabela `calendar_links` nasce no
+     schema-training.sql (CREATE TABLE IF NOT EXISTS basta). */
+  'ALTER TABLE rides ADD COLUMN updated_at TEXT',
+  'ALTER TABLE calendar_sync_meta ADD COLUMN sync_token TEXT',
+  'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_at TEXT',
+  'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_importados INTEGER',
+  'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_atualizados INTEGER',
+  'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_ignorados INTEGER',
+  'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_erro TEXT',
+  'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_full_at TEXT',
 ];
 for (const sql of migrations) {
   try { db.exec(sql); }
