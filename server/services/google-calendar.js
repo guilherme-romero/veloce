@@ -35,6 +35,15 @@ const API = 'https://www.googleapis.com/calendar/v3';
 const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 
 const CALL_TIMEOUT_MS = 20 * 1000;
+// Páginas por leitura. 250 eventos por página × 20 = 5.000 — ordem de
+// grandeza inalcançável para um calendário de passeios, e o teto existe só
+// para que um `nextPageToken` que não termina nunca vire laço infinito.
+const LISTA_MAX_PAGINAS = 20;
+const LISTA_PAGE_SIZE = 250;
+// Orçamento de tempo da leitura INTEIRA. Sem ele, 20 páginas × 20 s de
+// timeout prendem a requisição de `POST /api/calendar/pull` por até ~400 s
+// num upstream lento. Mesmo molde do CASCATA_BUDGET_MS de ai-providers.js.
+const LISTA_BUDGET_MS = 60 * 1000;
 const TOKEN_TTL_S = 3600;            // o teto do Google para o `exp` do JWT
 const FOLGA_MS = 60 * 1000;          // renova antes de expirar de fato
 // ⚠️ Relógio adiantado faz o Google devolver `invalid_grant` com mensagem
@@ -183,7 +192,13 @@ async function _buscarToken() {
     });
     const texto = await resp.text();
     if (!resp.ok) throw erro(resp.status, texto, { tokenPhase: true });
-    dados = JSON.parse(texto);
+    // ⚠️ Mensagem FIXA. No Node 20+ o erro de `JSON.parse` inclui um trecho
+    // do próprio input, e aqui o input é a resposta do endpoint de TOKEN: um
+    // 200 com JSON malformado poria o começo do `access_token` no log e em
+    // `ultimo_erro`. É a mesma disciplina que o resto deste arquivo segue —
+    // nada da fase de token sai cru.
+    try { dados = JSON.parse(texto); }
+    catch (_) { throw erro(0, 'resposta de token ilegivel', { tokenPhase: true }); }
   } catch (e) {
     if (e.upstreamStatus) throw e;
     throw erro(0, e.name === 'TimeoutError' ? 'timeout ao obter token' : e.message,
@@ -278,6 +293,132 @@ async function deleteEvent(eventId) {
   throw erro(r.status, r.corpo);
 }
 
+/* ═══════════════════════════════════════════════════════════════════════
+   LEITURA (#240 fatia 1) — Google → Veloce
+
+   ── Por que `syncToken`, e não varrer a janela toda a cada pull ────────
+   O token é o cursor do próprio Google: a chamada seguinte devolve só o que
+   mudou desde ela. Sem ele, cada passada traria todos os eventos da janela
+   e a decisão "mudou ou não" dependeria inteiramente do nosso `marcador` —
+   que funciona, mas gastaria rede de graça a cada 30 min, para sempre.
+
+   ⚠️ O token EXPIRA, e a resposta é **HTTP 410**. Isso não é erro: é o
+   Google dizendo "faz tempo demais, recomece do zero". Quem trata 410 como
+   falha transitória entra em retentativa eterna com o mesmo token morto; o
+   certo é um full sync e um token novo, e é por isso que a função devolve
+   `expirado: true` em vez de lançar.
+
+   ── Os parâmetros não podem mudar no meio da corrente ──────────────────
+   O Google invalida o `syncToken` se a chamada incremental vier com filtro
+   diferente do full sync que o originou. Daí `_paramsBase()` ser UMA
+   função, usada pelos dois caminhos: mudar filtro aqui sem pensar significa
+   410 em toda passada seguinte, para sempre.
+═══════════════════════════════════════════════════════════════════════ */
+
+/** Filtros que TÊM de ser idênticos no full e no incremental. */
+function _paramsBase() {
+  return {
+    // Recorrência EXPANDIDA em instâncias (decisão da fatia 1): um "toda
+    // terça" criado no Google vira N passeios independentes, que é
+    // exatamente o que a recorrência do próprio Veloce já faz. O teto de
+    // janela — sem o qual uma recorrência sem data final é infinita — mora
+    // no inbox, porque a chamada incremental não aceita `timeMax`.
+    singleEvents: 'true',
+    // Exclusão chega como `status: 'cancelled'`. A fatia 1 IGNORA, mas o
+    // parâmetro entra desde já: tirá-lo depois invalidaria todo token em uso.
+    showDeleted: 'true',
+    maxResults: String(LISTA_PAGE_SIZE),
+  };
+}
+
+function urlListar(params) {
+  const cal = encodeURIComponent(config.GOOGLE_CALENDAR_ID);
+  const qs = new URLSearchParams(params);
+  return `${API}/calendars/${cal}/events?${qs}`;
+}
+
+/**
+ * Lê o calendário, incremental quando há `syncToken` e completo quando não.
+ *
+ * @param  {string} [opts.syncToken]
+ * @param  {number} [opts.janelaDias]  teto da janela do FULL sync
+ * @return {{eventos: Array, nextSyncToken: string|null, expirado: boolean, full: boolean}}
+ */
+async function listarEventos({ syncToken = null, janelaDias = 180 } = {}) {
+  const base = _paramsBase();
+  const eventos = [];
+  let pageToken = null;
+  let nextSyncToken = null;
+
+  const prazo = Date.now() + LISTA_BUDGET_MS;
+  for (let pagina = 0; pagina < LISTA_MAX_PAGINAS; pagina++) {
+    // Estourar o orçamento sai pela mesma porta que o teto de páginas: a
+    // leitura é PARCIAL, e `truncado` impede que ela passe por completa.
+    if (pagina > 0 && Date.now() > prazo) break;
+    const params = { ...base };
+    if (syncToken) {
+      // ⚠️ Nada de `timeMin`/`timeMax` junto do token: a API recusa, e
+      // mesmo que aceitasse o filtro diferente invalidaria a corrente.
+      params.syncToken = syncToken;
+    } else {
+      // Instantes absolutos, de propósito: um dia para trás cobre o evento
+      // de hoje que já começou, e o teto para frente limita a recorrência
+      // infinita. Nenhuma aritmética de fuso aqui — a janela é grossa e a
+      // precisão de borda não muda decisão nenhuma.
+      const agora = Date.now();
+      params.timeMin = new Date(agora - 24 * 3600 * 1000).toISOString();
+      params.timeMax = new Date(agora + janelaDias * 24 * 3600 * 1000).toISOString();
+    }
+    if (pageToken) params.pageToken = pageToken;
+
+    const r = await _chamar(urlListar(params));
+    // 410 GONE: o token morreu. Sinal, não exceção — quem chama recomeça.
+    if (r.status === 410) return { eventos: [], nextSyncToken: null, expirado: true, full: false };
+    if (r.status !== 200) throw erro(r.status, r.corpo);
+
+    let dados;
+    try { dados = JSON.parse(r.corpo); } catch (_) { throw erro(0, 'resposta de lista ilegivel'); }
+    for (const ev of (dados.items || [])) eventos.push(ev);
+
+    pageToken = dados.nextPageToken || null;
+    nextSyncToken = dados.nextSyncToken || nextSyncToken;
+    if (!pageToken) break;
+  }
+
+  // ⚠️ Estourar o teto de páginas devolve leitura PARCIAL, e ela não pode
+  // passar por completa: o `nextSyncToken` só vem na última página, então
+  // uma parcial nem avançaria o cursor — ficaria relendo as mesmas páginas
+  // a cada 30 min, para sempre, sem nunca chegar ao fim. É o tipo de parada
+  // em silêncio que custou cinco semanas no #194, e por isso vira sinal.
+  return {
+    eventos, nextSyncToken, expirado: false,
+    full: !syncToken, truncado: !!pageToken,
+  };
+}
+
+/**
+ * Altera APENAS os campos informados, preservando o resto do evento.
+ *
+ * ⚠️ Existe por causa do evento NASCIDO NO GOOGLE (#240 fatia 1). O `PUT` do
+ * `upsertEvent` substitui o recurso inteiro: usado num evento que o usuário
+ * criou na interface dele, apagaria convidados, local, cor e anexos — dado
+ * dele, no calendário dele, destruído por uma edição feita aqui. O PATCH
+ * mexe só no que é nosso (título, descrição, início e fim).
+ *
+ * Para evento que NASCEU aqui o PUT continua certo: nós somos a fonte
+ * inteira do recurso, e o PUT é o que ressuscita evento cancelado.
+ *
+ * @return {boolean} false se o evento não existe mais (404) — quem chama cria
+ */
+async function patchEvent(eventId, campos) {
+  const r = await _chamar(urlEventos(`/${encodeURIComponent(eventId)}`), {
+    method: 'PATCH', body: campos,
+  });
+  if (r.status === 200) return true;
+  if (r.status === 404 || r.status === 410) return false;
+  throw erro(r.status, r.corpo);
+}
+
 /** Só para teste: zera os caches de módulo. */
 function _reset() {
   _chave = null; _chaveLida = false; _modoChave = null; _token = null; _tokenEmVoo = null;
@@ -285,5 +426,7 @@ function _reset() {
 
 module.exports = {
   isConfigured, contaDeServico, chaveExposta, getAccessToken, upsertEvent, deleteEvent,
+  listarEventos, patchEvent, urlListar,
   resumirErro, _reset, SCOPE, TOKEN_URL, CALL_TIMEOUT_MS,
+  LISTA_PAGE_SIZE, LISTA_MAX_PAGINAS, LISTA_BUDGET_MS,
 };

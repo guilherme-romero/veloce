@@ -1,7 +1,8 @@
 /* ═══════════════════════════════════════════════════════════════════════
    ROTAS — /api/calendar (sincronização dos passeios com o Google Calendar)
    GET  /api/calendar/status   diagnóstico: fila, último sucesso, conta da SA
-   POST /api/calendar/resync   reenfileira os passeios futuros
+   POST /api/calendar/resync   reenfileira os passeios futuros (ida)
+   POST /api/calendar/pull     lê agora o que mudou no Google (volta, #240)
 
    ── Por que existe uma rota de status ──────────────────────────────────
    Porque uma fila que para de andar em silêncio é o erro do #194 outra
@@ -19,11 +20,18 @@
 ═══════════════════════════════════════════════════════════════════════ */
 const { requireAuth } = require('../middleware/auth');
 const outbox = require('../services/calendar-outbox');
+const inbox = require('../services/calendar-inbox');
 
 async function routes(fastify) {
   fastify.addHook('preHandler', requireAuth);
 
-  fastify.get('/api/calendar/status', async () => outbox.status(fastify.db));
+  // `inbox` entra como sub-objeto, e não achatado: a ida e a volta têm
+  // toggles e modos de falha independentes, e misturar os dois num mapa só
+  // faria "parou de sincronizar" virar uma frase ambígua na tela.
+  fastify.get('/api/calendar/status', async () => ({
+    ...outbox.status(fastify.db),
+    inbox: inbox.status(fastify.db),
+  }));
 
   // Rate limit: o resync varre os passeios futuros e escreve uma linha por
   // passeio. Barato, mas não é para ser marretado.
@@ -38,6 +46,32 @@ async function routes(fastify) {
     const r = outbox.resync(fastify.db, req.log);
     outbox.agendarDrenagem(fastify.db, req.log);
     return { ok: true, ...r };
+  });
+
+  /* Puxa AGORA o que mudou no Google (#240 fatia 1).
+     O caminho normal é o slot do scheduler, de até 30 min — a assimetria
+     aceita no refino. Esta rota existe para quem acabou de criar o evento e
+     não quer esperar, e para diagnosticar: ela devolve os contadores da
+     passada, não um "ok" vazio.
+
+     Rate limit mais apertado que o do resync: cada chamada é uma ida ao
+     Google, e marretar o botão queimaria quota de graça. */
+  fastify.post('/api/calendar/pull', {
+    config: { rateLimit: { max: 3, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
+    if (!inbox.habilitado(fastify.db)) {
+      return reply.code(503).send({ error: 'Importacao do Google Calendar nao configurada ou desligada' });
+    }
+    // ⚠️ DRENA ANTES DE LER, a mesma ordem do slot do scheduler. Invertida,
+    // uma drenagem em voo poderia estar no `await upsertEvent` com o estado
+    // ANTIGO do passeio enquanto o pull aplica a edição do Google — e o
+    // calendário voltaria ao que era, revertendo a edição que acabou de
+    // entrar. O `drenar` tem single-flight, então isto espera a passada em
+    // voo em vez de competir com ela.
+    try { await outbox.drenar(fastify.db, req.log); }
+    catch (e) { req.log.warn({ err: e }, '[calendar] drenagem antes do pull falhou'); }
+    const r = await inbox.puxar(fastify.db, req.log);
+    return { ok: !r.erro, ...r };
   });
 }
 

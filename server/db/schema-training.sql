@@ -65,7 +65,13 @@ CREATE TABLE IF NOT EXISTS rides (
   dificuldade TEXT CHECK (dificuldade IN ('baixa','media','alta')),
   nota        REAL CHECK (nota >= 0 AND nota <= 5),  -- legado (não mais no form)
   notas       TEXT,
-  created_at  TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at  TEXT DEFAULT CURRENT_TIMESTAMP,
+  -- Ultima escrita neste passeio, em ISO 8601 UTC. Nasceu na fatia 1 da
+  -- #240: sem ela nao ha como decidir conflito quando o mesmo passeio foi
+  -- editado no Veloce e no Google antes do pull. Quem escreve em `rides`
+  -- carimba; NULL = passeio anterior a esta versao (e aa falta de dado o
+  -- empate vai para o Veloce, a decisao registrada).
+  updated_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_rides_data ON rides(data);
 
@@ -93,8 +99,57 @@ CREATE INDEX IF NOT EXISTS idx_calendar_outbox_fila ON calendar_outbox(status, n
 CREATE TABLE IF NOT EXISTS calendar_sync_meta (
   id         INTEGER PRIMARY KEY CHECK (id = 1),
   last_ok_at TEXT,
-  resync_at  TEXT
+  resync_at  TEXT,
+  -- ── Leitura (fatia 1 da #240) ────────────────────────────────────────
+  -- O cursor do sync incremental do Google. Ausente = o proximo pull e'
+  -- FULL (janela limitada). O Google o invalida com HTTP 410 quando passa
+  -- tempo demais, e a reacao certa e' full sync, nao erro.
+  sync_token       TEXT,
+  inbox_at         TEXT,      -- quando o ultimo pull rodou
+  inbox_importados INTEGER,   -- passeios criados no ultimo pull
+  inbox_atualizados INTEGER,  -- passeios editados no ultimo pull
+  inbox_ignorados  INTEGER,   -- eco, fora da janela, cancelado
+  inbox_erro       TEXT,      -- ultimo erro do pull (ja sanitizado)
+  -- Quando o ultimo FULL sync rodou. ⚠️ Nao e' telemetria: o `syncToken` do
+  -- Google carrega congeladas as restricoes do pedido que o originou
+  -- (medido: `syncToken` + `timeMin` devolve 400 `syncTokenWithRequestRestrictions`),
+  -- entao o `timeMax = hoje + 180d` do primeiro full vale para sempre
+  -- enquanto o token viver. Sem um full periodico, o horizonte PARA de
+  -- andar e evento novo para data distante nunca chega.
+  inbox_full_at    TEXT
 );
+
+-- Vinculo evento <-> passeio, nos DOIS sentidos (fatia 1 da #240).
+--
+-- Tabela PROPRIA, e nao uma coluna na fila: `calendar_outbox` esvazia no
+-- sucesso (so sucesso remove a linha), entao ela nao serve de registro de
+-- "quem e' quem". Sem este vinculo, um evento nascido no Google -- id
+-- aleatorio do proprio Google -- nao teria como ser reencontrado no pull
+-- seguinte e viraria passeio novo a cada leitura.
+--
+-- `origem` e' o que permite distinguir, depois, "distancia 0 porque foi
+-- importado" de "0 porque o usuario digitou 0".
+--
+-- `marcador` e' o hash dos 5 campos que a volta pode alterar, como estavam
+-- na ultima reconciliacao. E' o detector de mudanca e a supressao de eco ao
+-- mesmo tempo: no pull, hash igual = ninguem tocou (ou fomos nos mesmos),
+-- hash diferente = edicao de verdade no Google. O hash e' calculado sobre a
+-- PROJECAO do evento em campos de passeio, nunca sobre o JSON cru -- o
+-- Google normaliza `dateTime` para a forma com offset e o texto cru nunca
+-- bateria com o que enviamos.
+CREATE TABLE IF NOT EXISTS calendar_links (
+  event_id   TEXT PRIMARY KEY,
+  ride_id    TEXT NOT NULL,
+  origem     TEXT NOT NULL,       -- 'veloce' | 'google'
+  marcador   TEXT,
+  updated_at TEXT
+);
+-- UNIQUE, e nao um indice comum: UM passeio tem UM evento. Sem isto, um
+-- "Duplicar" na interface do Google -- que COPIA o extendedProperties, marca
+-- de origem inclusive -- criaria um segundo vinculo para o mesmo `ride_id`, e
+-- `eventIdDe` (LIMIT 1 sem ORDER) passaria a escrever num evento arbitrario
+-- dos dois.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_calendar_links_ride ON calendar_links(ride_id);
 
 -- Tipos de componente custom do usuário (opção "Outro (novo)"), reutilizáveis
 -- entre bikes; editar o nome corrige em todos os componentes que referenciam.

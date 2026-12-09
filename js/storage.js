@@ -55,6 +55,34 @@ let _routesCache        = [];
    (#216). Marca, e não "cache vazio": coleção legitimamente vazia não pode
    virar refetch a cada entrada de tela. */
 const _carregadas = new Set();
+/* Quando cada coleção foi buscada — o relógio do TTL abaixo. */
+const _carregadasEm = new Map();
+/* TTL por coleção para o `ensure`, em ms. Ausente = marca permanente (o
+   comportamento de sempre: uma vez na sessão, basta).
+
+   `rides` ganhou TTL na fatia 1 da #240: desde que o Google pode CRIAR
+   passeio, a verdade deixou de vir só daqui. Sem isto, um passeio criado no
+   celular pelo Google Calendar e importado pelo scheduler só apareceria no
+   próximo recarregamento da página — a aba aberta mostraria uma lista que o
+   servidor já sabe estar desatualizada. 5 min é o mesmo TTL do DataCache, e
+   pelo mesmo motivo: é a granularidade do que o backend atualiza sozinho. */
+const TTL_POR_COLECAO = { rides: 5 * 60 * 1000 };
+
+/**
+ * A coleção precisa ser buscada de novo?
+ *
+ * Nunca carregada → sim. Carregada e sem TTL → não (o comportamento da
+ * #216). Carregada com TTL vencido → sim. A marca continua sendo MARCA e não
+ * "o cache está vazio": coleção legitimamente vazia não vira refetch a cada
+ * tela, e com TTL ela vira refetch no máximo a cada 5 min.
+ */
+function _vencida(nome) {
+  if (!_carregadas.has(nome)) return true;
+  const ttl = TTL_POR_COLECAO[nome];
+  if (!ttl) return false;
+  const quando = _carregadasEm.get(nome);
+  return !quando || (Date.now() - quando) >= ttl;
+}
 
 /* ── Erro de API (fire-and-forget): log + toast se disponivel ───────── */
 function _apiError(op, err) {
@@ -163,7 +191,9 @@ const Storage = {
     // Só marca o que deu certo: falha de rede não pode mascarar coleção ausente
     // como "já carregada" e deixar a tela vazia para sempre.
     const comFalha = new Set(failures.map((f) => f.label));
-    (nomes || []).forEach((n) => { if (LOADERS[n] && !comFalha.has(n)) _carregadas.add(n); });
+    (nomes || []).forEach((n) => {
+      if (LOADERS[n] && !comFalha.has(n)) { _carregadas.add(n); _carregadasEm.set(n, Date.now()); }
+    });
     window.LOAD_ERRORS = failures;
     return failures;
   },
@@ -184,15 +214,26 @@ const Storage = {
    * vazia (usuário sem pesagens) não pode virar refetch a cada tela.
    */
   ensure: async (nomes) => {
-    const faltam = (nomes || []).filter((n) => LOADERS[n] && !_carregadas.has(n));
+    const faltam = (nomes || []).filter((n) => LOADERS[n] && _vencida(n));
     if (!faltam.length) return [];
     return Storage.load(faltam);
   },
 
+  /**
+   * Quais destas coleções o `ensure` iria buscar de fato.
+   *
+   * Existe porque `ensure` devolve a lista de FALHAS (contrato do `load`), e
+   * `[]` significa tanto "não precisava buscar" quanto "buscou e deu tudo
+   * certo". Quem precisa repintar a tela só quando houve ida à rede — a aba
+   * de passeios, desde a fatia 1 da #240 — não tem como distinguir os dois
+   * pela resposta, e repintar sempre custaria um repaint por entrada de aba.
+   */
+  precisaBuscar: (nomes) => (nomes || []).filter((n) => LOADERS[n] && _vencida(n)),
+
   /** Marca coleções como não carregadas — usar depois de um sync. */
   resetCarregadas: (nomes) => {
-    if (nomes == null) _carregadas.clear();
-    else (nomes || []).forEach((n) => _carregadas.delete(n));
+    if (nomes == null) { _carregadas.clear(); _carregadasEm.clear(); }
+    else (nomes || []).forEach((n) => { _carregadas.delete(n); _carregadasEm.delete(n); });
   },
 
   // Compat: alguns lugares chamavam loadWeights especificamente

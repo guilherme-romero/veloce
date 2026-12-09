@@ -72,6 +72,11 @@ const PROFILE_FIELDS = {
   // Passeios no Google Calendar. OPT-IN como o do Telegram, e pelo mesmo
   // motivo: escreve em serviço de terceiro. Ausente = desligado.
   googleCalendarSync: (v) => (typeof v === 'boolean' ? v : undefined),
+  // A VOLTA (#240 fatia 1), em toggle PRÓPRIO. Quem aceitou escrever no
+  // Google não aceitou automaticamente que o Google escreva de volta: é o
+  // sentido da volta que pode criar passeio que o usuário não criou aqui.
+  // Opt-in, como o de ida. Ausente = desligado.
+  googleCalendarImport: (v) => (typeof v === 'boolean' ? v : undefined),
 };
 const ALLOWED_PROFILE_KEYS = new Set(Object.keys(PROFILE_FIELDS));
 const MAX_PROFILE_BYTES = 16 * 1024; // perfil e pequeno; teto generoso
