@@ -151,15 +151,24 @@ function _fullVencido(quando) {
 
 function _carimbar(db, c) {
   try {
+    /* `inbox_cancelados_total` ACUMULA, e é o único campo aqui que não é
+       "o último pull": uma lápide aparece numa passada e nunca mais (o
+       `syncToken` já não a devolve), então o por-passada lê 0 quase sempre e
+       não responde a pergunta da #248 — "isto tem demanda real?". */
     db.prepare(`INSERT INTO calendar_sync_meta
-        (id, inbox_at, inbox_importados, inbox_atualizados, inbox_ignorados, inbox_erro)
-        VALUES (1, ?, ?, ?, ?, ?)
+        (id, inbox_at, inbox_importados, inbox_atualizados, inbox_ignorados, inbox_erro,
+         inbox_cancelados, inbox_cancelados_total)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         inbox_at = excluded.inbox_at, inbox_importados = excluded.inbox_importados,
         inbox_atualizados = excluded.inbox_atualizados,
-        inbox_ignorados = excluded.inbox_ignorados, inbox_erro = excluded.inbox_erro`)
+        inbox_ignorados = excluded.inbox_ignorados, inbox_erro = excluded.inbox_erro,
+        inbox_cancelados = excluded.inbox_cancelados,
+        inbox_cancelados_total = COALESCE(calendar_sync_meta.inbox_cancelados_total, 0)
+                                 + excluded.inbox_cancelados`)
       .run(_agoraISO(), c.importados | 0, c.atualizados | 0, c.ignorados | 0,
-        c.erro ? String(c.erro).slice(0, 300) : null);
+        c.erro ? String(c.erro).slice(0, 300) : null,
+        c.cancelados | 0, c.cancelados | 0);
   } catch (_) { /* idem */ }
 }
 
@@ -549,6 +558,10 @@ function status(db) {
     temSyncToken: false, vinculos: 0,
     ultimoPullAt: null, ultimoFullAt: null,
     importados: null, atualizados: null, ignorados: null,
+    // #248: `cancelados` é o último pull, `canceladosTotal` é desde sempre —
+    // e é o acumulado que diz se a fatia 2 (exclusão vinda do Google) tem
+    // demanda. Vivendo em zero, a fatia 2 não tem por que existir.
+    cancelados: null, canceladosTotal: null,
     // ⚠️ CONTRATO XSS: `erro` sai CRU, e quem renderizar DEVE escapar — é a
     // mesma via indireta do `ultimoErro` do outbox (corpo de erro do Google
     // ecoa valores do payload, que carrega texto livre do usuário).
@@ -561,6 +574,8 @@ function status(db) {
     base.importados = m.inbox_importados == null ? null : m.inbox_importados;
     base.atualizados = m.inbox_atualizados == null ? null : m.inbox_atualizados;
     base.ignorados = m.inbox_ignorados == null ? null : m.inbox_ignorados;
+    base.cancelados = m.inbox_cancelados == null ? null : m.inbox_cancelados;
+    base.canceladosTotal = m.inbox_cancelados_total == null ? null : m.inbox_cancelados_total;
     base.erro = m.inbox_erro || null;
     base.ultimoFullAt = m.inbox_full_at || null;
     const v = db.prepare('SELECT COUNT(*) AS n FROM calendar_links').get();

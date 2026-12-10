@@ -109,6 +109,12 @@ const migrations = [
   'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_ignorados INTEGER',
   'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_erro TEXT',
   'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_full_at TEXT',
+  /* #248 — a medicao que decide a fatia 2 (exclusao vinda do Google).
+     A issue dizia que o contador `cancelados` ja' vinha no
+     GET /api/calendar/status; nao vinha: era contado por passada e jogado
+     fora no fim dela. Sem o acumulado, a fatia 2 seria decidida por palpite. */
+  'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_cancelados INTEGER',
+  'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_cancelados_total INTEGER',
 ];
 for (const sql of migrations) {
   try { db.exec(sql); }
