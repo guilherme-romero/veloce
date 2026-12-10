@@ -174,12 +174,25 @@ function _carimbar(db, c) {
 
 /* ── Vínculos ───────────────────────────────────────────────────────── */
 
+/* `event_id` → os vínculos daquele evento. É LISTA desde a #251: um evento de
+   dia inteiro que cruza vários dias tem um vínculo (e um passeio) por dia. */
 function _lerVinculos(db) {
   const m = new Map();
   try {
-    for (const l of db.prepare('SELECT * FROM calendar_links').all()) m.set(l.event_id, l);
+    for (const l of db.prepare('SELECT * FROM calendar_links').all()) {
+      const lista = m.get(l.event_id);
+      if (lista) lista.push(l); else m.set(l.event_id, [l]);
+    }
   } catch (_) { /* banco antigo sem a tabela: tudo vira "sem vínculo" */ }
   return m;
+}
+
+/* O vínculo de um evento de UM dia. `null` quando o evento não tem nenhum —
+   e, num evento multi-dia, o do primeiro dia não serve para o caminho de um
+   dia só, que é por isso desviado antes de chegar aqui. */
+function _vinculoUnico(vinculos, eventId) {
+  const lista = vinculos.get(eventId);
+  return lista && lista.length === 1 ? lista[0] : null;
 }
 
 /**
@@ -221,18 +234,23 @@ function _exclusaoPendente(db, rideId) {
   } catch (_) { return true; }   // na dúvida, NÃO desvincula
 }
 
-function _desvincular(db, eventId) {
-  try { db.prepare('DELETE FROM calendar_links WHERE event_id = ?').run(eventId); }
+/* Por `ride_id`, nao por `event_id` (#251): num evento multi-dia, apagar por
+   evento levaria embora os vinculos dos OUTROS dias, e cada um deles voltaria
+   do pull seguinte como passeio novo. */
+function _desvincular(db, rideId) {
+  try { db.prepare('DELETE FROM calendar_links WHERE ride_id = ?').run(rideId); }
   catch (_) { /* vínculo órfão não impede nada */ }
 }
 
-function _gravarVinculo(db, { eventId, rideId, origem, marcador }) {
-  db.prepare(`INSERT INTO calendar_links (event_id, ride_id, origem, marcador, updated_at)
-      VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(event_id) DO UPDATE SET
-      ride_id = excluded.ride_id, origem = excluded.origem,
-      marcador = excluded.marcador, updated_at = excluded.updated_at`)
-    .run(eventId, rideId, origem, marcador || null, _agoraISO());
+function _gravarVinculo(db, { eventId, rideId, origem, marcador, dia = null, span = 1 }) {
+  db.prepare(`INSERT INTO calendar_links
+      (ride_id, event_id, origem, marcador, dia, span_dias, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(ride_id) DO UPDATE SET
+      event_id = excluded.event_id, origem = excluded.origem,
+      marcador = excluded.marcador, dia = excluded.dia,
+      span_dias = excluded.span_dias, updated_at = excluded.updated_at`)
+    .run(rideId, eventId, origem, marcador || null, dia, span | 0, _agoraISO());
 }
 
 /* ── Conflito ───────────────────────────────────────────────────────── */
@@ -325,6 +343,130 @@ function _aplicarEdicao(db, rideId, delta, quando) {
   return true;
 }
 
+/* ── Evento de dia inteiro que cruza vários dias (#251) ──────────────── */
+
+/**
+ * Reconcilia UM evento multi-dia: um passeio por dia do intervalo.
+ *
+ * A identificação é por DIA, e é o `dia` do vínculo que a sustenta — não a
+ * data do passeio. A diferença importa: o passeio pode ter sido apagado, e é
+ * justamente nesse caso que precisamos saber que aquele dia já existiu.
+ *
+ * ⚠️ NENHUM caminho daqui enfileira na ida. Um evento tem um título e um
+ * intervalo: escrever um dos dias de volta colapsaria o evento de oito dias
+ * num dia só, destruindo o que o usuário montou no calendário dele. O
+ * `enfileirar` do outbox recusa esses passeios na origem (#251), e o conflito
+ * aqui apenas se registra.
+ */
+function _aplicarSpan(db, ev, proj, { tz, hoje, limite, vinculos, c, log }) {
+  const links = vinculos.get(ev.id) || [];
+
+  /* O intervalo pode ter MUDADO desde a última passada, e o `span_dias` do
+     vínculo é o que a ida consulta para saber que não pode escrever. Um
+     vínculo com o número velho (ou com 1, herdado da migração do #251, que é
+     o caso do passeio de 24/12 já em produção) deixaria a ida colapsar o
+     evento. Então o número se alinha ANTES de qualquer decisão. */
+  if (links.some((l) => (l.span_dias | 0) !== proj.span)) {
+    try {
+      db.prepare('UPDATE calendar_links SET span_dias = ?, updated_at = ? WHERE event_id = ?')
+        .run(proj.span, _agoraISO(), ev.id);
+      for (const l of links) l.span_dias = proj.span;
+    } catch (_) { /* o alinhamento é diagnóstico; não pode derrubar a passada */ }
+  }
+
+  const porDia = new Map();
+  for (const l of links) {
+    // `dia` nulo é vínculo de antes do #251 cujo passeio a migração não
+    // achou. Cair no `data` do passeio evita o pior: sem isso o dia não
+    // seria reconhecido e nasceria um SEGUNDO passeio para ele.
+    let dia = l.dia;
+    if (!dia) {
+      const r = db.prepare('SELECT data FROM rides WHERE id = ?').get(l.ride_id);
+      dia = r ? r.data : null;
+    }
+    if (dia) porDia.set(dia, l);
+  }
+
+  const diasDoEvento = new Set(proj.campos.map((x) => x.data));
+
+  for (const campos of proj.campos) {
+    if (campos.data < hoje || campos.data > limite) { c.foraDaJanela++; continue; }
+    const marcador = CE.marcadorDeCampos(campos);
+    const link = porDia.get(campos.data) || null;
+
+    if (!link) {
+      if (c.importados >= MAX_IMPORTADOS_POR_PASSADA) { c.tetoAtingido = true; c.ignorados++; continue; }
+      db.transaction(() => {
+        const novoId = _criarRide(db, campos, String(ev.updated || _agoraISO()));
+        _gravarVinculo(db, {
+          eventId: ev.id, rideId: novoId, origem: 'google', marcador,
+          dia: campos.data, span: proj.span,
+        });
+      })();
+      c.importados++;
+      continue;
+    }
+
+    const ride = db.prepare('SELECT * FROM rides WHERE id = ?').get(link.ride_id);
+    if (!ride) {
+      /* ⚠️ Este dia JÁ existiu e o usuário o apagou no Veloce. Recriar seria
+         ressurreição — o pior defeito de uma sincronização de ida e volta, e
+         aqui ele viria de graça, porque o dia continua no intervalo do
+         evento. O vínculo FICA: ele é a única memória de que este dia já
+         nasceu, e apagá-lo faria a passada seguinte criar o passeio de novo. */
+      c.ignorados++;
+      continue;
+    }
+
+    if (!link.marcador) {
+      _gravarVinculo(db, {
+        eventId: ev.id, rideId: ride.id, origem: link.origem, marcador,
+        dia: campos.data, span: proj.span,
+      });
+      c.adotados++;
+      continue;
+    }
+
+    if (link.marcador === marcador) { c.ignorados++; continue; }   // eco / nada mudou
+
+    if (_googleGanha(ev, ride)) {
+      const delta = _delta(campos, _projecaoDoRide(ride, tz));
+      const quando = String(ev.updated || _agoraISO());
+      db.transaction(() => {
+        const mexeu = _aplicarEdicao(db, ride.id, delta, quando);
+        _gravarVinculo(db, {
+          eventId: ev.id, rideId: ride.id, origem: link.origem, marcador,
+          dia: campos.data, span: proj.span,
+        });
+        if (mexeu) c.atualizados++; else c.ignorados++;
+      })();
+    } else {
+      // O Veloce é mais novo. No caminho de um dia só o estado dele voltaria
+      // para o Google pela fila; aqui não há como — ver o aviso no topo. A
+      // divergência fica, e é o conflito que a registra.
+      c.conflitos++;
+      if (log) {
+        log.warn({ eventId: ev.id, rideId: ride.id, dia: campos.data },
+          '[calendar] edicao local em dia de evento multi-dia: o Google NAO e atualizado (#251)');
+      }
+    }
+  }
+
+  /* Intervalo ENCURTADO: o evento de oito dias virou três e sobraram cinco
+     passeios. Eles FICAM. Apagar passeio porque o Google mudou é a #248, a
+     única parte desta feature que destrói dado de treino — e aqui seria pior
+     ainda, porque bastaria arrastar a borda de um evento para varrer uma
+     semana de planejamento. */
+  const soltos = links.filter((l) => l.dia && !diasDoEvento.has(l.dia));
+  if (soltos.length) {
+    c.ignorados += soltos.length;
+    if (log) {
+      log.warn({ eventId: ev.id, dias: soltos.map((l) => l.dia) },
+        '[calendar] dias que sairam do intervalo do evento — passeios PRESERVADOS (#251)');
+    }
+  }
+}
+
 /* ── A passada ──────────────────────────────────────────────────────── */
 
 /**
@@ -397,20 +539,30 @@ async function _passada(db, log, deps = {}) {
       // o número que vai dizer se a fatia 2 vale a pena.
       if (ev.status === 'cancelled') { c.cancelados++; continue; }
 
-      const proj = CE.eventoParaRide(ev, { timeZone: tz });
+      const proj = CE.eventoParaRides(ev, { timeZone: tz });
       if (!proj.ok) {
         c.ignorados++;
         if (log) log.debug({ eventId: ev.id, motivo: proj.motivo }, '[calendar] evento ilegivel');
         continue;
       }
-      const campos = proj.campos;
+
+      /* Evento de dia inteiro que cruza vários dias: UM PASSEIO POR DIA
+         (#251). Caminho próprio porque a identificação é outra — não é "qual
+         passeio é este evento?", é "qual passeio é este DIA deste evento?" —,
+         e porque a ida não pode escrever nenhum deles de volta. */
+      if (proj.span > 1) {
+        _aplicarSpan(db, ev, proj, { tz, hoje, limite, vinculos, c, log });
+        continue;
+      }
+
+      const campos = proj.campos[0];
 
       // Teto da janela. Passado também fica fora: o escopo acordado é "só os
       // futuros", e importar histórico do Google não serve a ninguém.
       if (campos.data < hoje || campos.data > limite) { c.foraDaJanela++; continue; }
 
       const marcador = CE.marcadorDeCampos(campos);
-      const vinculo = vinculos.get(ev.id) || null;
+      const vinculo = _vinculoUnico(vinculos, ev.id);
 
       // Quem é este evento? Vínculo, depois a marca que nós mesmos gravamos,
       // depois o id derivado (a rede de segurança dos eventos da v2.12.45).
@@ -450,7 +602,7 @@ async function _passada(db, log, deps = {}) {
           // pull seguinte sem vínculo nenhum e viraria passeio novo. A
           // drenagem tem teto por passada e backoff, então essa janela
           // existe de verdade.
-          if (!_exclusaoPendente(db, rideId)) _desvincular(db, ev.id);
+          if (!_exclusaoPendente(db, rideId)) _desvincular(db, rideId);
           c.ignorados++;
           continue;
         }
@@ -473,7 +625,10 @@ async function _passada(db, log, deps = {}) {
         // DE NOVO, duplicando a cada tentativa.
         db.transaction(() => {
           const novoId = _criarRide(db, campos, String(ev.updated || _agoraISO()));
-          _gravarVinculo(db, { eventId: ev.id, rideId: novoId, origem: 'google', marcador });
+          _gravarVinculo(db, {
+            eventId: ev.id, rideId: novoId, origem: 'google', marcador,
+            dia: campos.data, span: 1,
+          });
         })();
         c.importados++;
         // ⚠️ Nada de enfileirar upsert aqui: reescreveríamos o evento do
@@ -489,6 +644,7 @@ async function _passada(db, log, deps = {}) {
         _gravarVinculo(db, {
           eventId: ev.id, rideId: ride.id,
           origem: vinculo ? vinculo.origem : 'veloce', marcador,
+          dia: campos.data, span: 1,
         });
         c.adotados++;
         continue;
@@ -501,7 +657,10 @@ async function _passada(db, log, deps = {}) {
         const quando = String(ev.updated || _agoraISO());
         db.transaction(() => {
           const mexeu = _aplicarEdicao(db, ride.id, delta, quando);
-          _gravarVinculo(db, { eventId: ev.id, rideId: ride.id, origem: vinculo.origem, marcador });
+          _gravarVinculo(db, {
+            eventId: ev.id, rideId: ride.id, origem: vinculo.origem, marcador,
+            dia: campos.data, span: 1,
+          });
           if (mexeu) c.atualizados++; else c.ignorados++;   // só mudou formato
         })();
       } else {

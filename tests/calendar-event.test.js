@@ -375,3 +375,86 @@ test('montarEvento grava a marca de origem, que é como o pull nos reconhece', (
   assert.equal(CE.rideIdMarcado({ id: 'g1', summary: 'x' }), null);
   assert.equal(CE.rideIdMarcado({ extendedProperties: { private: {} } }), null);
 });
+
+/* ── eventoParaRides: o intervalo em dias (#251) ────────────────────── */
+
+test('evento de dia inteiro devolve UM conjunto de campos POR DIA', () => {
+  // O caso real: "Rapha 500 (60km/dia)", 24/12 → 01/01 no Google. O `end.date`
+  // é EXCLUSIVO, então são os oito dias de 24 a 31 — e até a #251 o `end` era
+  // descartado e isso virava um passeio só, no dia 24.
+  const r = CE.eventoParaRides({
+    id: '0v572q0k8s0bblrmrivgsp9v93',
+    summary: 'Rapha 500 (60km/dia)',
+    start: { date: '2026-12-24' },
+    end: { date: '2027-01-01' },
+    status: 'confirmed',
+  }, TZ);
+  assert.equal(r.ok, true);
+  assert.equal(r.span, 8);
+  assert.deepEqual(r.campos.map((c) => c.data), [
+    '2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27',
+    '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31',
+  ]);
+  // Os outros quatro campos são os mesmos em todos os dias: é um evento.
+  for (const c of r.campos) {
+    assert.equal(c.destino, 'Rapha 500 (60km/dia)');
+    assert.equal(c.horaInicio, '', 'dia inteiro não tem largada');
+    assert.equal(c.tempoEstimado, '');
+  }
+});
+
+test('dia inteiro de um dia só, e evento COM HORA, seguem com span 1', () => {
+  const umDia = CE.eventoParaRides({
+    summary: '🚲 Serra', start: { date: '2026-05-10' }, end: { date: '2026-05-11' },
+  }, TZ);
+  assert.equal(umDia.span, 1);
+  assert.deepEqual(umDia.campos.map((c) => c.data), ['2026-05-10']);
+
+  // Com hora o `end` é fim no mesmo dia (ou a virada de madrugada, que
+  // `duracaoEntreMin` já trata como duração) — nunca intervalo em dias.
+  const comHora = CE.eventoParaRides({
+    summary: '🚲 CRITZ',
+    start: { dateTime: '2026-12-20T07:00:00-03:00', timeZone: 'America/Sao_Paulo' },
+    end: { dateTime: '2026-12-20T09:00:00-03:00', timeZone: 'America/Sao_Paulo' },
+  }, TZ);
+  assert.equal(comHora.span, 1);
+  assert.equal(comHora.campos[0].horaInicio, '07:00');
+  assert.equal(comHora.campos[0].tempoEstimado, '2h 00min');
+});
+
+test(`intervalo acima de ${CE.MAX_DIAS_SPAN} dias é recusado, não truncado`, () => {
+  const r = CE.eventoParaRides({
+    summary: 'Férias', start: { date: '2026-01-01' }, end: { date: '2027-01-01' },
+  }, TZ);
+  assert.equal(r.ok, false);
+  assert.match(r.motivo, /mais de 31 dias/);
+
+  // No teto, entra.
+  const noTeto = CE.eventoParaRides({
+    summary: 'Bloco', start: { date: '2026-01-01' },
+    end: { date: CE.somaDias('2026-01-01', CE.MAX_DIAS_SPAN) },
+  }, TZ);
+  assert.equal(noTeto.span, CE.MAX_DIAS_SPAN);
+});
+
+test('`end` degenerado (igual ou antes do início) vale o dia do início', () => {
+  // O Google não devolve isso, mas um evento editado à mão por API pode: o
+  // laço não acharia nenhum dia, e devolver lista vazia faria o evento
+  // desaparecer em silêncio.
+  for (const end of [{ date: '2026-05-10' }, { date: '2026-05-01' }, undefined]) {
+    const r = CE.eventoParaRides({ summary: '🚲 X', start: { date: '2026-05-10' }, end }, TZ);
+    assert.equal(r.ok, true, JSON.stringify(end));
+    assert.equal(r.span, 1);
+    assert.deepEqual(r.campos.map((c) => c.data), ['2026-05-10']);
+  }
+});
+
+test('evento cancelado continua recusado, com ou sem intervalo', () => {
+  // A fatia 2 (#248) é a única parte que destrói dado de treino; um span
+  // cancelado não pode virar oito passeios.
+  const r = CE.eventoParaRides({
+    id: 'e', status: 'cancelled',
+    start: { date: '2026-05-10' }, end: { date: '2026-05-18' },
+  }, TZ);
+  assert.equal(r.ok, false);
+});
