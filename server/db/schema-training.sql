@@ -116,7 +116,14 @@ CREATE TABLE IF NOT EXISTS calendar_sync_meta (
   -- entao o `timeMax = hoje + 180d` do primeiro full vale para sempre
   -- enquanto o token viver. Sem um full periodico, o horizonte PARA de
   -- andar e evento novo para data distante nunca chega.
-  inbox_full_at    TEXT
+  inbox_full_at    TEXT,
+  -- ── A medicao que decide a fatia 2 (#248) ────────────────────────────
+  -- Exclusao feita no Google e' contada e ignorada hoje. O ACUMULADO e' o
+  -- numero que diz se a fatia 2 tem demanda real; o por-passada sozinho
+  -- leria 0 quase sempre, porque uma lapide aparece num pull e nunca mais.
+  -- So' contador: nenhuma decisao de codigo depende destas colunas.
+  inbox_cancelados       INTEGER,   -- lapides vistas no ultimo pull
+  inbox_cancelados_total INTEGER    -- lapides vistas desde sempre
 );
 
 -- Vinculo evento <-> passeio, nos DOIS sentidos (fatia 1 da #240).

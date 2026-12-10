@@ -413,6 +413,35 @@ test('evento cancelado no Google NÃO apaga o passeio (é a fatia 2)', async () 
   assert.equal(rides(db).length, 1, 'a fatia 1 não destrói dado de treino');
 });
 
+test('as lápides somam no acumulado — a medição que decide a fatia 2 (#248)', async () => {
+  /* O por-passada NÃO serve para decidir: uma lápide chega num pull e o
+     `syncToken` nunca mais a devolve, então `cancelados` volta a 0 na passada
+     seguinte. É o total que responde "a fatia 2 tem demanda real?". */
+  const db = novoDb();
+  const a = inserirRide(db, { destino: 'Serra' });
+  const b = inserirRide(db, { destino: 'Litoral' });
+
+  await inbox.puxar(db, log, {
+    calendar: stubCal({ eventos: [{ ...eventoDoRide(a), status: 'cancelled' }] }),
+  });
+  assert.equal(inbox.status(db).canceladosTotal, 1);
+
+  inbox._reset();
+  await inbox.puxar(db, log, {
+    calendar: stubCal({ eventos: [{ ...eventoDoRide(b), status: 'cancelled' }] }),
+  });
+  const s = inbox.status(db);
+  assert.equal(s.cancelados, 1, 'o campo da última passada continua sendo da última passada');
+  assert.equal(s.canceladosTotal, 2, 'o acumulado é o que cresce');
+
+  inbox._reset();
+  await inbox.puxar(db, log, { calendar: stubCal({ eventos: [] }) });
+  const z = inbox.status(db);
+  assert.equal(z.cancelados, 0, 'passada sem lápide zera o por-passada');
+  assert.equal(z.canceladosTotal, 2, 'e não derruba o acumulado');
+  assert.equal(rides(db).length, 2, 'nenhuma passada destruiu passeio');
+});
+
 test('passeio excluído no Veloce NÃO ressuscita pelo evento que sobrou', async () => {
   // ⚠️ O pior defeito possível numa sincronização de ida e volta. O vínculo
   // existe, o passeio não — criar aqui traria de volta o que o usuário
