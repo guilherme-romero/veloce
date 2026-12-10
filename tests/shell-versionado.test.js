@@ -106,6 +106,33 @@ test('o ?v= do pré-cache bate com o APP_VERSION e com o ?v= dos três HTML', ()
   }
 });
 
+test('o backend também: package.json E package-lock.json batem com o APP_VERSION', () => {
+  /* ⚠️ Este caso existe porque o `package-lock.json` derivou TRÊS vezes
+     (v2.12.23, v2.12.24 e o ciclo da v2.12.50–52, em que as três releases
+     subiram com o lock em 2.12.49) enquanto os cinco lugares de cima nunca
+     erraram uma. A diferença entre eles não é cuidado: é que os de cima têm
+     o teste acima e o lock não tinha nenhum.
+
+     Nada disso chega à borda — o lock não é servido e nenhuma dependência
+     muda com o bump —, então o custo é só confiança no número: `npm ls`, o
+     `/api/version` e qualquer diagnóstico passam a contar duas histórias
+     sobre a mesma release. Barato de travar, e é a quarta recorrência que
+     este teste existe para não acontecer. */
+  const appVersion = (fs.readFileSync(path.join(RAIZ, 'js', 'version.js'), 'utf8')
+    .match(/APP_VERSION\s*=\s*'([^']+)'/) || [])[1];
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(RAIZ, 'server', 'package.json'), 'utf8'));
+  assert.equal(pkg.version, appVersion, 'server/package.json ficou atrás do bump');
+
+  // O lock traz a versão em DOIS lugares — a raiz e o pacote `""` — e
+  // esquecer o segundo é o modo de falha real: `npm ci` não reclama, e
+  // `npm version` mexe nos dois, mas um `sed` desatento só pega o primeiro.
+  const lock = JSON.parse(fs.readFileSync(path.join(RAIZ, 'server', 'package-lock.json'), 'utf8'));
+  assert.equal(lock.version, appVersion, 'server/package-lock.json (raiz) ficou atrás do bump');
+  assert.equal(lock.packages[''].version, appVersion,
+    'server/package-lock.json (packages[""]) ficou atrás do bump — são DOIS lugares no mesmo arquivo');
+});
+
 test('quem é pedido nu FORA do HTML também fica nu (manifest, CSS, lazy-lib)', () => {
   // O HTML não é o único requerente, e foi por isso que a primeira versão
   // desta suíte deixou passar uma mutação: tirar `./icons/icon-192.png` do
