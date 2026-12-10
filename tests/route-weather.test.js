@@ -41,6 +41,15 @@ const corpoAr = (dia = '2026-12-01') => ({
 });
 
 let chamadas = 0;
+
+/* ⚠️ O dublê devolve `Response` DE VERDADE, não `{ ok, status, json() }`.
+   Desde o teto de corpo da #236 a rota não chama `resp.json()`: ela LÊ
+   `resp.body` contando bytes. Um dublê sem `body` passaria por cima justamente
+   do código novo — e os dois hosts do Open-Meteo respondem `chunked`, então o
+   stream é o que a rota encontra na vida real. */
+const resposta = (obj, status = 200) =>
+  new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json' } });
+
 function stubFetch(modo) {
   // O stub olha a URL porque desde a #203 há DOIS hosts upstream com formatos
   // de resposta diferentes — devolver o `daily` do forecast para o air-quality
@@ -48,11 +57,27 @@ function stubFetch(modo) {
   global.fetch = async (url) => {
     chamadas++;
     if (modo === 'rede') throw new Error('getaddrinfo ENOTFOUND');
-    if (modo === '503') {
-      return { ok: false, status: 503, json: async () => ({ error: true }) };
-    }
+    if (modo === '503') return resposta({ error: true }, 503);
     const ar = String(url).includes('air-quality');
-    return { ok: true, status: 200, json: async () => (ar ? corpoAr() : corpo()) };
+    return resposta(ar ? corpoAr() : corpo());
+  };
+}
+
+/* Corpo sem fim, em pedaços de 64 KB, contando quantos foram PEDIDOS: é assim
+   que o teste do teto prova que a rota desiste em vez de baixar tudo. */
+const PEDACO = 64 * 1024;
+let pedacosPedidos = 0;
+function stubFetchCorpoGigante() {
+  pedacosPedidos = 0;
+  global.fetch = async () => {
+    chamadas++;
+    const stream = new ReadableStream({
+      pull(controller) {
+        pedacosPedidos++;
+        controller.enqueue(new Uint8Array(PEDACO));
+      },
+    });
+    return new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } });
   };
 }
 const avancar = (ms) => { const base = nowOriginal(); Date.now = () => base + ms; };
@@ -167,6 +192,40 @@ test('503 SEM cache nenhum → 502 (comportamento de sempre, preservado)', async
   assert.equal(r.statusCode, 502);
 });
 
+/* ── #236 — teto do CORPO ─────────────────────────────────────────────
+   O `AbortSignal.timeout` limita o tempo; nada limitava o tamanho. Um corpo
+   absurdo seria parseado inteiro, em memória, no event loop.
+
+   ⚠️ `content-length` NÃO serve de checagem: medido em 10/12/2026, os dois
+   hosts do Open-Meteo respondem `Transfer-Encoding: chunked` e não mandam o
+   header. Daí o teto ser aplicado ao LER. */
+
+test('corpo acima do teto é recusado, e sem cache nenhum isso é 502', async () => {
+  stubFetchCorpoGigante();
+  const r = await get(ponto(-9.11));
+  assert.equal(r.statusCode, 502, 'corpo absurdo não vira 200');
+  assert.equal(r.json().error, 'Previsão indisponível');
+  // 2 MB / 64 KB = 32 pedaços + o que estoura o teto. O número exato é do
+  // enfileiramento interno do stream; o que importa é a ORDEM DE GRANDEZA:
+  // desistimos em dezenas de pedaços em vez de baixar o corpo sem fim.
+  assert.ok(pedacosPedidos < 100, `desistiu cedo (pediu ${pedacosPedidos} pedaços)`);
+});
+
+test('corpo acima do teto cai no stale-if-error, como um 5xx', async () => {
+  // O ponto da #236 que mais importa: a exceção do teto tem de nascer DENTRO
+  // do try que chama `_staleOuLanca`. Fora dele, um upstream com defeito
+  // apagaria uma previsão boa de 2h — a mesma troca de "dado levemente velho
+  // por nada" que o teto de 24h existe para impedir.
+  stubFetch('200');
+  await get(ponto(-9.22));
+  avancar(2 * HORA);
+  stubFetchCorpoGigante();
+  const r = await get(ponto(-9.22));
+  assert.equal(r.statusCode, 200, 'a previsão de 2h atrás sobrevive ao upstream com defeito');
+  assert.equal(r.json()._stale, true);
+  assert.deepEqual(r.json().time, ['2026-12-01']);
+});
+
 test('/point?date= com stale: o dia vem inteiro e sem chave undefined', async () => {
   // A armadilha: o dia é montado com `Object.keys(daily)` indexando arrays.
   // Se as marcas (`_stale`, `_fetchedAt`) entrassem em `daily` ANTES desse
@@ -268,14 +327,11 @@ test('TETO do ar: além de 6h volta o 502, mesmo com a previsão ainda valendo',
 });
 
 test('dia inteiro sem dado não entra na resposta — é o "sem previsão" da UI', async () => {
-  global.fetch = async () => ({
-    ok: true, status: 200,
-    json: async () => ({ hourly: {
-      time: ['2026-12-05T12:00', '2026-12-06T12:00'],
-      european_aqi: [40, null],
-      ozone: [90, null],
-    } }),
-  });
+  global.fetch = async () => resposta({ hourly: {
+    time: ['2026-12-05T12:00', '2026-12-06T12:00'],
+    european_aqi: [40, null],
+    ozone: [90, null],
+  } });
   avancar(50 * HORA);                // fura o TTL
   const b = (await get('/api/weather/air-quality')).json();
   assert.deepEqual(b.time, ['2026-12-05'], 'o dia de null fica FORA do mapa');
@@ -308,10 +364,14 @@ test('corpo que rejeita (abort no meio do stream) cai no stale, não no 502', as
   await get(ponto(-9.99));
 
   avancar(2 * HORA);                 // dentro do teto de 24h do /forecast
-  global.fetch = async () => ({
-    ok: true, status: 200,
-    json: async () => { const e = new Error('The operation was aborted'); e.name = 'AbortError'; throw e; },
-  });
+  // Com o leitor da #236 o abort acontece ONDE acontece na vida real: no meio
+  // do stream, depois de um pedaco ja' lido.
+  global.fetch = async () => new Response(new ReadableStream({
+    pull(controller) {
+      const e = new Error('The operation was aborted'); e.name = 'AbortError';
+      controller.error(e);
+    },
+  }), { status: 200 });
   const r = await get(ponto(-9.99));
   assert.equal(r.statusCode, 200, 'previsão de 2h vale mais que um 502');
   assert.equal(r.json()._stale, true);
@@ -326,11 +386,29 @@ test('corpo não-JSON de upstream degradado também cai no stale', async () => {
   await get(ponto(-10.1));
 
   avancar(72 * HORA);
-  global.fetch = async () => ({
-    ok: true, status: 200,
-    json: async () => { throw new SyntaxError('Unexpected token < in JSON at position 0'); },
-  });
+  global.fetch = async () => new Response('<html>502 Bad Gateway</html>', { status: 200 });
   const r = await get(ponto(-10.1));
   assert.equal(r.statusCode, 200);
   assert.equal(r.json()._stale, true);
+});
+
+/* ── #237 — as três rotas de clima têm teto de requisições ────────────
+   O rate-limit do app é `global: false` (ver `server/index.js`): rota que não
+   declara `config.rateLimit` fica SEM teto nenhum — não herda um limite
+   global, como a #237 supunha. Era o caso das três rotas de clima.
+
+   ⚠️ Este caso vai no FIM do arquivo de propósito: ele enche o balde da
+   `/forecast`, e o balde é por processo. O laço não crava quantas chamadas
+   faltam para estourar (os casos acima já gastaram algumas), só que o teto
+   EXISTE e que chamada honesta passa antes dele. */
+test('as rotas de clima declaram rate limit — chega a 429 em vez de atender sem teto', async () => {
+  stubFetch('200');
+  let ok = 0, limitado = 0;
+  for (let i = 0; i < 40 && !limitado; i++) {
+    const r = await get('/api/weather/forecast');
+    if (r.statusCode === 429) limitado++;
+    else if (r.statusCode === 200) ok++;
+  }
+  assert.equal(limitado, 1, 'o teto existe');
+  assert.ok(ok > 0, 'e as chamadas honestas passaram antes dele');
 });
