@@ -132,6 +132,50 @@ try {
   }
 } catch (e) { /* tabela ainda não existe em banco novo — o schema já cria com o nome novo */ }
 
+/* #251 — `calendar_links` troca a PK de `event_id` para `ride_id`.
+   Um evento de dia inteiro que cruza vários dias passa a virar um passeio por
+   dia, e os N passeios compartilham o `event_id`: com ele como PK, o segundo
+   dia era rejeitado. O invariante que importa (UM passeio tem UM evento)
+   continua travado, agora pela própria PK em vez do índice UNIQUE.
+
+   SQLite não troca PK com ALTER, então é reconstrução — e por isso NÃO vive no
+   array acima, que só tolera "duplicate column". O guard é a própria PK: se
+   `ride_id` já é a chave, não há o que fazer. Idempotente e seguro de rodar a
+   cada boot. */
+try {
+  const cols = db.prepare('PRAGMA table_info(calendar_links)').all();
+  const jaMigrado = cols.some((c) => c.name === 'ride_id' && c.pk === 1);
+  if (cols.length && !jaMigrado) {
+    // `dia` nasce com a data do passeio, e não NULL: o vínculo antigo era de
+    // evento de um dia só, e é o dia dele que o span de 1 representa.
+    // BEGIN/COMMIT explícitos: são cinco statements, e parar no meio deixaria
+    // o banco sem a tabela de vínculos — o que faria todo evento voltar do
+    // pull seguinte sem vínculo e virar passeio novo.
+    db.exec(`
+      BEGIN;
+      CREATE TABLE calendar_links_novo (
+        ride_id    TEXT PRIMARY KEY,
+        event_id   TEXT NOT NULL,
+        origem     TEXT NOT NULL,
+        marcador   TEXT,
+        dia        TEXT,
+        span_dias  INTEGER,
+        updated_at TEXT
+      );
+      INSERT OR IGNORE INTO calendar_links_novo
+        (ride_id, event_id, origem, marcador, dia, span_dias, updated_at)
+        SELECT l.ride_id, l.event_id, l.origem, l.marcador,
+               (SELECT r.data FROM rides r WHERE r.id = l.ride_id), 1, l.updated_at
+          FROM calendar_links l;
+      DROP TABLE calendar_links;
+      ALTER TABLE calendar_links_novo RENAME TO calendar_links;
+      CREATE INDEX IF NOT EXISTS idx_calendar_links_event ON calendar_links(event_id);
+      COMMIT;
+    `);
+    console.log('[db] calendar_links migrada para PK por ride_id (#251)');
+  }
+} catch (e) { /* banco novo: o schema já cria na forma nova */ }
+
 // PRAGMA integrity_check — aborta o boot se o banco estiver corrompido.
 // simple:false retorna array de linhas; banco íntegro = 1 linha "ok".
 const integrityRows = db.pragma('integrity_check', { simple: false });

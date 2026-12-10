@@ -812,3 +812,237 @@ test('texto truncado dá marcador ESTÁVEL (não vira "editado" a cada pull)', a
   assert.equal(c.atualizados, 0);
   assert.equal(c.ignorados, 1, 'hash igual na segunda passada');
 });
+
+/* ═══════════════════════════════════════════════════════════════════════
+   8. Evento de dia inteiro que cruza vários dias (#251)
+
+   Achado na validação da volta em produção: "Rapha 500 (60km/dia)", de 24/12
+   a 31/12 no Google, virava UM passeio no dia 24. O `end.date` era descartado
+   inteiro — correto quanto a duração dentro do dia, e é o que fazia o
+   intervalo entre dias passar calado.
+═══════════════════════════════════════════════════════════════════════ */
+
+/** Evento de dia inteiro de `dias` dias a partir de amanhã. `end` é EXCLUSIVO. */
+function eventoDeSpan(dias, over = {}) {
+  return {
+    id: 'g' + crypto.randomBytes(8).toString('hex'),
+    status: 'confirmed',
+    summary: 'Rapha 500 (60km/dia)',
+    start: { date: amanha },
+    end: { date: CE.somaDias(amanha, dias) },
+    updated: new Date().toISOString(),
+    ...over,
+  };
+}
+
+test('evento de dia inteiro de 8 dias vira OITO passeios, um por dia', async () => {
+  const db = novoDb();
+  const ev = eventoDeSpan(8);
+  const c = await inbox.puxar(db, log, { calendar: stubCal({ eventos: [ev] }) });
+
+  assert.equal(c.importados, 8);
+  const r = rides(db);
+  assert.equal(r.length, 8);
+  assert.deepEqual(r.map((x) => x.data),
+    Array.from({ length: 8 }, (_, i) => CE.somaDias(amanha, i)));
+  for (const x of r) assert.equal(x.destino, 'Rapha 500 (60km/dia)');
+
+  // Um vínculo por dia, todos no MESMO evento — o que a PK por `event_id`
+  // impedia antes do #251.
+  const v = vinculos(db);
+  assert.equal(v.length, 8);
+  assert.equal(new Set(v.map((l) => l.event_id)).size, 1);
+  assert.deepEqual(v.map((l) => l.span_dias), Array(8).fill(8));
+  assert.deepEqual(v.map((l) => l.dia).sort(), r.map((x) => x.data));
+});
+
+test('a 2ª passada não duplica nada (o eco do span é suprimido)', async () => {
+  const db = novoDb();
+  const ev = eventoDeSpan(5);
+  await inbox.puxar(db, log, { calendar: stubCal({ eventos: [ev] }) });
+  inbox._reset();
+  const c = await inbox.puxar(db, log, { calendar: stubCal({ eventos: [ev] }) });
+  assert.equal(c.importados, 0);
+  assert.equal(c.ignorados, 5, 'os cinco dias são eco');
+  assert.equal(rides(db).length, 5);
+});
+
+test('o dia que JÁ tinha passeio é adotado, e só os outros nascem', async () => {
+  /* É o estado de produção em 10/12/2026: a v2.12.51 importou só o dia 24 do
+     "Rapha 500", com vínculo e marcador gravados. Depois do conserto a passada
+     seguinte tem de criar 25–31 e NÃO tocar no de 24. */
+  const db = novoDb();
+  const ev = eventoDeSpan(8);
+  // Primeira passada com o código ANTIGO, simulada: um passeio só, no 1º dia.
+  const proj = CE.eventoParaRide(ev, TZ);
+  const rideId = 'ride_do_dia_1';
+  db.prepare(`INSERT INTO rides (id, data, destino, distancia, altitude, hora_inicio,
+      tempo_estimado, dificuldade, notas, updated_at)
+      VALUES (?, ?, ?, 0, 0, '', '', 'media', '', ?)`)
+    .run(rideId, proj.campos.data, proj.campos.destino, ev.updated);
+  db.prepare(`INSERT INTO calendar_links (ride_id, event_id, origem, marcador, dia, span_dias, updated_at)
+      VALUES (?, ?, 'google', ?, ?, 1, ?)`)
+    .run(rideId, ev.id, CE.marcadorDeCampos(proj.campos), proj.campos.data, ev.updated);
+
+  const c = await inbox.puxar(db, log, { calendar: stubCal({ eventos: [ev] }) });
+  assert.equal(c.importados, 7, 'nascem os sete dias que faltavam');
+  assert.equal(rides(db).length, 8, 'e NÃO um nono passeio para o dia 1');
+  assert.ok(db.prepare('SELECT 1 FROM rides WHERE id = ?').get(rideId), 'o passeio do dia 1 ficou');
+
+  // O span do vínculo antigo é realinhado — é ele que impede a ida de
+  // colapsar o evento.
+  assert.equal(db.prepare('SELECT span_dias FROM calendar_links WHERE ride_id = ?').get(rideId).span_dias, 8);
+});
+
+test('passeio APAGADO no Veloce não ressuscita, mesmo com o dia ainda no intervalo', async () => {
+  /* ⚠️ O pior defeito possível aqui, e ele viria de graça: o dia continua no
+     intervalo do evento, então "dia sem passeio" pareceria "dia novo". O que
+     distingue os dois é o vínculo, que FICA. */
+  const db = novoDb();
+  const ev = eventoDeSpan(4);
+  await inbox.puxar(db, log, { calendar: stubCal({ eventos: [ev] }) });
+  const alvo = rides(db)[2];
+  db.prepare('DELETE FROM rides WHERE id = ?').run(alvo.id);
+
+  inbox._reset();
+  const c = await inbox.puxar(db, log, { calendar: stubCal({ eventos: [ev] }) });
+  assert.equal(c.importados, 0, 'nada de ressurreição');
+  assert.equal(rides(db).length, 3);
+  assert.ok(db.prepare('SELECT 1 FROM calendar_links WHERE ride_id = ?').get(alvo.id),
+    'o vínculo é a memória do dia apagado — sem ele a passada seguinte recria');
+});
+
+test('intervalo ENCURTADO preserva os passeios dos dias que saíram', async () => {
+  // Arrastar a borda de um evento no Google não pode varrer uma semana de
+  // planejamento: apagar passeio por causa do Google é a #248.
+  const db = novoDb();
+  const ev = eventoDeSpan(8);
+  await inbox.puxar(db, log, { calendar: stubCal({ eventos: [ev] }) });
+  assert.equal(rides(db).length, 8);
+
+  inbox._reset();
+  const curto = { ...ev, end: { date: CE.somaDias(amanha, 3) }, updated: new Date().toISOString() };
+  const c = await inbox.puxar(db, log, { calendar: stubCal({ eventos: [curto] }) });
+  assert.equal(c.importados, 0);
+  assert.equal(rides(db).length, 8, 'os cinco dias que saíram do intervalo FICAM');
+});
+
+test('intervalo ESTENDIDO cria só os dias novos', async () => {
+  const db = novoDb();
+  const ev = eventoDeSpan(3);
+  await inbox.puxar(db, log, { calendar: stubCal({ eventos: [ev] }) });
+  inbox._reset();
+  const longo = { ...ev, end: { date: CE.somaDias(amanha, 6) }, updated: new Date().toISOString() };
+  const c = await inbox.puxar(db, log, { calendar: stubCal({ eventos: [longo] }) });
+  assert.equal(c.importados, 3);
+  assert.equal(rides(db).length, 6);
+});
+
+test(`evento de mais de ${CE.MAX_DIAS_SPAN} dias não é importado`, async () => {
+  // Férias de um mês e meio, ou um "ano sabático" no calendário, não viram
+  // 365 passeios: recusar é reversível, desfazer 365 à mão não é.
+  const db = novoDb();
+  const c = await inbox.puxar(db, log, {
+    calendar: stubCal({ eventos: [eventoDeSpan(CE.MAX_DIAS_SPAN + 1)] }),
+  });
+  assert.equal(c.importados, 0);
+  assert.equal(c.ignorados, 1, 'contado como ilegível, não como 46 dias fora da janela');
+  assert.equal(rides(db).length, 0);
+});
+
+test(`o teto de ${CE.MAX_DIAS_SPAN} dias é inclusivo — um mês cheio entra`, async () => {
+  const db = novoDb();
+  const c = await inbox.puxar(db, log, {
+    calendar: stubCal({ eventos: [eventoDeSpan(CE.MAX_DIAS_SPAN)] }),
+  });
+  assert.equal(c.importados, CE.MAX_DIAS_SPAN);
+});
+
+test('dia do intervalo que cai no passado fica de fora, o resto entra', async () => {
+  // Evento que começou ANTES de hoje: o escopo acordado é "só os futuros", e
+  // importar histórico do Google não serve a ninguém.
+  const db = novoDb();
+  const ev = eventoDeSpan(1, {
+    start: { date: CE.somaDias(hoje, -3) },
+    end: { date: CE.somaDias(hoje, 2) },   // -3,-2,-1, hoje, +1
+  });
+  const c = await inbox.puxar(db, log, { calendar: stubCal({ eventos: [ev] }) });
+  assert.equal(c.foraDaJanela, 3, 'os três dias passados');
+  assert.equal(c.importados, 2, 'hoje e amanhã');
+  assert.deepEqual(rides(db).map((r) => r.data), [hoje, amanha]);
+});
+
+test('edição no Google de um evento multi-dia alcança TODOS os dias', async () => {
+  const db = novoDb();
+  const ev = eventoDeSpan(3);
+  await inbox.puxar(db, log, { calendar: stubCal({ eventos: [ev] }) });
+  inbox._reset();
+
+  // `updated` um minuto à frente, não `new Date()`: no EMPATE o Veloce ganha
+  // (decisão registrada no refino), e os passeios nasceram com o `updated` do
+  // próprio evento — dois `new Date()` no mesmo milissegundo empatariam, e o
+  // teste reprovaria ao acaso.
+  const editado = { ...ev, summary: '🚲 Festive 500', updated: new Date(Date.now() + 60_000).toISOString() };
+  const c = await inbox.puxar(db, log, { calendar: stubCal({ eventos: [editado] }) });
+  assert.equal(c.atualizados, 3);
+  for (const r of rides(db)) assert.equal(r.destino, 'Festive 500');
+});
+
+test('edição LOCAL num dia de span não enfileira a ida — o evento não colapsa', async () => {
+  /* O evento tem UM título e UM intervalo. Escrever o dia 2 de volta diria ao
+     Google "este evento é do dia 2", e o evento de três dias viraria de um.
+     Então o passeio de span é somente leitura em direção ao Google: a fila
+     recusa na origem, e o conflito só se registra. */
+  const db = novoDb();
+  const ev = eventoDeSpan(3);
+  await inbox.puxar(db, log, { calendar: stubCal({ eventos: [ev] }) });
+  const alvo = rides(db)[1];
+
+  // O Veloce fica mais novo que o evento: no caminho de um dia só isto
+  // enfileiraria o upsert de volta.
+  db.prepare('UPDATE rides SET destino = ?, updated_at = ? WHERE id = ?')
+    .run('Serra do Mar', new Date(Date.now() + 60_000).toISOString(), alvo.id);
+  const r = outbox.enfileirar(db, { rideId: alvo.id, op: 'upsert', ride: outbox._rowToRide(
+    db.prepare('SELECT * FROM rides WHERE id = ?').get(alvo.id)) });
+  assert.equal(r.enfileirado, false);
+  assert.match(r.motivo, /multi-dia/);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM calendar_outbox').get().n, 0, 'a fila fica vazia');
+
+  /* E o pull seguinte, com o evento TAMBÉM editado no Google, registra o
+     conflito sem mandar nada para lá. Os dois lados mexidos é o que faz um
+     conflito: edição só local não muda o marcador do evento e é eco. O Veloce
+     está mais novo (`updated_at` 60 s à frente), então ele ganha — e no
+     caminho de um dia só o estado dele voltaria pela fila. */
+  inbox._reset();
+  const tambemNoGoogle = { ...ev, summary: '🚲 Outro nome', updated: new Date().toISOString() };
+  const c = await inbox.puxar(db, log, { calendar: stubCal({ eventos: [tambemNoGoogle] }) });
+  assert.equal(c.conflitos, 1, 'só o dia editado dos dois lados conflita');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM calendar_outbox').get().n, 0,
+    'nem na resolução de conflito: escrever de volta colapsaria o evento');
+  assert.equal(db.prepare('SELECT destino FROM rides WHERE id = ?').get(alvo.id).destino,
+    'Serra do Mar', 'e a edição local fica de pé');
+});
+
+test('exclusão no Veloce de um passeio de span NÃO apaga o evento do Google', async () => {
+  // Seria o pior: um dos oito dias sai daqui e o evento inteiro — com os
+  // outros sete — desaparece do calendário do usuário.
+  const db = novoDb();
+  await inbox.puxar(db, log, { calendar: stubCal({ eventos: [eventoDeSpan(4)] }) });
+  const alvo = rides(db)[0];
+  const r = outbox.enfileirar(db, { rideId: alvo.id, op: 'delete' });
+  assert.equal(r.enfileirado, false);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM calendar_outbox').get().n, 0);
+});
+
+test('passeio de evento de UM dia continua indo para o Google', async () => {
+  // A recusa acima é só para span: sem isto o conserto do #251 teria desligado
+  // a ida inteira para tudo que vem do Google.
+  const db = novoDb();
+  await inbox.puxar(db, log, { calendar: stubCal({ eventos: [eventoDoGoogle()] }) });
+  const alvo = rides(db)[0];
+  const r = outbox.enfileirar(db, {
+    rideId: alvo.id, op: 'upsert',
+    ride: outbox._rowToRide(db.prepare('SELECT * FROM rides WHERE id = ?').get(alvo.id)),
+  });
+  assert.equal(r.enfileirado, true);
+});

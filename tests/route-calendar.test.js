@@ -27,7 +27,14 @@ test('o boot cria calendar_links e as colunas novas', () => {
   const cols = (t) => h.app.db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
 
   assert.deepEqual(cols('calendar_links').sort(),
-    ['event_id', 'marcador', 'origem', 'ride_id', 'updated_at']);
+    ['dia', 'event_id', 'marcador', 'origem', 'ride_id', 'span_dias', 'updated_at']);
+
+  // ⚠️ A CHAVE é `ride_id` (#251): um evento multi-dia tem um passeio por dia,
+  // e com `event_id` como PK o segundo dia era rejeitado. O invariante "um
+  // passeio tem um evento" continua travado — agora pela própria PK.
+  const pk = h.app.db.prepare("PRAGMA table_info(calendar_links)").all()
+    .filter((c) => c.pk).map((c) => c.name);
+  assert.deepEqual(pk, ['ride_id']);
 
   for (const c of ['sync_token', 'inbox_at', 'inbox_importados', 'inbox_atualizados',
     'inbox_ignorados', 'inbox_erro']) {
@@ -35,11 +42,12 @@ test('o boot cria calendar_links e as colunas novas', () => {
   }
   assert.ok(cols('rides').includes('updated_at'), 'rides.updated_at faltando');
 
-  // O índice por ride_id é o que faz `eventIdDe` não varrer a tabela a cada
-  // enfileiramento.
+  // O índice por event_id é o que faz a leitura dos vínculos de um evento
+  // multi-dia não varrer a tabela. O lado `ride_id` virou a PK, que já tem
+  // índice próprio.
   const idx = h.app.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'calendar_links'")
     .all().map((r) => r.name);
-  assert.ok(idx.includes('idx_calendar_links_ride'), `indices: ${idx}`);
+  assert.ok(idx.includes('idx_calendar_links_event'), `indices: ${idx}`);
 });
 
 test('rodar as migrações DUAS vezes não quebra (são idempotentes)', () => {

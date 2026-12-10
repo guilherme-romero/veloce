@@ -348,8 +348,63 @@ function notasDeDescricao(description) {
   return corpo.join('\n');
 }
 
+/* Teto do intervalo de um evento de dia inteiro (#251). Um evento de um ano
+   criaria 365 passeios; acima deste teto o evento não é importado, e isso é
+   deliberado: recusar é reversível (basta encurtar o evento, ou criar o
+   passeio à mão), desfazer 365 passeios na interface não é. Um mês cobre o
+   Festive 500 e qualquer bloco de treino plausível; acima disso o evento é
+   mais provavelmente férias ou viagem do que plano de pedal. */
+const MAX_DIAS_SPAN = 31;
+
 /**
- * Evento do Google → os cinco campos de passeio.
+ * Evento do Google → UM CONJUNTO de campos de passeio, um por dia (#251).
+ *
+ * Evento com hora é sempre um dia. Evento de DIA INTEIRO pode cruzar vários:
+ * o `end.date` do Google é EXCLUSIVO, então `[start.date, end.date)` são os
+ * dias que ele cobre — 24/12→01/01 são os oito dias de 24 a 31.
+ *
+ * Até a #251 o `end.date` era descartado inteiro, com a justificativa (certa)
+ * de que ele não dá duração DENTRO do dia. O que passava calado era o
+ * intervalo ENTRE dias: "Rapha 500 (60km/dia)", de 24/12 a 31/12, virava um
+ * único passeio no dia 24.
+ *
+ * @return {{ok: true, campos: Object[], span: number}|{ok: false, motivo: string}}
+ */
+function eventoParaRides(event, { timeZone = TZ_PADRAO } = {}) {
+  const r = eventoParaRide(event, { timeZone });
+  if (!r.ok) return r;
+
+  const inicio = event.start || {};
+  const fim = event.end || {};
+  // Só dia inteiro tem intervalo em DIAS. Com hora, `end` é fim no mesmo dia
+  // (ou a virada de madrugada, que `duracaoEntreMin` já trata como duração).
+  if (!inicio.date || !dataValida(fim.date || '')) {
+    return { ok: true, campos: [r.campos], span: 1 };
+  }
+
+  const dias = [];
+  for (let d = inicio.date; d < fim.date; d = somaDias(d, 1)) {
+    dias.push(d);
+    if (dias.length > MAX_DIAS_SPAN) {
+      return { ok: false, motivo: `intervalo de mais de ${MAX_DIAS_SPAN} dias: ${inicio.date}..${fim.date}` };
+    }
+  }
+  // `end.date` igual ou anterior ao `start.date` é evento degenerado; vale o
+  // dia do início, que é o que o Google mostra na agenda.
+  if (!dias.length) return { ok: true, campos: [r.campos], span: 1 };
+
+  return {
+    ok: true,
+    campos: dias.map((data) => ({ ...r.campos, data })),
+    span: dias.length,
+  };
+}
+
+/**
+ * Evento do Google → os cinco campos de passeio (o PRIMEIRO dia, quando o
+ * evento cruza vários). Quem importa quer `eventoParaRides`; esta segue sendo
+ * a base da projeção e o que o marcador de um passeio usa, que é sempre de um
+ * dia só.
  *
  * @return {{ok: true, campos: Object}|{ok: false, motivo: string}}
  */
@@ -446,7 +501,8 @@ module.exports = {
   montarEvento, validar, deveSincronizar, classificarErro,
   parseDuracaoMin, eventIdDeRide, dataValida, horaEmMinutos, instante, somaDias,
   // A volta (#240 fatia 1)
-  eventoParaRide, marcadorDeCampos, marcadorDeEvento, rideIdMarcado,
+  eventoParaRide, eventoParaRides, MAX_DIAS_SPAN,
+  marcadorDeCampos, marcadorDeEvento, rideIdMarcado,
   formatarDuracao, instanteNoFuso, duracaoEntreMin, destinoDeSummary, notasDeDescricao,
   DURACAO_PADRAO_MIN, TZ_PADRAO, CAMPOS_DA_VOLTA, MAX_DESTINO, MAX_NOTAS,
 };

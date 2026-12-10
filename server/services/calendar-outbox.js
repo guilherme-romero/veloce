@@ -121,26 +121,45 @@ function eventIdDe(db, rideId) {
 function _vincularAposUpsert(db, rideId, event) {
   try {
     const marcador = CE.marcadorDeEvento(event, { timeZone: config.GOOGLE_CALENDAR_TZ });
-    const atual = db.prepare('SELECT origem FROM calendar_links WHERE event_id = ?').get(event.id);
-    db.prepare(`INSERT INTO calendar_links (event_id, ride_id, origem, marcador, updated_at)
-        VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(event_id) DO UPDATE SET
-        ride_id = excluded.ride_id, marcador = excluded.marcador,
+    const atual = db.prepare('SELECT origem FROM calendar_links WHERE ride_id = ?').get(rideId);
+    const dia = CE.eventoParaRide(event, { timeZone: config.GOOGLE_CALENDAR_TZ });
+    db.prepare(`INSERT INTO calendar_links
+        (ride_id, event_id, origem, marcador, dia, span_dias, updated_at)
+        VALUES (?, ?, ?, ?, ?, 1, ?)
+      ON CONFLICT(ride_id) DO UPDATE SET
+        event_id = excluded.event_id, marcador = excluded.marcador,
+        dia = excluded.dia, span_dias = excluded.span_dias,
         updated_at = excluded.updated_at`)
-      .run(event.id, rideId, (atual && atual.origem) || 'veloce', marcador, _agoraISO());
+      .run(rideId, event.id, (atual && atual.origem) || 'veloce', marcador,
+        dia.ok ? dia.campos.data : null, _agoraISO());
   } catch (_) { /* vínculo é reconciliação, não entrega: nunca falha o upsert */ }
+}
+
+/** O passeio pertence a um evento de dia inteiro multi-dia? (#251) */
+function _ehDeSpan(db, rideId) {
+  try {
+    const l = db.prepare('SELECT span_dias FROM calendar_links WHERE ride_id = ?').get(rideId);
+    return !!(l && (l.span_dias | 0) > 1);
+  } catch (_) {
+    // Banco antigo sem a coluna: nenhum passeio é de span, e a ida segue como
+    // era. Na dúvida NÃO bloquear — travar a ida calada seria pior que o
+    // colapso, que pelo menos é visível no calendário.
+    return false;
+  }
 }
 
 /** De onde veio o evento deste vínculo: 'veloce' | 'google' | null. */
 function _origemDoEvento(db, eventId) {
   try {
-    const l = db.prepare('SELECT origem FROM calendar_links WHERE event_id = ?').get(eventId);
+    // LIMIT 1: desde o #251 um evento multi-dia tem uma linha por dia, e
+    // todas carregam a MESMA origem — o evento nasceu num lado só.
+    const l = db.prepare('SELECT origem FROM calendar_links WHERE event_id = ? LIMIT 1').get(eventId);
     return l ? l.origem : null;
   } catch (_) { return null; }
 }
 
-function _desvincular(db, eventId) {
-  try { db.prepare('DELETE FROM calendar_links WHERE event_id = ?').run(eventId); }
+function _desvincular(db, rideId) {
+  try { db.prepare('DELETE FROM calendar_links WHERE ride_id = ?').run(rideId); }
   catch (_) { /* idem */ }
 }
 
@@ -162,6 +181,21 @@ function _desvincular(db, eventId) {
 function enfileirar(db, { rideId, op, ride }) {
   if (!habilitado(db)) return { enfileirado: false, motivo: 'desligado' };
   if (!rideId) return { enfileirado: false, motivo: 'sem id' };
+
+  /* ⚠️ Passeio que nasceu de evento de dia inteiro MULTI-DIA é somente
+     leitura em direção ao Google (#251), e o ponto de recusa é aqui porque
+     `enfileirar` é a única porta de entrada da ida — rota de passeio, resync e
+     resolução de conflito do inbox passam todos por ela.
+
+     Um evento tem UM título e UM intervalo. Os oito dias do "Rapha 500"
+     viraram oito passeios, e escrever qualquer um deles de volta diria ao
+     Google "este evento é de 26/12 das 00:00" — o evento de oito dias
+     colapsaria num dia, apagando o que o usuário montou no calendário dele.
+     Um `delete` é pior ainda: apagaria o evento inteiro porque um dos oito
+     dias saiu daqui. */
+  if (_ehDeSpan(db, rideId)) {
+    return { enfileirado: false, motivo: 'passeio de evento multi-dia (#251)' };
+  }
 
   // Passado e passeio malformado: a MESMA regra do resync, por isso mora em
   // calendar-event.deveSincronizar e não aqui.
@@ -234,7 +268,9 @@ async function _passada(db, log, deps = {}) {
         await cal.deleteEvent(item.event_id);
         // O evento não existe mais: o vínculo tem de sair junto, senão um
         // passeio novo que caísse no mesmo id herdaria um marcador velho.
-        _desvincular(db, item.event_id);
+        // Por `ride_id` desde o #251 — por evento levaria embora os vínculos
+        // dos outros dias de um evento multi-dia.
+        _desvincular(db, item.ride_id);
       } else {
         // ⚠️ O id do EVENTO vem da fila, não do sha1: passeio importado do
         // Google tem evento com id do Google (ver `eventIdDe`).

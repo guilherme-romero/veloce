@@ -144,19 +144,35 @@ CREATE TABLE IF NOT EXISTS calendar_sync_meta (
 -- PROJECAO do evento em campos de passeio, nunca sobre o JSON cru -- o
 -- Google normaliza `dateTime` para a forma com offset e o texto cru nunca
 -- bateria com o que enviamos.
+--
+-- ⚠️ A CHAVE E' `ride_id`, e nao `event_id` (#251). UM passeio tem UM evento
+-- -- esse e' o invariante que protege a ida, e o que impedia um "Duplicar" na
+-- interface do Google (que COPIA o extendedProperties, marca de origem
+-- inclusive) de criar um segundo vinculo para o mesmo passeio e fazer
+-- `eventIdDe` escrever num evento arbitrario dos dois. Ele continua travado,
+-- agora pela propria PK.
+--
+-- O que DEIXOU de ser unico e' o `event_id`: um evento de dia inteiro que
+-- cruza varios dias vira UM PASSEIO POR DIA, e os N compartilham o evento.
+-- Dai `dia` e `span_dias`:
+--   `dia`       -- qual dia do intervalo este passeio representa. E' MEMORIA,
+--                  nao conveniencia: sem ele, apagar o dia 3 no Veloce faria o
+--                  pull seguinte ver "dia do intervalo sem passeio" e
+--                  RESSUSCITAR o que o usuario apagou.
+--   `span_dias` -- quantos dias o evento cobre (1 = evento normal). Acima de 1,
+--                  a ida e' SOMENTE LEITURA para esse passeio: um evento tem um
+--                  titulo e um intervalo, e escrever um dos dias de volta
+--                  colapsaria o evento de 8 dias num dia so'.
 CREATE TABLE IF NOT EXISTS calendar_links (
-  event_id   TEXT PRIMARY KEY,
-  ride_id    TEXT NOT NULL,
+  ride_id    TEXT PRIMARY KEY,
+  event_id   TEXT NOT NULL,
   origem     TEXT NOT NULL,       -- 'veloce' | 'google'
   marcador   TEXT,
+  dia        TEXT,
+  span_dias  INTEGER,
   updated_at TEXT
 );
--- UNIQUE, e nao um indice comum: UM passeio tem UM evento. Sem isto, um
--- "Duplicar" na interface do Google -- que COPIA o extendedProperties, marca
--- de origem inclusive -- criaria um segundo vinculo para o mesmo `ride_id`, e
--- `eventIdDe` (LIMIT 1 sem ORDER) passaria a escrever num evento arbitrario
--- dos dois.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_calendar_links_ride ON calendar_links(ride_id);
+CREATE INDEX IF NOT EXISTS idx_calendar_links_event ON calendar_links(event_id);
 
 -- Tipos de componente custom do usuário (opção "Outro (novo)"), reutilizáveis
 -- entre bikes; editar o nome corrige em todos os componentes que referenciam.
