@@ -158,11 +158,21 @@ test('bindTrainingStatus: status em string passa direto, sem code', () => {
 
 test('paridade: rota e scheduler escrevem linhas IDÊNTICAS', async () => {
   const db = h.app.db;
+  /* ⚠️ `imported_at` SAI da comparação, e não é conveniência: era o flake da
+     #235, que reprovava este teste ~1 em 3 e levou PR alheia com ele. O
+     schema o define como `DEFAULT CURRENT_TIMESTAMP`, que no SQLite tem
+     resolução de SEGUNDO — quando um segundo virava entre a escrita do
+     scheduler e a da rota, o deep-equal falhava em
+     `"...14:45:07" vs "...14:45:08"`, nada a ver com a lógica que este teste
+     existe para proteger. Ele é carimbo de ingestão, não dado do domínio: a
+     paridade que importa é a dos campos que vêm da Garmin. Não o traga de
+     volta "para comparar tudo". */
+  const semCarimbo = (linhas) => linhas.map(({ imported_at, ...resto }) => resto);
   const SNAP = () => ({
-    status: db.prepare('SELECT * FROM garmin_training_status ORDER BY data').all(),
-    prs:    db.prepare('SELECT * FROM garmin_personal_records ORDER BY id').all(),
-    scores: db.prepare('SELECT * FROM garmin_fitness_scores ORDER BY data').all(),
-    readiness: db.prepare('SELECT * FROM garmin_training_readiness ORDER BY data').all(),
+    status: semCarimbo(db.prepare('SELECT * FROM garmin_training_status ORDER BY data').all()),
+    prs:    semCarimbo(db.prepare('SELECT * FROM garmin_personal_records ORDER BY id').all()),
+    scores: semCarimbo(db.prepare('SELECT * FROM garmin_fitness_scores ORDER BY data').all()),
+    readiness: semCarimbo(db.prepare('SELECT * FROM garmin_training_readiness ORDER BY data').all()),
   });
   const ITEM_READINESS = {
     data: '2026-11-28', score: 72, level: 'HIGH', feedbackShort: 'READY_NOW',
@@ -190,6 +200,18 @@ test('paridade: rota e scheduler escrevem linhas IDÊNTICAS', async () => {
   });
   assert.equal(res.statusCode, 200);
   const viaRota = SNAP();
+
+  // Guarda do flake da #235: se alguém trouxer `imported_at` de volta para a
+  // comparação, é AQUI que fica claro, em vez de o teste voltar a reprovar 1
+  // em 3 por causa do segundo que virou.
+  for (const [tabela, linhas] of Object.entries(viaRota)) {
+    for (const linha of linhas) {
+      assert.ok(!('imported_at' in linha),
+        `${tabela}: o carimbo de ingestão não entra na paridade (#235)`);
+    }
+  }
+  assert.ok(db.prepare('SELECT imported_at FROM garmin_training_status').get().imported_at,
+    'e o carimbo continua sendo gravado no banco — só não é comparado');
 
   assert.deepEqual(viaRota.status, viaScheduler.status);
   assert.deepEqual(viaRota.prs, viaScheduler.prs);

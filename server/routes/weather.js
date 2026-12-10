@@ -108,6 +108,55 @@ const STALE_MAX_AR_MS = 6 * 60 * 60 * 1000;
    trata o timeout igual a um 503. */
 const FETCH_TIMEOUT_MS = 10 * 1000;
 
+/* Teto do CORPO (#236). O `AbortSignal.timeout` acima limita o TEMPO, não o
+   tamanho: um upstream com defeito (ou comprometido) poderia devolver um corpo
+   enorme e o `JSON.parse` aconteceria inteiro, em memória, no event loop,
+   antes de qualquer validação nossa.
+
+   ⚠️ O caminho que a #236 propunha — conferir `content-length` — NÃO
+   funcionaria aqui: medido em 10/12/2026, os dois hosts do Open-Meteo
+   respondem `Transfer-Encoding: chunked` e **não mandam `content-length`**.
+   A única checagem que de fato dispara é contar os bytes ao LER.
+
+   2 MB com ~85× de folga sobre o pior caso real, medido no mesmo dia:
+   23 KB o `/forecast` de 16 dias com o bloco `hourly` (o maior que pedimos) e
+   3,6 KB o `air-quality` de 5 dias. Folga larga de propósito — isto é teto de
+   sanidade contra corpo absurdo, não controle de tamanho esperado. */
+const BODY_MAX_BYTES = 2 * 1024 * 1024;
+
+/* Lê o corpo contando bytes e desiste acima do teto, em vez de `resp.json()`.
+   Cancelar o reader fecha o socket: o resto do corpo nem chega. */
+async function _jsonComTeto(resp) {
+  if (!resp.body) throw new Error('open-meteo respondeu sem corpo');
+  const reader = resp.body.getReader();
+  const pedacos = [];
+  let bytes = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > BODY_MAX_BYTES) {
+      await reader.cancel();
+      throw new Error(`corpo do open-meteo passou de ${BODY_MAX_BYTES} bytes`);
+    }
+    pedacos.push(value);
+  }
+  return JSON.parse(Buffer.concat(pedacos).toString('utf8'));
+}
+
+/* Rate limit das TRÊS rotas de clima (#237). Não é o limite global por
+   esquecimento: é opt-in explícito, igual ao das vizinhas caras, e o número é
+   o mesmo de `push.js` porque o perfil é o mesmo — uma chamada por ação do
+   usuário (abrir Passeios, abrir o modal de uma rota), nunca em rajada.
+
+   O cache em módulo de 1 h faz o upstream ser tocado no máximo uma vez por
+   hora por ponto, então o custo de abuso recai sobre NÓS, não sobre o
+   Open-Meteo: CPU de servir JSON e, na `/air-quality`, a agregação por dia,
+   que roda a cada request. `/point` é a mais abusável das três, porque
+   lat/lon vêm do cliente e cada par novo é uma entrada de cache e uma ida ao
+   upstream. */
+const LIMITE_CLIMA = { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } };
+
 /* Lança só quando NÃO há nada utilizável — o caller decide o status. Evita o
    antipadrão de escrever no reply dentro de um helper (BUG-011).
    @param {number} [opts.staleMaxMs] — teto do stale-if-error desta chamada.
@@ -135,7 +184,7 @@ async function fetchOpenMeteo(url, { staleMaxMs = STALE_MAX_MS } = {}) {
       err.upstreamStatus = resp.status;
       throw err;
     }
-    data = await resp.json();
+    data = await _jsonComTeto(resp);
   } catch (e) {
     // Falha de transporte (DNS, TCP, timeout) é tão "upstream fora" quanto um
     // 5xx, e antes desta mudança escapava sem passar pelo fallback.
@@ -198,7 +247,7 @@ async function routes(fastify) {
   fastify.addHook('preHandler', requireAuth);
 
   // ── GET /api/weather/forecast — São Paulo (Passeios) ──────────────────
-  fastify.get('/api/weather/forecast', async (req, reply) => {
+  fastify.get('/api/weather/forecast', LIMITE_CLIMA, async (req, reply) => {
     try {
       const { data, ...meta } = await fetchOpenMeteo(buildUrl({ lat: SP_LAT, lon: SP_LON }));
       return comIdade(data.daily, meta);
@@ -216,7 +265,7 @@ async function routes(fastify) {
      O path PRECISA começar com `/api/weather/`: é o prefixo ao qual
      service-worker.js restringe o fallback ao DATA_CACHE em 5xx, e assim o ar
      herda a terceira camada de resiliência de graça. */
-  fastify.get('/api/weather/air-quality', async (req, reply) => {
+  fastify.get('/api/weather/air-quality', LIMITE_CLIMA, async (req, reply) => {
     try {
       const { data, ...meta } = await fetchOpenMeteo(
         buildAirUrl({ lat: SP_LAT, lon: SP_LON }),
@@ -231,7 +280,7 @@ async function routes(fastify) {
 
   // ── GET /api/weather/point — coordenadas dinâmicas (Rotas GPX) ────────
   // Query: lat=, lon=, date=YYYY-MM-DD (opcional, retorna o dia específico)
-  fastify.get('/api/weather/point', async (req, reply) => {
+  fastify.get('/api/weather/point', LIMITE_CLIMA, async (req, reply) => {
     let lat = parseFloat(req.query?.lat);
     let lon = parseFloat(req.query?.lon);
     if (!isFinite(lat) || !isFinite(lon)) {
