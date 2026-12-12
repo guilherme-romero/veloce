@@ -115,6 +115,11 @@ const migrations = [
      fora no fim dela. Sem o acumulado, a fatia 2 seria decidida por palpite. */
   'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_cancelados INTEGER',
   'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_cancelados_total INTEGER',
+  /* #181/#198 — a chave publica com que cada subscription foi assinada.
+     Sem ela, trocar o par VAPID deixava a subscription orfa e o envio
+     falhava com 403 do servico de push, sem nada que dissesse por que.
+     NULL nas linhas antigas e deliberado: valem como validas. */
+  'ALTER TABLE push_subscriptions ADD COLUMN vapid_key TEXT',
 ];
 for (const sql of migrations) {
   try { db.exec(sql); }

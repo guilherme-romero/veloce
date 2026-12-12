@@ -55,6 +55,9 @@ test('POST /api/push/subscribe: válido → 201 e persiste', async () => {
   const row = h.app.db.prepare('SELECT * FROM push_subscriptions WHERE endpoint = ?').get(SUB.endpoint);
   assert.equal(row.p256dh, 'p256dh-key');
   assert.equal(row.auth, 'auth-key');
+  // #181/#198: a chave pública vigente fica carimbada na linha. É o que permite
+  // ao envio distinguir subscription válida de órfã depois de uma troca de par.
+  assert.equal(row.vapid_key, 'test-public-key');
 });
 
 test('POST /api/push/subscribe: re-subscribe atualiza (upsert, sem duplicar)', async () => {

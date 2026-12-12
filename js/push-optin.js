@@ -26,6 +26,33 @@
     return out;
   }
 
+  /* A subscription do navegador guarda a chave com que foi assinada em
+     `options.applicationServerKey` (ArrayBuffer). Comparar com a chave atual
+     do servidor é o que detecta subscription ORFA — emitida contra um par
+     VAPID que já não existe aqui (#181/#198). O push para de chegar em
+     silêncio nesse estado: o serviço de push recusa o envio, e o device
+     continua se achando "ligado". */
+  function _mesmaChave(sub, keyBase64) {
+    const atual = sub && sub.options && sub.options.applicationServerKey;
+    if (!atual || !keyBase64) return false;   // sem como comparar => trata como divergente
+    const esperada = urlBase64ToUint8Array(keyBase64);
+    const tem = new Uint8Array(atual);
+    if (tem.length !== esperada.length) return false;
+    for (let i = 0; i < tem.length; i++) if (tem[i] !== esperada[i]) return false;
+    return true;
+  }
+
+  // Chave pública do servidor. 503 = push não configurado lá.
+  async function _chaveDoServidor() {
+    try {
+      const r = await window.Api.get('/push/vapid-public-key');
+      return (r && r.key) || null;
+    } catch (e) {
+      if (e.status === 503) return null;
+      throw e;
+    }
+  }
+
   function isStandalone() {
     return window.matchMedia?.('(display-mode: standalone)').matches ||
            window.navigator.standalone === true;
@@ -84,19 +111,19 @@
     if (perm === 'denied') return 'blocked';
     if (perm !== 'granted') return 'off';
 
-    // Chave pública do servidor (503 = VAPID não configurado lá).
-    let key;
-    try {
-      key = (await window.Api.get('/push/vapid-public-key')).key;
-    } catch (e) {
-      if (e.status === 503) return 'no-server';
-      throw e;
-    }
+    const key = await _chaveDoServidor();
     if (!key) return 'no-server';
 
     const reg = await navigator.serviceWorker.ready;
-    // Reusa a subscription existente se já houver (evita trocar à toa).
+    // Reusa a subscription existente (evita trocar à toa) — SALVO se ela foi
+    // assinada com outra chave pública. Era justamente este ramo que mantinha
+    // viva uma subscription órfã depois de trocar o par VAPID: nada falhava
+    // aqui, e o push só não chegava mais (#181/#198).
     let sub = await reg.pushManager.getSubscription();
+    if (sub && !_mesmaChave(sub, key)) {
+      try { await sub.unsubscribe(); } catch (_) {}
+      sub = null;
+    }
     if (!sub) {
       sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
@@ -136,5 +163,49 @@
     return 'off';
   }
 
-  window.PushOptin = { isSupported, unsupportedReason, currentState, enable, disable };
+  /**
+   * Reconcilia a subscription deste device com a chave VAPID atual do
+   * servidor. Chamar de onde a UI já lê o estado do toggle.
+   *
+   * É o conserto automático da #181/#198: trocar o par VAPID (recriação da
+   * LXC, perda do .env) deixava toda subscription órfã, e o push parava SEM
+   * SINAL — nem erro no app, nem toggle desligado. Aqui o device se reassina
+   * sozinho na próxima abertura.
+   *
+   * Não precisa de user-gesture: `subscribe()` só exige o gesto para PEDIR
+   * permissão, e aqui a permissão já foi concedida (estado 'on').
+   *
+   * @returns {Promise<'reassinado'|'ok'|'off'|'sem-chave'|'falhou'>}
+   */
+  async function reconcile() {
+    if (await currentState() !== 'on') return 'off';
+    try {
+      const key = await _chaveDoServidor();
+      if (!key) return 'sem-chave';
+
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (!sub) return 'off';
+      if (_mesmaChave(sub, key)) return 'ok';
+
+      await sub.unsubscribe();
+      const novo = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(key),
+      });
+      const json = novo.toJSON();
+      await window.Api.post('/push/subscribe', {
+        endpoint: novo.endpoint,
+        keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+      });
+      return 'reassinado';
+    } catch (_) {
+      // Silencioso de propósito: isto roda no render de uma tela, não num
+      // clique. Se falhar, o estado continua o de antes e a próxima abertura
+      // tenta de novo — barulho aqui seria pior que a falha.
+      return 'falhou';
+    }
+  }
+
+  window.PushOptin = { isSupported, unsupportedReason, currentState, enable, disable, reconcile };
 })();
