@@ -85,3 +85,47 @@ test('POST /api/backup/snapshot: gera snapshot com prefixo veloce-data- e lista'
   const list = await h.app.inject({ method: 'GET', url: '/api/backup/list', headers: { cookie } });
   assert.ok(list.json().items.some(i => i.name === body.file), 'snapshot aparece na listagem');
 });
+
+/* ── O restart depois do restore (v2.12.55) ──────────────────────────── */
+
+/* ESTÁTICO de propósito: `scheduleRestart` termina em `process.exit(1)`, e um
+ * teste que o execute de verdade mata o processo do runner. O que se guarda
+ * aqui é a FORMA da função, no molde de `tests/duracao-curta.test.js`.
+ *
+ * Por que isto importa: até a v2.12.54 a função fazia
+ * `spawn('sudo', ['-n', 'systemctl', 'restart', 'veloce-api'])`, e o
+ * `NoNewPrivileges=yes` do hardening (#243 A4) passou a impedir o sudo de
+ * elevar — medido na LXC. A falha era MUDA: o binário existe, então o evento
+ * `error` do spawn nunca disparava; o sudo só saía com código ≠ 0, num
+ * processo destacado com `stdio: 'ignore'`. O restore respondia 200, o banco
+ * ia trocado para o disco e o serviço seguia com o handle do banco ANTIGO.
+ */
+const fsReal = require('node:fs');
+const pathReal = require('node:path');
+
+function corpoDoScheduleRestart() {
+  const src = fsReal.readFileSync(
+    pathReal.join(__dirname, '..', 'server', 'routes', 'backup.js'), 'utf8');
+  const i = src.indexOf('function scheduleRestart');
+  assert.notEqual(i, -1, 'a função scheduleRestart tem de existir');
+  // Até o fecho da função no nível zero de indentação.
+  const fim = src.indexOf('\n}', i);
+  return src.slice(i, fim + 2).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+}
+
+test('scheduleRestart sai com código 1 e NÃO chama sudo', () => {
+  const corpo = corpoDoScheduleRestart();
+  assert.match(corpo, /process\.exit\(1\)/,
+    'o restart agora é o Restart=on-failure do unit, disparado por saída ≠ 0');
+  assert.ok(!/sudo/.test(corpo),
+    'sudo sob NoNewPrivileges falha CALADO — ver o comentário da função');
+  assert.ok(!/spawn\s*\(/.test(corpo),
+    'nenhum subprocesso: reiniciar o próprio serviço é trabalho do systemd');
+});
+
+test('scheduleRestart ainda espera antes de sair — a resposta HTTP primeiro', () => {
+  const corpo = corpoDoScheduleRestart();
+  assert.match(corpo, /setTimeout\(/, 'sem o atraso, o cliente perde a resposta do restore');
+  assert.match(corpo, /log\s*&&\s*log\.(warn|info|error)/,
+    'o journal tem de dizer POR QUE o serviço saiu — "morreu sem explicação" é pior que o bug');
+});

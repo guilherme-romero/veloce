@@ -22,6 +22,7 @@
    Uso (de dentro de server/):
      node scripts/vapid-export.js
 ═══════════════════════════════════════════════════════════════════════ */
+require('./_env');   // fixa o .env pelo caminho do arquivo, nao pelo CWD (BUG-097)
 const config = require('../config');
 
 const faltando = ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY'].filter(k => !config[k]);

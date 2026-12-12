@@ -10,6 +10,7 @@
    Uso:
      node scripts/vapid-setup.js
 ═══════════════════════════════════════════════════════════════════════ */
+require('./_env');   // fixa o .env pelo caminho do arquivo, nao pelo CWD (BUG-097)
 const webpush = require('web-push');
 const config = require('../config');
 

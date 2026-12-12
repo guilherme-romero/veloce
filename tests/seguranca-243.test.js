@@ -224,6 +224,37 @@ function diretivas(arquivo) {
     .filter(l => l && !l.startsWith('#'));
 }
 
+/* O par que o restore depende: `NoNewPrivileges` impede o serviço de usar
+ * `sudo`, e é por isso que `scheduleRestart` (server/routes/backup.js) sai com
+ * código 1 em vez de chamar `systemctl restart`. Sem `Restart=on-failure` no
+ * unit, essa saída deixaria o serviço MORTO depois de um restore — o conserto
+ * de um bug trocado por outro, pior. Os dois são um par desde a v2.12.55.
+ */
+test('A4: veloce-api.service tem Restart=on-failure — o restore depende dele', () => {
+  const linhas = diretivas('server/veloce-api.service');
+  assert.ok(linhas.includes('Restart=on-failure'),
+    'sem isto, o exit(1) do restore deixa o serviço parado');
+  assert.ok(linhas.some(l => /^RestartSec=/.test(l)), 'RestartSec tem de estar explícito');
+  assert.ok(linhas.includes('NoNewPrivileges=yes'),
+    'o outro lado do par: é ele que impede o caminho antigo (sudo) de voltar');
+});
+
+test('A4: nenhuma rota chama `sudo` — NoNewPrivileges tornaria a chamada muda', () => {
+  /* Era o defeito real: `spawn('sudo', ...)` não dispara o evento `error`
+   * (o binário existe), apenas sai com código ≠ 0. Num processo destacado com
+   * `stdio: 'ignore'`, isso é falha TOTALMENTE silenciosa. */
+  // Comentário fora ANTES de procurar: o próprio backup.js documenta a
+  // chamada antiga no comentário de `scheduleRestart`, e é essa explicação
+  // que impede o bug de voltar — ela não pode reprovar o teste.
+  const semComentario = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const dir = path.join(__dirname, '..', 'server', 'routes');
+  for (const arquivo of fs.readdirSync(dir).filter(n => n.endsWith('.js'))) {
+    const src = semComentario(fs.readFileSync(path.join(dir, arquivo), 'utf8'));
+    assert.ok(!/spawn\(\s*['"`]sudo['"`]/.test(src),
+      `server/routes/${arquivo} chama sudo — o unit tem NoNewPrivileges e a chamada falha calada`);
+  }
+});
+
 for (const unit of UNITS) {
   test(`A4: ${unit} carrega o bloco de hardening`, () => {
     const linhas = diretivas(unit);
