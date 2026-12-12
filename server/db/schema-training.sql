@@ -554,10 +554,17 @@ CREATE TABLE IF NOT EXISTS monthly_report_analysis_cache (
 -- p256dh/auth são as chaves públicas da subscription que o web-push usa pra
 -- cifrar o payload. Auto-limpeza: subscription expirada (410/404 no envio) é
 -- removida pelo service.
+-- `vapid_key` (#181/#198) e a chave PUBLICA com que esta subscription foi
+-- assinada. Uma subscription so vale contra o par VAPID que a emitiu: se o
+-- par do servidor muda, ela fica ORFA e o envio e' recusado pelo servico de
+-- push. Guardar a chave aqui e o que permite o envio PULAR a orfa e contar,
+-- em vez de produzir um 403 sem explicacao. NULL = linha anterior a esta
+-- versao: tratada como valida, porque nao ha como saber.
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   endpoint   TEXT PRIMARY KEY,
   p256dh     TEXT NOT NULL,
   auth       TEXT NOT NULL,
+  vapid_key  TEXT,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 

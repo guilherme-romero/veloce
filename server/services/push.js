@@ -38,21 +38,44 @@ function _toSubscription(row) {
  * @param {import('better-sqlite3').Database} db
  * @param {Object} payload — objeto serializável (o SW lê no evento `push`)
  * @param {Object} [log]   — logger opcional (fastify/pino); cai no console.
- * @returns {Promise<{sent:number, removed:number, failed:number}>}
+ * @returns {Promise<{sent:number, removed:number, failed:number, orfas:number}>}
  */
 async function sendToAll(db, payload, log = console) {
   if (!isConfigured()) {
     log.info?.('[push] VAPID não configurado — envio pulado');
-    return { sent: 0, removed: 0, failed: 0 };
+    return { sent: 0, removed: 0, failed: 0, orfas: 0 };
   }
   _init();
 
-  const rows = db.prepare('SELECT endpoint, p256dh, auth FROM push_subscriptions').all();
+  // `vapid_key` só existe desde a #181/#198; banco antigo levanta aqui, e aí
+  // segue sem a coluna — a tolerância é a mesma do resto do projeto.
+  let rows;
+  try {
+    rows = db.prepare('SELECT endpoint, p256dh, auth, vapid_key FROM push_subscriptions').all();
+  } catch (_) {
+    rows = db.prepare('SELECT endpoint, p256dh, auth FROM push_subscriptions').all();
+  }
   const del = db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?');
   const body = JSON.stringify(payload);
-  let sent = 0, removed = 0, failed = 0;
+  let sent = 0, removed = 0, failed = 0, orfas = 0;
 
   for (const row of rows) {
+    /* Subscription ÓRFÃ: assinada contra um par VAPID que já não é o nosso
+       (#181/#198). O serviço de push recusaria com 403 — um erro que não
+       explica nada e que, pior, não é 410, então a linha nem seria limpa.
+       Pular e CONTAR é o que torna o estado legível: `orfas > 0` significa
+       "o par VAPID mudou e algum device ainda não reabriu o app".
+
+       Não removemos a linha: o device se reassina sozinho no próximo
+       `PushOptin.reconcile()` e o ON CONFLICT da rota atualiza esta mesma
+       linha. Apagar aqui só adiantaria o esquecimento.
+
+       `vapid_key` NULL = linha anterior à migração: vale como válida, porque
+       não há como saber contra qual chave ela foi emitida. */
+    if (row.vapid_key && row.vapid_key !== config.VAPID_PUBLIC_KEY) {
+      orfas++;
+      continue;
+    }
     try {
       await webpush.sendNotification(_toSubscription(row), body);
       sent++;
@@ -70,8 +93,13 @@ async function sendToAll(db, payload, log = console) {
     }
   }
 
-  log.info?.({ sent, removed, failed }, '[push] envio concluído');
-  return { sent, removed, failed };
+  if (orfas) {
+    (log.warn || log.log).call(log,
+      `[push] ${orfas} subscription(s) órfã(s) — assinadas com outra chave VAPID; ` +
+      'o device se reassina ao abrir o Perfil/Configurações (#181)');
+  }
+  log.info?.({ sent, removed, failed, orfas }, '[push] envio concluído');
+  return { sent, removed, failed, orfas };
 }
 
 module.exports = { isConfigured, sendToAll };

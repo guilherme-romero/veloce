@@ -45,10 +45,14 @@ async function routes(fastify) {
     if (url.protocol !== 'https:') {
       return reply.code(400).send({ error: 'endpoint deve ser https' });
     }
+    // Carimba a chave pública vigente (#181/#198): é ela que diz, no envio, se
+    // esta subscription ainda vale. O re-subscribe do device depois de uma
+    // troca de par cai aqui pelo mesmo ON CONFLICT e atualiza o carimbo.
     fastify.db.prepare(`
-      INSERT INTO push_subscriptions (endpoint, p256dh, auth) VALUES (?, ?, ?)
-      ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth
-    `).run(sub.endpoint, keys.p256dh, keys.auth);
+      INSERT INTO push_subscriptions (endpoint, p256dh, auth, vapid_key) VALUES (?, ?, ?, ?)
+      ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth,
+                                          vapid_key = excluded.vapid_key
+    `).run(sub.endpoint, keys.p256dh, keys.auth, config.VAPID_PUBLIC_KEY || null);
     return reply.code(201).send({ ok: true });
   });
 

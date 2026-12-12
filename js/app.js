@@ -284,6 +284,11 @@ async function wirePushToggle(modal) {
     note.textContent = NOTES[st] || NOTES.off;
   };
   applyState(await PushOptin.currentState());
+  // Conserto automático da subscription órfã (#181/#198): se o par VAPID do
+  // servidor mudou, a subscription deste device foi assinada contra uma chave
+  // que já não existe e o push parou SEM SINAL. Fire-and-forget de propósito —
+  // não atrasa a abertura do modal, e falhar aqui não é erro de usuário.
+  PushOptin.reconcile();
 
   cb.addEventListener('change', async () => {
     cb.disabled = true;
