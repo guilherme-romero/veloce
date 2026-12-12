@@ -927,7 +927,14 @@ function status(db) {
     /* #248 fatia 2: `excluidos` é a última passada, `excluidosTotal` acumula
        (é registro de dado de treino destruído), e `quarentena` é o último
        teto estourado — não-nulo significa que há exclusão PENDENTE, recusada,
-       e que o cursor não avança até alguém liberar. */
+       e que o cursor não avança até alguém liberar.
+
+       ⚠️ Ao contrário do `canceladosTotal` logo acima, o `excluidosTotal` é
+       EXATO: a exclusão só ocorre quando a lápide encontra VÍNCULO, e ela
+       apaga o vínculo junto com o passeio — então a mesma lápide reentregue
+       pelo full sync da semana seguinte não encontra nada e não conta nada.
+       Medido em produção: uma exclusão real deixou `excluidosTotal = 1`
+       enquanto o `canceladosTotal` foi de 2 a 4 com a MESMA lápide. */
     excluidos: null, excluidosTotal: null, quarentena: null,
     // ⚠️ CONTRATO XSS: `erro` sai CRU, e quem renderizar DEVE escapar — é a
     // mesma via indireta do `ultimoErro` do outbox (corpo de erro do Google
