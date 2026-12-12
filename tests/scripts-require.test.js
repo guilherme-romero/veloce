@@ -39,3 +39,27 @@ for (const arquivo of fs.readdirSync(DIR).filter(n => n.endsWith('.js'))) {
     }
   });
 }
+
+/* ── O unit que roda o snapshot precisa do CWD certo ────────────────── */
+
+/* Segunda metade do BUG-097. Consertar o `require` do snapshot.js revelou o
+ * erro seguinte: `config.js` carrega o `.env` com `dotenv.config()` SEM path,
+ * ou seja, relativo ao CWD. O unit rodava com a raiz do repo como
+ * WorkingDirectory, então procurava <repo>/.env — o arquivo é server/.env —,
+ * não achava ADMIN_USER/ADMIN_PASS_HASH/JWT_SECRET e saía com exit 1.
+ *
+ * Por que não consertar no config.js: `path.resolve(__dirname, '.env')` seria
+ * mais robusto, mas passaria a carregar o server/.env de DESENVOLVIMENTO
+ * durante a suíte (que roda da raiz e hoje não lê .env nenhum). Trocar
+ * isolamento de teste por conveniência de script é mau negócio; a convenção
+ * "rodar de dentro de server/" já está na doc e no veloce-api.service.
+ */
+test('veloce-backup.service roda o snapshot com CWD em server/', () => {
+  const unit = fs.readFileSync(
+    path.join(__dirname, '..', 'server', 'scripts', 'veloce-backup.service'), 'utf8');
+  const linha = unit.split('\n').map(l => l.trim())
+    .find(l => l.startsWith('WorkingDirectory='));
+  assert.ok(linha, 'o unit precisa declarar WorkingDirectory');
+  assert.match(linha, /\/server$/,
+    `${linha} — o snapshot.js requer ../config, que lê o .env relativo ao CWD`);
+});
