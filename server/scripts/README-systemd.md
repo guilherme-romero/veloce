@@ -1,4 +1,52 @@
-# Backup automático — instalação systemd
+# Units systemd — instalação
+
+## O serviço da API (`veloce-api.service`)
+
+Este é o unit que roda o backend. Ele vive em `server/veloce-api.service` (não
+em `scripts/`), e **mudar o arquivo no repo não muda nada em produção**: o
+systemd lê a cópia em `/etc/systemd/system/`. Depois de um `git pull` que
+toque o unit:
+
+```bash
+sudo cp server/veloce-api.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl restart veloce-api
+systemctl status veloce-api --no-pager -n 5
+```
+
+### Hardening (#243 A4) — e as quatro diretivas que NÃO entram
+
+Desde a #243 A4 os três units (`veloce-api`, `veloce-demo`,
+`veloce-backup`) carregam o mesmo bloco de isolamento: `ProtectSystem=strict`,
+`ProtectHome=read-only` + `ReadWritePaths=.../data`, `PrivateTmp`,
+`NoNewPrivileges`, `CapabilityBoundingSet=` vazio e **`UMask=0077`**.
+
+Duas armadilhas, nessa ordem de importância:
+
+1. **`ProtectHome` tem de ser `read-only`, nunca `yes`.** A aplicação mora em
+   `/home/prod/env/prod/treino_bike`; com `yes` o systemd esconde o próprio
+   `index.js` e o serviço não sobe.
+2. **Quatro diretivas do hardening "padrão" quebram este serviço** e estão
+   fora de propósito — `RestrictNamespaces` (sandbox do Chromium do
+   Playwright, que gera o PDF do Relatório), `MemoryDenyWriteExecute` (JIT do
+   V8), `PrivateDevices` e `RestrictSUIDSGID` (`/dev/shm` e o sandbox, de
+   novo). O `systemd-analyze security` vai reclamar da ausência delas; o score
+   não é a meta. Não acrescentar.
+
+Conferir o efeito, e usar isto como linha de base antes de qualquer mudança
+futura no bloco:
+
+```bash
+systemd-analyze security veloce-api.service | tail -3
+```
+
+Depois do hardening, o teste que importa não é o score: é **gerar um PDF em
+Relatório** (prova que o Chromium ainda sobe), **rodar um sync do Garmin**
+(prova o `spawn` do Python e a escrita em `data/garmin_cache`) e conferir que
+um arquivo novo em `data/` nasce **600**, não 644 — que é o que o `UMask`
+compra.
+
+## Backup automático — instalação
 
 Os arquivos `.service` e `.timer` desta pasta precisam ser instalados em
 `/etc/systemd/system/` para que o snapshot semanal funcione.

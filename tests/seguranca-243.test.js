@@ -179,3 +179,67 @@ test('A5: as duas rotas de IA agora têm teto', async () => {
     assert.equal(codigos[10], 429, `${url}: a 11a tem de ser 429, veio ${codigos[10]}`);
   }
 });
+
+/* ── A4: hardening dos units systemd ────────────────────────────────── */
+
+/* Estático: lê os .service do repo. Não valida que a cópia em
+ * /etc/systemd/system/ está em dia (isso é passo de deploy, ver
+ * server/scripts/README-systemd.md) — valida que o arquivo versionado não
+ * regride, que é a parte que o CI alcança.
+ *
+ * ⚠️ As linhas de COMENTÁRIO são descartadas antes de qualquer checagem: o
+ * bloco documenta por escrito as quatro diretivas que ficaram de fora, então
+ * procurar o nome delas no texto cru casaria com a própria explicação.
+ */
+const UNITS = [
+  'server/veloce-api.service',
+  'server/veloce-demo.service',
+  'server/scripts/veloce-backup.service',
+];
+
+const OBRIGATORIAS = [
+  'NoNewPrivileges=yes',
+  'PrivateTmp=yes',
+  'ProtectSystem=strict',
+  'ProtectHome=read-only',
+  'ReadWritePaths=/home/prod/env/prod/treino_bike/data',
+  'CapabilityBoundingSet=',
+  'UMask=0077',
+];
+
+// Quebram este serviço especificamente: sandbox do Chromium (Playwright, o PDF
+// do Relatório) e JIT do V8. O `systemd-analyze security` reclama da ausência
+// delas de propósito — o score não é a meta.
+const PROIBIDAS = [
+  'RestrictNamespaces',
+  'MemoryDenyWriteExecute',
+  'PrivateDevices',
+  'RestrictSUIDSGID',
+];
+
+function diretivas(arquivo) {
+  return fs.readFileSync(path.join(__dirname, '..', arquivo), 'utf8')
+    .split('\n')
+    .map(l => l.trim())
+    .filter(l => l && !l.startsWith('#'));
+}
+
+for (const unit of UNITS) {
+  test(`A4: ${unit} carrega o bloco de hardening`, () => {
+    const linhas = diretivas(unit);
+    for (const d of OBRIGATORIAS) {
+      assert.ok(linhas.includes(d), `${unit} precisa de "${d}"`);
+    }
+    // O erro que derruba o serviço: a aplicação MORA em /home/prod/...
+    assert.ok(!linhas.includes('ProtectHome=yes'),
+      `${unit}: ProtectHome=yes esconde o próprio index.js — tem de ser read-only`);
+  });
+
+  test(`A4: ${unit} não traz as diretivas que quebram o Chromium/V8`, () => {
+    const linhas = diretivas(unit);
+    for (const d of PROIBIDAS) {
+      const achou = linhas.find(l => l.startsWith(`${d}=`));
+      assert.ok(!achou, `${unit}: "${achou}" quebra o serviço — ver #243 A4`);
+    }
+  });
+}
