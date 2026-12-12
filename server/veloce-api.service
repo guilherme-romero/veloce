@@ -12,5 +12,43 @@ RestartSec=5
 StandardOutput=journal
 StandardError=journal
 
+# ── Hardening (#243 A4) ────────────────────────────────────────────────
+# Rodava como `prod` sem isolamento nenhum: comprometer o processo alcancava
+# o $HOME do usuario inteiro, .ssh e .env incluidos.
+#
+# ProtectHome=read-only, e NAO =yes: a aplicacao MORA em
+# /home/prod/env/prod/treino_bike -- com =yes o systemd esconde o proprio
+# index.js e o servico nem sobe. O read-only deixa ler, e o ReadWritePaths
+# reabre so data/, que e o unico alvo de escrita do projeto (banco, avatares,
+# backups, token do Strava, e a sessao+cache do CLI Python em
+# data/garmin_session e data/garmin_cache -- garmin_cli.py:26-28).
+#
+# UMask=0077 e o item que mais paga: fecha na origem a classe "o arquivo
+# nasceu 644" que custou dois vazamentos (a chave da service account do
+# Google na v2.12.45 e os 8 snapshots de backup na v2.12.46), em TODOS os
+# escritores de uma vez, sem depender de cada um lembrar de passar `mode`.
+#
+# FICARAM DE FORA DE PROPOSITO, nao por esquecimento:
+#   RestrictNamespaces=      quebra o sandbox do Chromium (Playwright, o PDF
+#                            do Relatorio)
+#   MemoryDenyWriteExecute=  quebra o JIT do V8 -- o Node nao sobe
+#   PrivateDevices=          o Chromium usa /dev/shm
+#   RestrictSUIDSGID=        idem, sandbox do Chromium
+# Nao acrescentar nenhuma delas "para melhorar o score": ver o aviso na #243.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/prod/env/prod/treino_bike/data
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+
 [Install]
 WantedBy=multi-user.target

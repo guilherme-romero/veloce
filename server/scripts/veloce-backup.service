@@ -9,3 +9,40 @@ WorkingDirectory=/home/prod/env/prod/treino_bike
 ExecStart=/usr/bin/node /home/prod/env/prod/treino_bike/server/scripts/snapshot.js
 StandardOutput=journal
 StandardError=journal
+
+# ── Hardening (#243 A4) ────────────────────────────────────────────────
+# Rodava como `prod` sem isolamento nenhum: comprometer o processo alcancava
+# o $HOME do usuario inteiro, .ssh e .env incluidos.
+#
+# ProtectHome=read-only, e NAO =yes: a aplicacao MORA em
+# /home/prod/env/prod/treino_bike -- com =yes o systemd esconde o proprio
+# index.js e o servico nem sobe. O read-only deixa ler, e o ReadWritePaths
+# reabre so data/, que e o unico alvo de escrita do projeto (banco, avatares,
+# backups, token do Strava, e a sessao+cache do CLI Python em
+# data/garmin_session e data/garmin_cache -- garmin_cli.py:26-28).
+#
+# UMask=0077 e o item que mais paga: fecha na origem a classe "o arquivo
+# nasceu 644" que custou dois vazamentos (a chave da service account do
+# Google na v2.12.45 e os 8 snapshots de backup na v2.12.46), em TODOS os
+# escritores de uma vez, sem depender de cada um lembrar de passar `mode`.
+#
+# O bloco e DELIBERADAMENTE identico ao de veloce-api.service, inclusive no
+# que ficou de fora (RestrictNamespaces, MemoryDenyWriteExecute,
+# PrivateDevices, RestrictSUIDSGID -- os motivos estao la: Chromium e o JIT
+# do V8). Este script nao sobe Chromium, mas manter os tres units iguais e o
+# que impede a divergencia silenciosa: um unit endurecido e dois esquecidos
+# foi exatamente o estado que a #243 A4 encontrou.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/prod/env/prod/treino_bike/data
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
