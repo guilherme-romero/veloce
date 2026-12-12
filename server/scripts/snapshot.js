@@ -6,7 +6,11 @@
    Uso: node server/scripts/snapshot.js
 ═══════════════════════════════════════════════════════════════════════ */
 const path = require('path');
-const config = require('../../config');
+// '../config', nao '../../config': o script mora em server/scripts/ e o config
+// e server/config.js. Com dois niveis o require apontava para a RAIZ do repo,
+// onde nao existe config nenhum -- o snapshot semanal morria no boot com
+// MODULE_NOT_FOUND (BUG-097, introduzido no PR #244 junto com o DATA_DIR).
+const config = require('../config');
 const fs   = require('fs');
 const archiver = require('archiver');
 
