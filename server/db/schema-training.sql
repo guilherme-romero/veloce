@@ -75,6 +75,39 @@ CREATE TABLE IF NOT EXISTS rides (
 );
 CREATE INDEX IF NOT EXISTS idx_rides_data ON rides(data);
 
+-- Passeios excluidos por exclusao vinda do Google Calendar (#248, fatia 2 da
+-- #240). SOFT DELETE: a linha SAI de `rides` e ENTRA aqui, com retencao de 90
+-- dias antes do expurgo definitivo (services/manutencao.js).
+--
+-- Tabela separada, e nao uma coluna `excluido_em` em `rides`: sao dezenas de
+-- queries sobre `rides` no projeto, e cada uma teria de aprender a filtrar.
+-- "Esqueci o WHERE num relatorio" e um modo de falha que simplesmente nao
+-- existe nesta forma.
+--
+-- `motivo` existe para o dia em que houver outra origem de exclusao; hoje o
+-- unico valor gravado e 'google-cancelled'. As colunas espelham `rides` --
+-- quem acrescentar coluna la deve acrescentar aqui tambem, senao o dado se
+-- perde no caminho de volta.
+CREATE TABLE IF NOT EXISTS rides_excluidos (
+  id          TEXT PRIMARY KEY,
+  data        TEXT NOT NULL,
+  destino     TEXT,
+  distancia   REAL,
+  altitude    REAL,
+  duracao     TEXT,
+  hora_inicio TEXT,
+  tempo_estimado TEXT,
+  dificuldade TEXT,
+  nota        REAL,
+  notas       TEXT,
+  created_at  TEXT,
+  updated_at  TEXT,
+  excluido_em TEXT NOT NULL,
+  motivo      TEXT NOT NULL
+);
+-- O expurgo varre por data de exclusao, nao por id.
+CREATE INDEX IF NOT EXISTS idx_rides_excluidos_em ON rides_excluidos(excluido_em);
+
 -- Fila de saída para o Google Calendar (sincronização unidirecional dos
 -- passeios). É um MAPA DE ESTADO DESEJADO por passeio, não um log: `ride_id`
 -- é PRIMARY KEY e o enqueue é UPSERT, então o último estado ganha. Criar e
@@ -123,7 +156,19 @@ CREATE TABLE IF NOT EXISTS calendar_sync_meta (
   -- leria 0 quase sempre, porque uma lapide aparece num pull e nunca mais.
   -- So' contador: nenhuma decisao de codigo depende destas colunas.
   inbox_cancelados       INTEGER,   -- lapides vistas no ultimo pull
-  inbox_cancelados_total INTEGER    -- lapides vistas desde sempre
+  inbox_cancelados_total INTEGER,   -- lapides vistas desde sempre
+  -- ── A fatia 2, ja' implementada (#248) ───────────────────────────────
+  -- `cancelados` conta LAPIDE VISTA (o full sync semanal reentrega a mesma),
+  -- `excluidos` conta EXCLUSAO APLICADA -- os dois nao batem, de proposito.
+  -- O total acumula porque e' registro de dado de treino destruido: a
+  -- pergunta "quantos passeios o Google ja' apagou aqui?" se faz depois.
+  inbox_excluidos        INTEGER,   -- passeios excluidos no ultimo pull
+  inbox_excluidos_total  INTEGER,   -- passeios excluidos desde sempre
+  -- JSON do ultimo teto estourado, ou NULL. NAO-NULO significa exclusao
+  -- PENDENTE: a passada foi recusada inteira e o cursor nao avancou, entao
+  -- as lapides voltam no proximo pull. Liberar e'
+  -- POST /api/calendar/pull {"confirmarExclusoes": true}.
+  inbox_quarentena       TEXT
 );
 
 -- Vinculo evento <-> passeio, nos DOIS sentidos (fatia 1 da #240).

@@ -1,8 +1,17 @@
 /* ═══════════════════════════════════════════════════════════════════════
-   CALENDAR-INBOX — a volta: o que mudou no Google entra no Veloce (#240,
-   fatia 1). Cria passeio para evento novo e aplica edição em passeio que
-   já existe. **Não apaga nada** — exclusão bidirecional é a fatia 2, a
-   única parte desta feature que destrói dado de treino.
+   CALENDAR-INBOX — a volta: o que mudou no Google entra no Veloce (#240).
+   Cria passeio para evento novo, aplica edição em passeio que já existe e,
+   desde a #248 (fatia 2), **exclui** passeio futuro cujo evento foi apagado
+   no Google.
+
+   ── A exclusão é a única parte que destrói dado de treino ──────────────
+   Daí as três travas, nenhuma delas higiene:
+     • SOFT DELETE — a linha vai para `rides_excluidos`, com 90 dias de
+       retenção antes do expurgo (services/manutencao.js);
+     • SÓ PASSEIO FUTURO — passado é histórico de planejamento;
+     • TETO POR CAUSA — ver TETO_GRUPOS_EXCLUSAO. Estourar o teto põe a
+       passada em QUARENTENA: nada é excluído e o cursor não avança, então as
+       lápides voltam na passada seguinte em vez de se perderem.
 
    ── Por que NÃO é uma fila, ao contrário do outbox ─────────────────────
    O `calendar-outbox` é fila porque existe um TERCEIRO para quem retentar:
@@ -87,6 +96,29 @@ const IMPORT_DISTANCIA = 0;
 const IMPORT_ALTITUDE = 0;
 const IMPORT_DIFICULDADE = 'media';
 
+/* ── Tetos da exclusão vinda do Google (#248, fatia 2) ──────────────────
+   Esta é a única parte da feature que destrói dado de treino, então o teto
+   não é higiene: é o que impede um acidente no Google (um "limpar
+   calendário", uma conta comprometida) de varrer a agenda inteira numa
+   passada.
+
+   ⚠️ O TETO É POR CAUSA, não por lápide, e essa é a decisão central. Uma
+   exclusão legítima produz N lápides de uma vez:
+
+     editar o mestre de uma recorrência   → N instâncias canceladas
+     encurtar um evento multi-dia (#251)  → um passeio por dia que saiu
+
+   Um teto por passada dispararia em cima das duas, e aí o passeio ficaria
+   divergente do Google até alguém intervir — trocando "apaga demais" por
+   "não apaga nada", que não é melhor. Agrupar por `recurringEventId` (ou,
+   na falta dele, pelo `event_id`) faz cada uma dessas contar como UMA causa,
+   enquanto doze eventos avulsos contam como doze.
+
+   O teto de passeios é backstop para o caso patológico de causa única (uma
+   recorrência diária de um ano). */
+const TETO_GRUPOS_EXCLUSAO = 3;
+const TETO_PASSEIOS_EXCLUSAO = 20;
+
 let _puxando = null;   // single-flight: o scheduler e a rota compartilham a passada
 
 function _agoraISO() { return new Date().toISOString(); }
@@ -155,20 +187,32 @@ function _carimbar(db, c) {
        "o último pull": uma lápide aparece numa passada e nunca mais (o
        `syncToken` já não a devolve), então o por-passada lê 0 quase sempre e
        não responde a pergunta da #248 — "isto tem demanda real?". */
+    /* `inbox_excluidos_total` acumula pelo mesmo motivo, e com um a mais: é
+       registro de dado de treino destruído. "Quantos passeios o Google já
+       apagou aqui?" é pergunta que se faz depois do fato, não durante.
+       `inbox_quarentena` é JSON do último teto estourado, ou NULL — NULL
+       significa "a última passada não recusou nada". */
     db.prepare(`INSERT INTO calendar_sync_meta
         (id, inbox_at, inbox_importados, inbox_atualizados, inbox_ignorados, inbox_erro,
-         inbox_cancelados, inbox_cancelados_total)
-        VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+         inbox_cancelados, inbox_cancelados_total,
+         inbox_excluidos, inbox_excluidos_total, inbox_quarentena)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         inbox_at = excluded.inbox_at, inbox_importados = excluded.inbox_importados,
         inbox_atualizados = excluded.inbox_atualizados,
         inbox_ignorados = excluded.inbox_ignorados, inbox_erro = excluded.inbox_erro,
         inbox_cancelados = excluded.inbox_cancelados,
         inbox_cancelados_total = COALESCE(calendar_sync_meta.inbox_cancelados_total, 0)
-                                 + excluded.inbox_cancelados`)
+                                 + excluded.inbox_cancelados,
+        inbox_excluidos = excluded.inbox_excluidos,
+        inbox_excluidos_total = COALESCE(calendar_sync_meta.inbox_excluidos_total, 0)
+                                + excluded.inbox_excluidos,
+        inbox_quarentena = excluded.inbox_quarentena`)
       .run(_agoraISO(), c.importados | 0, c.atualizados | 0, c.ignorados | 0,
         c.erro ? String(c.erro).slice(0, 300) : null,
-        c.cancelados | 0, c.cancelados | 0);
+        c.cancelados | 0, c.cancelados | 0,
+        c.excluidos | 0, c.excluidos | 0,
+        c.quarentena ? JSON.stringify(c.quarentena) : null);
   } catch (_) { /* idem */ }
 }
 
@@ -251,6 +295,121 @@ function _gravarVinculo(db, { eventId, rideId, origem, marcador, dia = null, spa
       marcador = excluded.marcador, dia = excluded.dia,
       span_dias = excluded.span_dias, updated_at = excluded.updated_at`)
     .run(rideId, eventId, origem, marcador || null, dia, span | 0, _agoraISO());
+}
+
+/* ── Exclusão vinda do Google (#248, fatia 2) ───────────────────────── */
+
+/* A "causa" de uma lápide: o que de fato o usuário mexeu no Google.
+   `recurringEventId` agrupa as instâncias de uma mesma recorrência; sem ele,
+   o próprio evento é a causa — e isso já cobre o multi-dia, porque os N
+   passeios de um evento de N dias compartilham o mesmo `event_id`. */
+function _causaDaLapide(ev) {
+  return ev.recurringEventId || ev.id;
+}
+
+/**
+ * SOFT DELETE: a linha sai de `rides` e entra em `rides_excluidos`.
+ *
+ * ⚠️ NÃO passa por `routes/rides.js` nem enfileira nada na ida. O evento já
+ * não existe no Google — enfileirar um `delete` pediria ao Google que
+ * apagasse o que ele mesmo acabou de apagar, e um 404/410 na drenagem
+ * marcaria a fila como doente sem motivo.
+ *
+ * `INSERT OR REPLACE` e não `INSERT`: um passeio pode ter sido excluído,
+ * recriado com o mesmo id (o id é nosso, `novoRideId`) e excluído de novo.
+ * A exclusão mais recente é a que vale.
+ */
+function _excluirRide(db, rideId, motivo = 'google-cancelled') {
+  const tx = db.transaction(() => {
+    db.prepare(`INSERT OR REPLACE INTO rides_excluidos
+        (id, data, destino, distancia, altitude, duracao, hora_inicio, tempo_estimado,
+         dificuldade, nota, notas, created_at, updated_at, excluido_em, motivo)
+      SELECT id, data, destino, distancia, altitude, duracao, hora_inicio, tempo_estimado,
+             dificuldade, nota, notas, created_at, updated_at, ?, ?
+        FROM rides WHERE id = ?`).run(_agoraISO(), motivo, rideId);
+    db.prepare('DELETE FROM rides WHERE id = ?').run(rideId);
+    db.prepare('DELETE FROM calendar_links WHERE ride_id = ?').run(rideId);
+    // O dedup do digest de push não tem mais passeio a que se referir.
+    try { db.prepare('DELETE FROM push_sent WHERE ride_id = ?').run(rideId); } catch (_) {}
+  });
+  tx();
+}
+
+/**
+ * Lápide lida: decide o que fazer com cada passeio vinculado àquele evento e
+ * acumula os candidatos em `lapides` (Map causa → Set de ride_id). Nada é
+ * excluído aqui — o teto só pode ser avaliado com a passada inteira lida.
+ */
+function _coletarExclusao(db, ev, { hoje, vinculos, lapides, c, log }) {
+  const lista = vinculos.get(ev.id) || [];
+  // Lápide de evento que nunca virou passeio aqui: nada a fazer. O caso mais
+  // comum é o eco das nossas próprias exclusões (o Veloce apagou, o outbox
+  // apagou no Google, e o pull seguinte vê a lápide).
+  if (!lista.length) return;
+
+  for (const link of lista) {
+    const ride = db.prepare('SELECT id, data FROM rides WHERE id = ?').get(link.ride_id);
+
+    // Passeio já não existe: o vínculo é uma mentira, e o evento também já
+    // não existe lá. Desvincular é seguro — não há o que ressuscitar.
+    if (!ride) {
+      _desvincular(db, link.ride_id);
+      c.ignorados++;
+      continue;
+    }
+
+    /* ⚠️ PASSADO NÃO É EXCLUÍDO, e o vínculo FICA. "Só passeio futuro" é o
+       escopo acordado na #248: passeio passado é histórico de planejamento, e
+       apagá-lo porque alguém limpou o calendário de dezembro seria destruir
+       registro. O vínculo permanece de propósito — ele é a memória que impede
+       o passeio de voltar como novidade num full sync. */
+    if (ride.data < hoje) {
+      c.foraDaJanela++;
+      if (log) log.debug({ eventId: ev.id, rideId: ride.id, data: ride.data },
+        '[calendar] lapide de passeio passado — preservado');
+      continue;
+    }
+
+    const causa = _causaDaLapide(ev);
+    if (!lapides.has(causa)) lapides.set(causa, new Set());
+    lapides.get(causa).add(ride.id);
+  }
+}
+
+/**
+ * Aplica (ou recusa) as exclusões coletadas na passada.
+ * @returns {{excluidos:number, quarentena:Object|null}}
+ */
+function _aplicarExclusoes(db, lapides, { confirmar = false, log } = {}) {
+  const grupos = [...lapides.values()].filter(s => s.size);
+  const passeios = grupos.reduce((n, s) => n + s.size, 0);
+  if (!passeios) return { excluidos: 0, quarentena: null };
+
+  if (!confirmar && (grupos.length > TETO_GRUPOS_EXCLUSAO || passeios > TETO_PASSEIOS_EXCLUSAO)) {
+    const quarentena = {
+      grupos: grupos.length, passeios,
+      tetoGrupos: TETO_GRUPOS_EXCLUSAO, tetoPasseios: TETO_PASSEIOS_EXCLUSAO,
+    };
+    if (log) {
+      log.warn(quarentena,
+        '[calendar] exclusoes acima do teto — NADA excluido, passada em quarentena ' +
+        '(POST /api/calendar/pull {"confirmarExclusoes":true} para liberar)');
+    }
+    return { excluidos: 0, quarentena };
+  }
+
+  let excluidos = 0;
+  for (const set of grupos) {
+    for (const rideId of set) {
+      try { _excluirRide(db, rideId); excluidos++; }
+      catch (e) { if (log) log.warn({ err: e, rideId }, '[calendar] exclusao falhou'); }
+    }
+  }
+  if (log && excluidos) {
+    log.info({ excluidos, grupos: grupos.length, confirmado: !!confirmar },
+      '[calendar] passeios excluidos por exclusao no Google (soft delete, 90 dias)');
+  }
+  return { excluidos, quarentena: null };
 }
 
 /* ── Conflito ───────────────────────────────────────────────────────── */
@@ -476,8 +635,20 @@ function _aplicarSpan(db, ev, proj, { tz, hoje, limite, vinculos, c, log }) {
  * @return {Promise<Object>} contadores, ou `{pulado}`/`{erro}`
  */
 function puxar(db, log, deps = {}) {
-  if (_puxando) return _puxando;
-  _puxando = _passada(db, log, deps).finally(() => { _puxando = null; });
+  /* ⚠️ Pedido EXPLÍCITO não pode pegar carona na passada em voo. O
+     single-flight devolve a promessa de quem chegou primeiro — e a passada do
+     scheduler NÃO tem `confirmarExclusoes` nem `full`. Devolvê-la aqui faria a
+     rota responder "ok" sobre uma passada que ignorou o que foi pedido: a
+     quarentena continuaria de pé e o usuário veria sucesso. Então estes dois
+     ESPERAM a passada em voo e rodam a sua depois. */
+  const explicito = !!(deps.confirmarExclusoes || deps.full);
+  if (_puxando && !explicito) return _puxando;
+
+  const anterior = _puxando || Promise.resolve();
+  _puxando = anterior
+    .catch(() => {})                       // falha da anterior não cancela esta
+    .then(() => _passada(db, log, deps))
+    .finally(() => { _puxando = null; });
   return _puxando;
 }
 
@@ -489,7 +660,12 @@ async function _passada(db, log, deps = {}) {
   const meta = _lerMeta(db);
   // Full sync quando não há cursor OU quando o último full envelheceu —
   // ver FULL_MAX_DIAS: é o que faz o horizonte de 180 dias continuar andando.
-  const forcarFull = _fullVencido(meta.inbox_full_at);
+  /* `deps.full` é o full sync SOB DEMANDA. Existe porque mudança no código de
+     projeção só alcança o que o sync incremental devolve: depois da v2.12.52
+     o evento multi-dia continuou como um passeio só, e o conserto foi um
+     `UPDATE calendar_sync_meta SET sync_token = NULL` à mão no banco de
+     produção. Ao mexer na projeção, o full é parte do deploy. */
+  const forcarFull = !!deps.full || _fullVencido(meta.inbox_full_at);
   const token = forcarFull ? null : (meta.sync_token || null);
 
   let r;
@@ -524,8 +700,13 @@ async function _passada(db, log, deps = {}) {
   const c = {
     lidos: r.eventos.length, importados: 0, atualizados: 0, adotados: 0,
     conflitos: 0, cancelados: 0, foraDaJanela: 0, ignorados: 0, erros: 0,
+    excluidos: 0, quarentena: null,
     full: !!r.full, truncado: !!r.truncado, tetoAtingido: false,
   };
+  /* Candidatos a exclusão, agrupados por CAUSA. Acumular em vez de excluir na
+     hora é o que torna o teto possível: "quantas causas distintas" só se sabe
+     com a passada inteira lida. */
+  const lapides = new Map();
 
   for (const ev of r.eventos) {
     // ⚠️ try/catch POR EVENTO. Sem ele, uma exceção numa linha (SQLITE_BUSY,
@@ -535,9 +716,15 @@ async function _passada(db, log, deps = {}) {
     try {
       if (!ev || !ev.id) { c.ignorados++; continue; }
 
-      // Exclusão feita no Google: fatia 2. Contada à parte de propósito — é
-      // o número que vai dizer se a fatia 2 vale a pena.
-      if (ev.status === 'cancelled') { c.cancelados++; continue; }
+      /* Exclusão feita no Google (#248, fatia 2). `cancelados` conta LÁPIDES
+         VISTAS e segue valendo como telemetria — o full sync semanal
+         reentrega a mesma lápide, então o número infla ~1 por semana. Quem
+         conta exclusão aplicada é `excluidos`. */
+      if (ev.status === 'cancelled') {
+        c.cancelados++;
+        _coletarExclusao(db, ev, { hoje, vinculos, lapides, c, log });
+        continue;
+      }
 
       const proj = CE.eventoParaRides(ev, { timeZone: tz });
       if (!proj.ok) {
@@ -677,21 +864,37 @@ async function _passada(db, log, deps = {}) {
     }
   }
 
+  /* As exclusões são aplicadas DEPOIS do laço, com a passada toda lida: o
+     teto é por causa, e contar causas exige ter visto todas as lápides. */
+  const res = _aplicarExclusoes(db, lapides, { confirmar: !!deps.confirmarExclusoes, log });
+  c.excluidos = res.excluidos;
+  c.quarentena = res.quarentena;
+
   /* O cursor só avança com a leitura INTEIRA e aproveitada:
        • `truncado` — a leitura não chegou ao fim (teto de páginas ou de tempo);
        • `tetoAtingido` — sobrou evento para importar nesta janela;
        • `erros` — alguma linha não foi aplicada.
      Em qualquer dos três, salvar o cursor ENGOLIRIA o que ficou de fora, e
      ele nunca mais seria visto. Reler custa uma listagem; perder evento em
-     silêncio custa confiança na feature. */
-  const aproveitada = !c.truncado && !c.tetoAtingido && !c.erros;
+     silêncio custa confiança na feature.
+
+     ⚠️ `quarentena` entra na MESMA regra, e é o que faz o teto da #248
+     funcionar: as lápides recusadas voltam na passada seguinte em vez de se
+     perderem para sempre (o `syncToken` só devolve uma lápide uma vez). O
+     resto da passada é idempotente por `marcador`, então reler reaplica como
+     eco. O custo é uma listagem a cada 30 min até alguém liberar — barato
+     diante de "apagou 12 passeios" ou "esqueceu 12 exclusões". */
+  const aproveitada = !c.truncado && !c.tetoAtingido && !c.erros && !c.quarentena;
   if (r.nextSyncToken && aproveitada) _salvarToken(db, r.nextSyncToken);
   if (r.full && aproveitada) _salvarFullAt(db);
 
   if (!aproveitada) {
     c.erro = c.truncado ? 'leitura parcial (teto de paginas ou de tempo)'
       : c.tetoAtingido ? `teto de ${MAX_IMPORTADOS_POR_PASSADA} importacoes por passada atingido`
-        : `${c.erros} evento(s) falharam`;
+        : c.quarentena ? `${c.quarentena.passeios} exclusao(oes) em ${c.quarentena.grupos} `
+          + `causa(s) acima do teto (${TETO_GRUPOS_EXCLUSAO} causas / `
+          + `${TETO_PASSEIOS_EXCLUSAO} passeios) — nada excluido`
+          : `${c.erros} evento(s) falharam`;
     if (log) log.warn(c, '[calendar] pull incompleto — cursor NAO avancado');
   }
   _carimbar(db, c);
@@ -699,7 +902,7 @@ async function _passada(db, log, deps = {}) {
   // Fila de saída pode ter ganhado linhas na resolução de conflito.
   if (c.conflitos) outbox.agendarDrenagem(db, log);
 
-  if (log && (c.importados || c.atualizados || c.conflitos)) {
+  if (log && (c.importados || c.atualizados || c.conflitos || c.excluidos)) {
     log.info(c, '[calendar] pull aplicado');
   }
   return c;
@@ -721,6 +924,11 @@ function status(db) {
     // e é o acumulado que diz se a fatia 2 (exclusão vinda do Google) tem
     // demanda. Vivendo em zero, a fatia 2 não tem por que existir.
     cancelados: null, canceladosTotal: null,
+    /* #248 fatia 2: `excluidos` é a última passada, `excluidosTotal` acumula
+       (é registro de dado de treino destruído), e `quarentena` é o último
+       teto estourado — não-nulo significa que há exclusão PENDENTE, recusada,
+       e que o cursor não avança até alguém liberar. */
+    excluidos: null, excluidosTotal: null, quarentena: null,
     // ⚠️ CONTRATO XSS: `erro` sai CRU, e quem renderizar DEVE escapar — é a
     // mesma via indireta do `ultimoErro` do outbox (corpo de erro do Google
     // ecoa valores do payload, que carrega texto livre do usuário).
@@ -735,6 +943,12 @@ function status(db) {
     base.ignorados = m.inbox_ignorados == null ? null : m.inbox_ignorados;
     base.cancelados = m.inbox_cancelados == null ? null : m.inbox_cancelados;
     base.canceladosTotal = m.inbox_cancelados_total == null ? null : m.inbox_cancelados_total;
+    base.excluidos = m.inbox_excluidos == null ? null : m.inbox_excluidos;
+    base.excluidosTotal = m.inbox_excluidos_total == null ? null : m.inbox_excluidos_total;
+    // JSON ilegível no banco não derruba o status — vira null, como se não
+    // houvesse quarentena. O campo é diagnóstico, não decisão de código.
+    try { base.quarentena = m.inbox_quarentena ? JSON.parse(m.inbox_quarentena) : null; }
+    catch (_) { base.quarentena = null; }
     base.erro = m.inbox_erro || null;
     base.ultimoFullAt = m.inbox_full_at || null;
     const v = db.prepare('SELECT COUNT(*) AS n FROM calendar_links').get();
@@ -749,4 +963,5 @@ function _reset() { _puxando = null; }
 module.exports = {
   puxar, status, habilitado, toggleLigado, novoRideId, _reset,
   JANELA_DIAS, IMPORT_DIFICULDADE, MAX_IMPORTADOS_POR_PASSADA, FULL_MAX_DIAS,
+  TETO_GRUPOS_EXCLUSAO, TETO_PASSEIOS_EXCLUSAO,
 };

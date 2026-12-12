@@ -70,7 +70,21 @@ async function routes(fastify) {
     // voo em vez de competir com ela.
     try { await outbox.drenar(fastify.db, req.log); }
     catch (e) { req.log.warn({ err: e }, '[calendar] drenagem antes do pull falhou'); }
-    const r = await inbox.puxar(fastify.db, req.log);
+
+    /* Dois interruptores de UMA chamada só, nunca estado persistido (#248):
+       - `confirmarExclusoes` libera o teto de exclusão desta passada. É a
+         saída da quarentena sem precisar de tela nova — o inbox roda no
+         scheduler, sem ninguém olhando, então a confirmação não pode ser
+         pré-requisito do caminho normal.
+       - `full` descarta o cursor e relê tudo. Era um UPDATE à mão no banco
+         de produção até aqui.
+       ⚠️ Vir de JSON significa que `"true"` (string) chega como string: a
+       coerção é explícita, senão qualquer valor truthy liberaria o teto. */
+    const body = req.body || {};
+    const r = await inbox.puxar(fastify.db, req.log, {
+      confirmarExclusoes: body.confirmarExclusoes === true,
+      full: body.full === true,
+    });
     return { ok: !r.erro, ...r };
   });
 }
