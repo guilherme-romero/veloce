@@ -39,6 +39,10 @@ function novoDb() {
     CREATE TABLE garmin_fitness_scores (data TEXT PRIMARY KEY, score REAL);
     CREATE TABLE garmin_daily_health (data TEXT PRIMARY KEY, passos INTEGER);
     CREATE TABLE lixo (id INTEGER PRIMARY KEY, bloco BLOB);
+    CREATE TABLE rides_excluidos (
+      id TEXT PRIMARY KEY, data TEXT NOT NULL, destino TEXT,
+      excluido_em TEXT NOT NULL, motivo TEXT NOT NULL
+    );
   `);
   return db;
 }
@@ -67,6 +71,32 @@ test('podarPushSent apaga o que passou de 30 dias e preserva o resto', () => {
   assert.equal(r.removidas, 2);
   const restantes = db.prepare('SELECT ride_id FROM push_sent ORDER BY ride_id').all().map(x => x.ride_id);
   assert.deepEqual(restantes, ['r3', 'r4']);
+});
+
+test('podarExcluidos apaga o soft delete que passou de 90 dias (#248)', () => {
+  const db = novoDb();
+  const hoje = new Date('2026-12-12T10:00:00');
+  const ins = db.prepare(`INSERT INTO rides_excluidos
+      (id, data, excluido_em, motivo) VALUES (?, ?, ?, 'google-cancelled')`);
+  const emISO = (n) => `${manutencao.diasAtras(n, hoje)}T12:00:00.000Z`;
+  ins.run('r_91', '2026-09-01', emISO(91));   // fora
+  ins.run('r_200', '2026-05-01', emISO(200)); // fora
+  ins.run('r_89', '2026-09-20', emISO(89));   // dentro
+  ins.run('r_hoje', '2026-12-12', emISO(0));  // dentro
+
+  const r = manutencao.podarExcluidos(db, hoje);
+  assert.equal(r.removidos, 2);
+  const restantes = db.prepare('SELECT id FROM rides_excluidos ORDER BY id').all().map(x => x.id);
+  assert.deepEqual(restantes, ['r_89', 'r_hoje']);
+});
+
+test('podarExcluidos não explode em banco anterior à #248', () => {
+  // A tabela nasce no schema, mas um banco que subiu antes dela não a tem — e
+  // um passo do ciclo de manutenção não pode derrubar os outros.
+  const db = new Database(':memory:');
+  const r = manutencao.podarExcluidos(db);
+  assert.ok(r.erro, 'devolve erro em vez de lançar');
+  assert.equal(r.removidos, 0);
 });
 
 test('podarPushSent não explode se a tabela não existir', () => {

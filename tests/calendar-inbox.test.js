@@ -47,6 +47,7 @@ const log = { info() {}, warn() {}, error() {}, debug() {} };
 const TZ = { timeZone: 'America/Sao_Paulo' };
 const hoje = require('../server/utils/datas.js').diaLocalKey(new Date());
 const amanha = CE.somaDias(hoje, 1);
+const ontem = CE.somaDias(hoje, -1);
 
 /* ── Banco temporário com o schema real ──────────────────────────────── */
 
@@ -403,14 +404,24 @@ test('passeio com updated_at NULO perde para a edição do Google', async () => 
    4. O que a fatia 1 DELIBERADAMENTE não faz
 ═══════════════════════════════════════════════════════════════════════ */
 
-test('evento cancelado no Google NÃO apaga o passeio (é a fatia 2)', async () => {
+test('lápide de evento SEM VÍNCULO não exclui nada', async () => {
+  /* O que identifica "qual passeio é este evento?" na exclusão é o VÍNCULO, e
+     só ele — a lápide não traz os campos do evento, então não há projeção para
+     comparar, nem marca, nem nada. Sem vínculo, a lápide é o eco de uma
+     exclusão nossa (o Veloce apagou, o outbox apagou no Google) ou um evento
+     que nunca virou passeio aqui. Nos dois casos: não mexer.
+
+     É deliberadamente conservador. Um evento legado da v2.12.45 que tenha
+     perdido o vínculo não será excluído pelo Google — e "deixa de apagar" é o
+     lado certo para errar numa feature que destrói dado de treino. */
   const db = novoDb();
   const ride = inserirRide(db);
   const c = await inbox.puxar(db, log, {
     calendar: stubCal({ eventos: [{ ...eventoDoRide(ride), status: 'cancelled' }] }),
   });
-  assert.equal(c.cancelados, 1);
-  assert.equal(rides(db).length, 1, 'a fatia 1 não destrói dado de treino');
+  assert.equal(c.cancelados, 1, 'a lápide é vista e contada');
+  assert.equal(c.excluidos, 0);
+  assert.equal(rides(db).length, 1);
 });
 
 test('as lápides somam no acumulado — a medição que decide a fatia 2 (#248)', async () => {
@@ -1014,7 +1025,15 @@ test('edição LOCAL num dia de span não enfileira a ida — o evento não cola
      está mais novo (`updated_at` 60 s à frente), então ele ganha — e no
      caminho de um dia só o estado dele voltaria pela fila. */
   inbox._reset();
-  const tambemNoGoogle = { ...ev, summary: '🚲 Outro nome', updated: new Date().toISOString() };
+  /* ⚠️ `+30s`, e não `new Date()`: o `updated_at` dos passeios foi carimbado
+     pela importação, isto é, "agora". Um `updated` do Google também em "agora"
+     cai no MESMO milissegundo e o Veloce ganha o empate — aí os três dias
+     conflitariam e o teste reprovaria sem nada estar errado no código. A janela
+     tem de ser explícita: o Google mais novo que a importação (30 s) e mais
+     velho que a edição local (60 s). */
+  const tambemNoGoogle = {
+    ...ev, summary: '🚲 Outro nome', updated: new Date(Date.now() + 30_000).toISOString(),
+  };
   const c = await inbox.puxar(db, log, { calendar: stubCal({ eventos: [tambemNoGoogle] }) });
   assert.equal(c.conflitos, 1, 'só o dia editado dos dois lados conflita');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM calendar_outbox').get().n, 0,
@@ -1045,4 +1064,245 @@ test('passeio de evento de UM dia continua indo para o Google', async () => {
     ride: outbox._rowToRide(db.prepare('SELECT * FROM rides WHERE id = ?').get(alvo.id)),
   });
   assert.equal(r.enfileirado, true);
+});
+
+/* ═══════════════════════════════════════════════════════════════════════
+   9. EXCLUSÃO VINDA DO GOOGLE — a fatia 2 (#248)
+
+   A única parte desta feature que destrói dado de treino. Cada teste aqui
+   corresponde a uma das travas da issue: soft delete, só futuro, teto POR
+   CAUSA, e quarentena que não engole a lápide.
+═══════════════════════════════════════════════════════════════════════ */
+
+/** Passeio + vínculo, como fica depois de um pull que o importou. */
+function rideVinculado(db, { dia = amanha, destino = 'Serra', eventId, span = 1 } = {}) {
+  const ride = inserirRide(db, { data: dia, destino });
+  const ev = eventId || ('ev_' + Math.random().toString(36).slice(2));
+  db.prepare(`INSERT INTO calendar_links (ride_id, event_id, origem, marcador, dia, span_dias, updated_at)
+      VALUES (?, ?, 'google', 'marcador-qualquer', ?, ?, ?)`)
+    .run(ride.id, ev, dia, span, new Date().toISOString());
+  return { ride, eventId: ev };
+}
+
+/** A lápide como o Google a devolve: só id, status e (às vezes) a recorrência. */
+const lapide = (eventId, over = {}) => ({ id: eventId, status: 'cancelled', ...over });
+
+const excluidos = (db) => db.prepare('SELECT * FROM rides_excluidos ORDER BY id').all();
+
+test('passeio FUTURO com vínculo é excluído: sai de rides, entra em rides_excluidos', async () => {
+  const db = novoDb();
+  const { ride, eventId } = rideVinculado(db, { destino: 'Litoral' });
+
+  const c = await inbox.puxar(db, log, { calendar: stubCal({ eventos: [lapide(eventId)] }) });
+
+  assert.equal(c.excluidos, 1);
+  assert.equal(rides(db).length, 0, 'saiu de rides');
+
+  const ex = excluidos(db);
+  assert.equal(ex.length, 1);
+  assert.equal(ex[0].id, ride.id);
+  assert.equal(ex[0].destino, 'Litoral', 'o dado vai inteiro, não só o id');
+  assert.equal(ex[0].motivo, 'google-cancelled');
+  assert.ok(ex[0].excluido_em, 'sem carimbo não há como expurgar em 90 dias');
+
+  assert.equal(vinculos(db).length, 0, 'o vínculo vai com ele');
+  assert.equal(inbox.status(db).excluidosTotal, 1);
+});
+
+test('exclusão vinda do Google NÃO enfileira nada na ida', async () => {
+  /* O evento já não existe lá. Enfileirar um `delete` pediria ao Google que
+     apagasse o que ele mesmo apagou, e o 404/410 na drenagem marcaria a fila
+     como doente sem motivo. É também o teste que prova que a exclusão não
+     passa por `routes/rides.js`, que é quem enfileira. */
+  const db = novoDb();
+  const { eventId } = rideVinculado(db);
+  await inbox.puxar(db, log, { calendar: stubCal({ eventos: [lapide(eventId)] }) });
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM calendar_outbox').get().n, 0);
+});
+
+test('passeio PASSADO não é excluído, e o vínculo FICA', async () => {
+  /* Passado é histórico de planejamento. E o vínculo tem de ficar: é a memória
+     que impede o passeio de voltar como novidade no próximo full sync. */
+  const db = novoDb();
+  const { ride, eventId } = rideVinculado(db, { dia: ontem });
+
+  const c = await inbox.puxar(db, log, { calendar: stubCal({ eventos: [lapide(eventId)] }) });
+
+  assert.equal(c.excluidos, 0);
+  assert.equal(c.foraDaJanela, 1);
+  assert.ok(db.prepare('SELECT 1 FROM rides WHERE id = ?').get(ride.id), 'o passeio passado fica');
+  assert.equal(vinculos(db).length, 1, 'e o vínculo também');
+});
+
+test('recorrência: 5 lápides com o mesmo recurringEventId são UMA causa', async () => {
+  // Editar "este e os seguintes" cancela N instâncias de uma vez. Legítimo.
+  const db = novoDb();
+  const alvos = [];
+  for (let i = 0; i < 5; i++) {
+    alvos.push(rideVinculado(db, { dia: CE.somaDias(amanha, i), destino: `Treino ${i}` }));
+  }
+  const eventos = alvos.map(a => lapide(a.eventId, { recurringEventId: 'rec_mestre' }));
+
+  const c = await inbox.puxar(db, log, { calendar: stubCal({ eventos }) });
+
+  assert.equal(c.excluidos, 5, 'as cinco saem: é uma causa só');
+  assert.equal(c.quarentena, null);
+  assert.equal(rides(db).length, 0);
+});
+
+test('multi-dia: 8 lápides do MESMO event_id são UMA causa', async () => {
+  // Apagar um evento de 8 dias (#251) produz 8 exclusões legítimas.
+  const db = novoDb();
+  const ev = 'ev_rapha_500';
+  for (let i = 0; i < 8; i++) {
+    rideVinculado(db, { dia: CE.somaDias(amanha, i), eventId: ev, span: 8, destino: 'Rapha 500' });
+  }
+  const c = await inbox.puxar(db, log, { calendar: stubCal({ eventos: [lapide(ev)] }) });
+
+  assert.equal(c.excluidos, 8, 'os 8 dias saem juntos — mesmo event_id, uma causa');
+  assert.equal(c.quarentena, null);
+  assert.equal(excluidos(db).length, 8);
+});
+
+test('12 eventos avulsos estouram o teto: NADA é excluído e o cursor NÃO avança', async () => {
+  const db = novoDb();
+  fullRecente(db, 'token-antes');
+  const alvos = [];
+  for (let i = 0; i < 12; i++) {
+    alvos.push(rideVinculado(db, { dia: CE.somaDias(amanha, i), destino: `Passeio ${i}` }));
+  }
+  const eventos = alvos.map(a => lapide(a.eventId));
+
+  const c = await inbox.puxar(db, log, {
+    calendar: stubCal({ eventos, nextSyncToken: 'token-depois' }),
+  });
+
+  assert.equal(c.excluidos, 0, 'nada excluído');
+  assert.ok(c.quarentena, 'a passada entra em quarentena');
+  assert.equal(c.quarentena.grupos, 12);
+  assert.equal(c.quarentena.passeios, 12);
+  assert.equal(rides(db).length, 12, 'os doze passeios continuam lá');
+
+  /* ⚠️ O ponto que faz o teto funcionar: o `syncToken` devolve uma lápide UMA
+     vez. Se o cursor avançasse, as 12 exclusões recusadas estariam perdidas
+     para sempre — o teto trocaria "apaga demais" por "esquece em silêncio". */
+  assert.equal(meta(db).sync_token, 'token-antes', 'o cursor não avançou');
+  assert.ok(inbox.status(db).quarentena, 'e o status mostra que há exclusão pendente');
+});
+
+test('a passada seguinte vê as MESMAS lápides — nada se perdeu na quarentena', async () => {
+  const db = novoDb();
+  fullRecente(db, 'token-antes');
+  const alvos = [];
+  for (let i = 0; i < 12; i++) alvos.push(rideVinculado(db, { dia: CE.somaDias(amanha, i) }));
+  const eventos = alvos.map(a => lapide(a.eventId));
+
+  await inbox.puxar(db, log, { calendar: stubCal({ eventos }) });
+  inbox._reset();
+
+  // Mesmo token => o Google devolve o mesmo trecho. Agora com a confirmação.
+  const c2 = await inbox.puxar(db, log, {
+    calendar: stubCal({ eventos }), confirmarExclusoes: true,
+  });
+  assert.equal(c2.excluidos, 12, 'liberado, exclui as doze');
+  assert.equal(c2.quarentena, null);
+  assert.equal(rides(db).length, 0);
+});
+
+test('o teto de PASSEIOS é backstop para causa única gigante', async () => {
+  // Uma recorrência diária de um ano é uma causa só — e não deve varrer 365
+  // passeios sem ninguém confirmar.
+  const db = novoDb();
+  const alvos = [];
+  for (let i = 0; i < 25; i++) alvos.push(rideVinculado(db, { dia: CE.somaDias(amanha, i) }));
+  const eventos = alvos.map(a => lapide(a.eventId, { recurringEventId: 'rec_diaria' }));
+
+  const c = await inbox.puxar(db, log, { calendar: stubCal({ eventos }) });
+  assert.equal(c.excluidos, 0);
+  assert.equal(c.quarentena.grupos, 1, 'uma causa só...');
+  assert.equal(c.quarentena.passeios, 25, '...mas 25 passeios, acima do teto');
+});
+
+test('lápide de passeio que já não existe: desvincula e segue', async () => {
+  const db = novoDb();
+  const { ride, eventId } = rideVinculado(db);
+  db.prepare('DELETE FROM rides WHERE id = ?').run(ride.id);   // apagado no Veloce
+
+  const c = await inbox.puxar(db, log, { calendar: stubCal({ eventos: [lapide(eventId)] }) });
+
+  assert.equal(c.excluidos, 0);
+  assert.equal(excluidos(db).length, 0, 'não inventa linha de soft delete sem passeio');
+  assert.equal(vinculos(db).length, 0, 'o vínculo mentiroso sai: o evento também já não existe');
+});
+
+test('o dedup do push sai junto com o passeio', async () => {
+  const db = novoDb();
+  const { ride, eventId } = rideVinculado(db);
+  db.prepare("INSERT INTO push_sent (ride_id, dia) VALUES (?, ?)").run(ride.id, amanha);
+
+  await inbox.puxar(db, log, { calendar: stubCal({ eventos: [lapide(eventId)] }) });
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM push_sent WHERE ride_id = ?').get(ride.id).n, 0);
+});
+
+test('exclusão e importação na MESMA passada convivem', async () => {
+  const db = novoDb();
+  const { eventId } = rideVinculado(db, { destino: 'Vai sair' });
+  const novo = {
+    id: 'ev_novinho', status: 'confirmed', summary: 'Vai entrar',
+    start: { dateTime: `${amanha}T07:00:00-03:00` },
+    end: { dateTime: `${amanha}T09:00:00-03:00` },
+    updated: '2026-12-01T00:00:00.000Z',
+  };
+
+  const c = await inbox.puxar(db, log, {
+    calendar: stubCal({ eventos: [lapide(eventId), novo] }),
+  });
+
+  assert.equal(c.excluidos, 1);
+  assert.equal(c.importados, 1);
+  assert.deepEqual(rides(db).map(r => r.destino), ['Vai entrar']);
+});
+
+test('`full: true` descarta o cursor e relê tudo', async () => {
+  /* A lacuna operacional da v2.12.52: mudança no código de projeção só alcança
+     o que o incremental devolve, e forçar um full exigia UPDATE à mão no banco
+     de produção. */
+  const db = novoDb();
+  fullRecente(db, 'token-vivo');
+  let tokenPedido = 'nao-chamado';
+  const cal = {
+    listarEventos: async ({ syncToken }) => {
+      tokenPedido = syncToken;
+      return { eventos: [], nextSyncToken: 'token-novo', full: !syncToken };
+    },
+  };
+
+  await inbox.puxar(db, log, { calendar: cal, full: true });
+  assert.equal(tokenPedido, null, 'o full ignora o cursor existente');
+});
+
+test('pedido com confirmação NÃO pega carona na passada em voo', async () => {
+  /* O single-flight devolve a promessa de quem chegou primeiro — e a passada
+     do scheduler não tem `confirmarExclusoes`. Devolvê-la faria a rota
+     responder "ok" sobre uma passada que ignorou o pedido: a quarentena
+     continuaria de pé e o usuário veria sucesso. */
+  const db = novoDb();
+  const alvos = [];
+  for (let i = 0; i < 12; i++) alvos.push(rideVinculado(db, { dia: CE.somaDias(amanha, i) }));
+  const eventos = alvos.map(a => lapide(a.eventId));
+
+  let solta;
+  const travado = new Promise((r) => { solta = r; });
+  const calLento = { listarEventos: async () => { await travado; return { eventos }; } };
+  const calRapido = { listarEventos: async () => ({ eventos }) };
+
+  const doScheduler = inbox.puxar(db, log, { calendar: calLento });
+  const daRota = inbox.puxar(db, log, { calendar: calRapido, confirmarExclusoes: true });
+  assert.notEqual(doScheduler, daRota, 'têm de ser passadas diferentes');
+
+  solta();
+  const c1 = await doScheduler;
+  const c2 = await daRota;
+  assert.ok(c1.quarentena, 'a do scheduler recusa, como deve');
+  assert.equal(c2.excluidos, 12, 'a da rota, com confirmação, exclui');
 });

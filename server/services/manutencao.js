@@ -54,6 +54,13 @@ const RETENCAO_PRE_RESTORE = 2;
 // terça". É a única tabela append-only do banco sem poda nenhuma.
 const PUSH_SENT_DIAS = 30;
 
+/* Retencao do soft delete da #248. 90 dias e o numero da propria issue, e a
+   razao e' simples: a exclusao vem de fora (alguem mexeu no Google), entao a
+   janela tem de cobrir "voltei de viagem e percebi". Depois disso a linha vai
+   embora de verdade -- soft delete sem expurgo e so crescimento com outro
+   nome. */
+const RIDES_EXCLUIDOS_DIAS = 90;
+
 const MODO_SEGREDO = 0o600;
 // Produzido por routes/backup.js:283. O `pruneSnapshots()` de lá NÃO o vê: o
 // filtro da listagem (backup.js:27) casa só `*-data-*.zip`. Não é decisão, é
@@ -91,6 +98,25 @@ function podarPushSent(db, hoje = new Date()) {
     return { removidas: info.changes, corte };
   } catch (err) {
     return { erro: String(err && err.message || err), removidas: 0, corte };
+  }
+}
+
+/**
+ * Expurga de `rides_excluidos` o que passou de RIDES_EXCLUIDOS_DIAS (#248).
+ *
+ * Mesmo corte em JS do `podarPushSent`, pelo mesmo motivo (BUG-#88) — mas
+ * aqui comparando ISO completo com ISO completo: `excluido_em` é o instante
+ * UTC da exclusão, não um dia local, então o corte vira o início do dia-limite
+ * em ISO. Um dia de folga a mais nunca apagou nada cedo demais.
+ */
+function podarExcluidos(db, hoje = new Date()) {
+  const corte = `${diasAtras(RIDES_EXCLUIDOS_DIAS, hoje)}T00:00:00.000Z`;
+  try {
+    const info = db.prepare('DELETE FROM rides_excluidos WHERE excluido_em < ?').run(corte);
+    return { removidos: info.changes, corte };
+  } catch (err) {
+    // Banco anterior à #248 não tem a tabela — não é falha do ciclo.
+    return { erro: String(err && err.message || err), removidos: 0, corte };
   }
 }
 
@@ -199,6 +225,7 @@ async function rodar(db, log, deps = {}) {
   r.preRestore = podarPreRestore({ dir: dirBackups, fs });
   r.permissoes = fecharPermissoes({ dir: dirBackups, fs });
   r.pushSent = podarPushSent(db, hoje);
+  r.excluidos = podarExcluidos(db, hoje);
 
   // O cache do Garmin é outro processo (Python) e é o passo mais demorado.
   try {
@@ -223,6 +250,7 @@ async function rodar(db, log, deps = {}) {
       preRestore: r.preRestore.apagados.length,
       permissoesCorrigidas: r.permissoes.corrigidos.length,
       pushSent: r.pushSent.removidas,
+      ridesExcluidos: r.excluidos.removidos,
       garminCacheRemovidas: (r.garminCache && r.garminCache.removidas) ?? null,
       vacuumLiberados: r.vacuum.liberados,
     }, '[manutencao] ciclo concluido');
@@ -237,7 +265,7 @@ async function rodar(db, log, deps = {}) {
 
 module.exports = {
   rodar,
-  podarPushSent, podarPreRestore, fecharPermissoes, vacuumBanco,
+  podarPushSent, podarExcluidos, podarPreRestore, fecharPermissoes, vacuumBanco,
   diasAtras, tamanhoTotal,
-  RETENCAO_PRE_RESTORE, PUSH_SENT_DIAS, MODO_SEGREDO,
+  RETENCAO_PRE_RESTORE, PUSH_SENT_DIAS, RIDES_EXCLUIDOS_DIAS, MODO_SEGREDO,
 };

@@ -37,10 +37,23 @@ test('o boot cria calendar_links e as colunas novas', () => {
   assert.deepEqual(pk, ['ride_id']);
 
   for (const c of ['sync_token', 'inbox_at', 'inbox_importados', 'inbox_atualizados',
-    'inbox_ignorados', 'inbox_erro']) {
+    'inbox_ignorados', 'inbox_erro', 'inbox_excluidos', 'inbox_excluidos_total',
+    'inbox_quarentena']) {
     assert.ok(cols('calendar_sync_meta').includes(c), `calendar_sync_meta.${c} faltando`);
   }
   assert.ok(cols('rides').includes('updated_at'), 'rides.updated_at faltando');
+
+  /* #248: a tabela do soft delete espelha `rides`. Se alguém acrescentar
+     coluna em `rides` e esquecer aqui, o dado se perde no caminho da exclusão
+     — e só se descobre no dia em que precisar restaurar. */
+  const emRides = cols('rides');
+  const emExcluidos = cols('rides_excluidos');
+  const faltando = emRides.filter((c) => !emExcluidos.includes(c));
+  assert.deepEqual(faltando, [],
+    `rides_excluidos não espelha rides — faltam: ${faltando.join(', ')}`);
+  for (const c of ['excluido_em', 'motivo']) {
+    assert.ok(emExcluidos.includes(c), `rides_excluidos.${c} faltando`);
+  }
 
   // O índice por event_id é o que faz a leitura dos vínculos de um evento
   // multi-dia não varrer a tabela. O lado `ride_id` virou a PK, que já tem
@@ -92,6 +105,10 @@ test('o status traz a IDA e a VOLTA separadas', async () => {
   assert.equal(s.inbox.janelaDias, 180);
   assert.equal(s.inbox.vinculos, 0);
   assert.equal(s.inbox.temSyncToken, false);
+  // #248: sem exclusão nenhuma ainda, mas os campos existem — quarentena NULA
+  // é "a última passada não recusou nada", e é o que a UI futura vai ler.
+  assert.equal(s.inbox.quarentena, null);
+  assert.ok('excluidosTotal' in s.inbox, 'o status tem de expor o acumulado de exclusões');
 });
 
 test('o pull devolve 503 enquanto a importação está desligada', async () => {

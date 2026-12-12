@@ -120,6 +120,12 @@ const migrations = [
      falhava com 403 do servico de push, sem nada que dissesse por que.
      NULL nas linhas antigas e deliberado: valem como validas. */
   'ALTER TABLE push_subscriptions ADD COLUMN vapid_key TEXT',
+  /* #248 fatia 2 — contadores da exclusao vinda do Google. `excluidos` e a
+     ultima passada; `excluidos_total` acumula e e' o que permite auditar
+     depois ("quantos passeios o Google ja' apagou aqui?"). */
+  'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_excluidos INTEGER',
+  'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_excluidos_total INTEGER',
+  'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_quarentena TEXT',
 ];
 for (const sql of migrations) {
   try { db.exec(sql); }
