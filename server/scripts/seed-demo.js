@@ -11,6 +11,7 @@
      - Aborta se DB_PATH apontar para um arquivo chamado training.db.
    Idempotente: zera as tabelas de dados e re-insere a cada execucao.
 ═══════════════════════════════════════════════════════════════════════ */
+require('./_env');   // fixa o .env pelo caminho do arquivo, nao pelo CWD (BUG-097)
 const path = require('path');
 const fs   = require('fs');
 

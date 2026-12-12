@@ -63,3 +63,43 @@ test('veloce-backup.service roda o snapshot com CWD em server/', () => {
   assert.match(linha, /\/server$/,
     `${linha} — o snapshot.js requer ../config, que lê o .env relativo ao CWD`);
 });
+
+/* ── Quem lê o config tem de fixar o .env antes (BUG-097, 2ª metade) ── */
+
+/* `server/config.js` faz `dotenv.config()` SEM path, isto é, relativo ao CWD.
+ * Então todo script que chega ao config — direto ou por `../db/init` /
+ * `../services/*` — precisa de `require('./_env')` ANTES, senão rodar o
+ * script de qualquer diretório que não seja `server/` o mata com exit 1.
+ *
+ * Estático, e sobre a ORDEM: `_env.js` só funciona se for exigido antes do
+ * primeiro require que puxe o config. Exigir depois compila, roda e falha
+ * exatamente como antes — é o tipo de conserto que parece feito.
+ */
+const RE_PERIGOSO = /require\(\s*['"]\.\.\/(config|db\/init|services\/[^'"]+)['"]\s*\)/;
+const RE_ENV = /require\(\s*['"]\.\/_env['"]\s*\)/;
+
+for (const arquivo of fs.readdirSync(DIR).filter(n => n.endsWith('.js') && n !== '_env.js')) {
+  const src = fs.readFileSync(path.join(DIR, arquivo), 'utf8');
+  const linhas = src.split('\n');
+  const iPerigoso = linhas.findIndex(l => RE_PERIGOSO.test(l) && !l.trim().startsWith('//')
+    && !l.trim().startsWith('*'));
+  if (iPerigoso === -1) continue;   // script que não alcança o config
+
+  test(`server/scripts/${arquivo}: fixa o .env ANTES de alcançar o config`, () => {
+    const iEnv = linhas.findIndex(l => RE_ENV.test(l));
+    assert.notEqual(iEnv, -1,
+      `${arquivo} alcança o config na linha ${iPerigoso + 1} e não requer './_env' — ` +
+      'rodado de fora de server/ ele morre com exit 1 (BUG-097)');
+    assert.ok(iEnv < iPerigoso,
+      `${arquivo}: './_env' está na linha ${iEnv + 1}, DEPOIS do require da linha ` +
+      `${iPerigoso + 1} — tem de vir antes, ou não serve para nada`);
+  });
+}
+
+test('strava-exchange.js segue resolvendo o .env por __dirname', () => {
+  // É o único script que o BUG-097 não quebraria, e o molde de onde o _env.js
+  // saiu. Se alguém "padronizar" isto para dotenv sem path, o bug volta.
+  const src = fs.readFileSync(path.join(DIR, 'strava-exchange.js'), 'utf8');
+  assert.match(src, /dotenv[\s\S]{0,80}resolve\(__dirname/,
+    'o .env tem de ser resolvido por __dirname, não pelo CWD');
+});

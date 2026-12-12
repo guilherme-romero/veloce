@@ -32,6 +32,10 @@
 // abre o banco e roda integrity_check + wal_checkpoint. Com require no topo,
 // até `--help` fazia isso. Em produção o banco é o de verdade, e um
 // --help/--mes inválido não tem motivo nenhum para tocá-lo.
+// O helper pode vir no topo apesar do require tardio abaixo: ele so escreve
+// process.env.ENV_FILE e nao carrega modulo nenhum do projeto.
+require('./_env');   // fixa o .env pelo caminho do arquivo, nao pelo CWD (BUG-097)
+
 let render, telegram;
 function carregarModulos() {
   render   = require('../services/report-render');

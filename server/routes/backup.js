@@ -9,7 +9,7 @@
 const path = require('path');
 const config = require('../config');
 const fs = require('fs');
-const { execFileSync, spawn } = require('child_process');
+const { execFileSync } = require('child_process');
 const Database = require('better-sqlite3');
 const archiver = require('archiver');
 const { requireAuth } = require('../middleware/auth');
@@ -210,23 +210,38 @@ function assertValidDb(dbPath) {
   }
 }
 
-// Reinicia o serviço via systemd (db é reaberto limpo no boot por db/init.js).
-// Roda destacado para sobreviver ao SIGTERM que o próprio restart dispara.
+/* Reinicia o serviço para que o `db/init.js` reabra o banco trocado.
+
+   ⚠️ SAI COM CÓDIGO 1 e deixa o `Restart=on-failure` do unit reiniciar. NÃO
+   chama `sudo systemctl restart`, e isso não é preferência de estilo:
+
+   Até a v2.12.54 esta função fazia `spawn('sudo', ['-n', 'systemctl',
+   'restart', 'veloce-api'])`. O `NoNewPrivileges=yes` que entrou no unit com
+   o hardening da #243 A4 (PR #255) **impede o sudo de elevar** — medido na
+   própria LXC, com a diretiva ligada:
+
+     sudo: The "no new privileges" flag is set, which prevents sudo from
+           running as root.
+
+   E o modo de falha era silencioso: o `sudo` existe, então o evento `error`
+   do spawn nunca disparava; ele apenas saía com código ≠ 0, que este código
+   não olhava (processo destacado, `stdio: 'ignore'`). O restore respondia
+   200, o banco ia trocado para o disco e o serviço seguia com o handle do
+   banco ANTIGO aberto.
+
+   A correção é tirar o privilégio da conta, não a proteção do unit: trocar o
+   `NoNewPrivileges` por uma chamada privilegiada cujo único fim é reiniciar o
+   próprio processo é o negócio errado — o systemd já sabe reiniciar o que
+   morre. `Restart=on-failure` + `RestartSec=5` estão em veloce-api.service, e
+   `tests/seguranca-243.test.js` trava os dois como par.
+
+   Os 600 ms continuam: são o que garante a resposta HTTP já enviada. */
 function scheduleRestart(log) {
   setTimeout(() => {
-    try {
-      const child = spawn('sudo', ['-n', 'systemctl', 'restart', 'veloce-api'], {
-        detached: true, stdio: 'ignore',
-      });
-      child.on('error', (e) => {
-        log && log.error({ err: e }, 'restart via systemctl falhou; saindo com código 1');
-        process.exit(1);  // Restart=on-failure cobre o fallback
-      });
-      child.unref();
-    } catch (e) {
-      log && log.error({ err: e }, 'spawn systemctl lançou; saindo com código 1');
-      process.exit(1);
-    }
+    // Log ANTES de sair: "o serviço morreu" sem explicação no journal é pior
+    // que o bug que isto conserta.
+    log && log.warn('[backup] restore aplicado — saindo com código 1 para o systemd reiniciar (5 s)');
+    process.exit(1);
   }, 600);
 }
 

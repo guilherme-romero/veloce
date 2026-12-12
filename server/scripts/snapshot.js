@@ -5,6 +5,7 @@
 
    Uso: node server/scripts/snapshot.js
 ═══════════════════════════════════════════════════════════════════════ */
+require('./_env');   // fixa o .env pelo caminho do arquivo, nao pelo CWD (BUG-097)
 const path = require('path');
 // '../config', nao '../../config': o script mora em server/scripts/ e o config
 // e server/config.js. Com dois niveis o require apontava para a RAIZ do repo,
