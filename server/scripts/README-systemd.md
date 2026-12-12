@@ -72,32 +72,45 @@ Os snapshots vão para `data/backups/veloce-data-YYYY-MM-DD.zip`
 > Corrigido — recopie o `.timer` e rode `daemon-reload` de novo pra
 > aplicar: `sudo cp server/scripts/veloce-backup.timer /etc/systemd/system/ && sudo systemctl daemon-reload`.
 
-## Limpeza periódica do journal (logs de sync)
+## Retenção do journal — política no host, NÃO um timer
 
-O backend não escreve log em arquivo próprio — tudo vai para o journal do
-systemd (`StandardOutput=journal`/`StandardError=journal` em
-`veloce-api.service`). Sem rotação, o journal cresce indefinidamente.
-Instalar o timer semanal:
+O backend não escreve log em arquivo próprio: tudo vai para o journal do systemd
+(`StandardOutput=journal` em `veloce-api.service`). A retenção é configurada em
+**`/etc/systemd/journald.conf`** do host, que **não é versionado** — mesma categoria do snippet de
+headers do nginx. Estado aplicado em **2026-12-12**:
 
-```bash
-sudo cp server/scripts/veloce-log-cleanup.service /etc/systemd/system/
-sudo cp server/scripts/veloce-log-cleanup.timer   /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now veloce-log-cleanup.timer
-
-# Verificar
-systemctl list-timers veloce-log-cleanup.timer
-sudo systemctl start veloce-log-cleanup.service   # dispara manualmente — já apaga journal >30d, não é inócuo
-journalctl -u veloce-log-cleanup.service -n 20
+```ini
+[Journal]
+SystemMaxUse=2G
+MaxRetentionSec=1y
 ```
 
-Retenção: últimos 30 dias (`journalctl --vacuum-time=30d`). Como o journald
-não segmenta por unit (sem namespace dedicado), isso limpa o journal do
-host como um todo — aceitável neste host de propósito único. Roda como
-`root` (não `prod`, diferente do backup): `--vacuum-time` exige escrita em
-`/var/log/journal`, que só `root`/grupo `systemd-journal` com escrita tem.
+Aplicar: `sudo cp <arquivo> /etc/systemd/journald.conf && sudo systemctl restart systemd-journald`,
+conferindo com `systemd-analyze cat-config systemd/journald.conf`.
 
-Verificar também, na hora do deploy, se `/etc/systemd/journald.conf` do host
-já define `MaxRetentionSec`/`SystemMaxUse` — se já houver política de
-retenção lá, este timer é redundante (não é um bug deste repo, é checagem
-operacional fora do código).
+### Por que não há mais `veloce-log-cleanup.{service,timer}`
+
+Existiam neste diretório e **nunca foram instalados em produção** — o `HISTORICO.md:3516` já
+registrava isso em outubro, e nada fechou a lacuna até 12/12/2026, quando o journal tinha 502 MB
+com entradas desde **25/07**. Foram **removidos** em vez de instalados, por dois motivos:
+
+1. `journalctl --vacuum-time=30d` apaga por **idade** o journal **inteiro do host** — o journald não
+   segmenta por unit sem namespace dedicado. Jogaria fora a única série histórica que existe.
+2. O argumento que justificava apagar estava errado. A #241 e a #243 não conseguiram provar acesso a
+   arquivo exposto, e a causa real era a **permissão do `access.log` do nginx**, não a rotação do
+   journal. Apagar log por higiene seria destruir justamente a evidência que faltou.
+
+Teto por tamanho resolve o crescimento sem escolher o que esquecer.
+
+### ⚠️ Medir o uso com `du`, nunca com `journalctl --disk-usage`
+
+```
+du -sh /var/log/journal                    →  502M     ← o número real
+journalctl --disk-usage   (como `prod`)    →   55,9M   ← só o que ele consegue ABRIR
+```
+
+`--disk-usage` conta apenas os arquivos acessíveis ao chamador, e o `prod` **não** está no grupo
+`systemd-journal`. Dimensionar o teto a partir desse número é como esta mudança quase saiu: um
+`SystemMaxUse=500M` escolhido sobre "55,9 MB" teria vacuumado o arquivo de 15/10, que é exatamente
+o que carrega julho→outubro. O uso é contado por **tamanho de arquivo**, não por conteúdo — o
+journald prealoca 80 MB por arquivo de system journal e rotaciona a cada ~11 dias.
