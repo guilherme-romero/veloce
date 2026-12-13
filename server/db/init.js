@@ -77,6 +77,18 @@ const migrations = [
   // sem a marca o conserto some no primeiro sync de janela longa. É o
   // "manual wins" que as pesagens já têm, trazido para as atividades.
   'ALTER TABLE garmin_activities ADD COLUMN calorias_ignorada INTEGER NOT NULL DEFAULT 0',
+  /* BUG-102: mesma ideia para a DISTÂNCIA. A atividade 21591570301 (18/01/2026)
+     veio da Garmin com `distance: 15300` sobre 317 s de movimento — 170,7 km/h —
+     enquanto o `maxSpeed` da MESMA resposta diz 7,399 m/s (26,6 km/h). Não é
+     bug de leitura nossa: os dois endpoints de resumo da Garmin repetem 15300,
+     e só o fluxo de amostras dela (`sumDistance` final = 1303,67 m) e a
+     polyline (~1,33 km) contam a verdade. A Garmin não expõe edição de
+     distância (a lib tem set_activity_name/type/description e mais nada), então
+     corrigir lá em cima não é possível — o conserto vive aqui, e esta marca é o
+     que o faz sobreviver ao próximo sync de janela longa. Protege também
+     `velocidade_avg`, que a Garmin deriva da distância e por isso veio errada
+     pelo mesmo fator. */
+  'ALTER TABLE garmin_activities ADD COLUMN distancia_ignorada INTEGER NOT NULL DEFAULT 0',
   "ALTER TABLE garmin_sync_meta ADD COLUMN ultimo_provedor TEXT",
   'ALTER TABLE garmin_sync_meta ADD COLUMN personal_api_falha_desde TEXT',
   'ALTER TABLE garmin_sync_meta ADD COLUMN personal_api_ultimo_erro TEXT',

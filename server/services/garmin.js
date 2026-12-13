@@ -274,10 +274,19 @@ async function getActivityHrZones(activityId) {
 // **1095**, e um `POST /api/garmin/sync {days:365}` traria os valores de volta
 // em silêncio.
 //
-// A coluna NÃO entra no INSERT nem no SET: linha nova nasce com o DEFAULT 0, e
-// linha marcada preserva a marca entre syncs. Só o resto dos campos é
-// atualizado — a atividade segue espelhando a Garmin em distância, tempo e FC,
-// que naqueles dois registros estão corretos.
+// `distancia_ignorada = 1` faz o mesmo pela DISTÂNCIA e pela `velocidade_avg`
+// (BUG-102, atividade 21591570301): a Garmin devolve `distance: 15300` sobre
+// 317 s, 170,7 km/h, contra `maxSpeed` 7,399 m/s na MESMA resposta. Os dois
+// endpoints de resumo dela repetem o valor; só o fluxo de amostras
+// (`sumDistance` final = 1303,67 m) e a polyline (~1,33 km) contam a verdade, e
+// a Garmin não expõe edição de distância. As duas vêm juntas porque a Garmin
+// deriva a média da distância — proteger uma e deixar a outra espelhando
+// devolveria o par incoerente que originou o bug.
+//
+// As colunas de marca NÃO entram no INSERT nem no SET: linha nova nasce com o
+// DEFAULT 0, e linha marcada preserva a marca entre syncs. Só o resto dos
+// campos é atualizado — a atividade segue espelhando a Garmin em tempo, FC e
+// elevação, que nesses registros estão corretos.
 const ACTIVITY_UPSERT_SQL = `
   INSERT INTO garmin_activities (
     id_garmin, nome, tipo, data_inicio, inicio_local, inicio_gmt, distancia_m,
@@ -291,11 +300,17 @@ const ACTIVITY_UPSERT_SQL = `
     @calorias, @device_id, @payload
   )
   ON CONFLICT(id_garmin) DO UPDATE SET
-    nome=excluded.nome, tipo=excluded.tipo, distancia_m=excluded.distancia_m,
+    nome=excluded.nome, tipo=excluded.tipo,
+    distancia_m=CASE WHEN garmin_activities.distancia_ignorada = 1
+                     THEN garmin_activities.distancia_m
+                     ELSE excluded.distancia_m END,
     tempo_mov_s=excluded.tempo_mov_s, tempo_total_s=excluded.tempo_total_s,
     elevacao_m=excluded.elevacao_m, fc_media=excluded.fc_media, fc_max=excluded.fc_max,
     watts_avg=excluded.watts_avg, watts_max=excluded.watts_max,
-    cadencia_avg=excluded.cadencia_avg, velocidade_avg=excluded.velocidade_avg,
+    cadencia_avg=excluded.cadencia_avg,
+    velocidade_avg=CASE WHEN garmin_activities.distancia_ignorada = 1
+                        THEN garmin_activities.velocidade_avg
+                        ELSE excluded.velocidade_avg END,
     velocidade_max=excluded.velocidade_max,
     calorias=CASE WHEN garmin_activities.calorias_ignorada = 1
                   THEN garmin_activities.calorias

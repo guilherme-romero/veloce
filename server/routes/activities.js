@@ -184,11 +184,14 @@ async function routes(fastify) {
       -- vel <= vmax e o invariante FISICO: a media de um passeio nao pode
       -- superar o pico dele. E o que pega a distancia corrompida descrita no
       -- comentario de TETO_VEL_MS. O teto absoluto e a rede para quando vmax
-      -- e NULL (ha uma atividade assim) ou veio corrompido junto.
+      -- e NULL (ha uma atividade assim) ou veio corrompido junto. vmax <= 0 vale
+      -- como AUSENTE: o Strava grava 0 quando nao tem pico (a atividade 17618154815
+      -- tem vmax 0 com media de 15,3 km/h, coerente), e trata-lo como pico real
+      -- descartaria passeio bom em silencio.
       -- (sem crases nem acentos: isto vive dentro de um template literal)
-      (SELECT vel  FROM combined WHERE vel > 0 AND dist >= ? AND vel <= ? AND (vmax IS NULL OR vel <= vmax) ORDER BY vel DESC LIMIT 1) AS vel_value,
-      (SELECT nome FROM combined WHERE vel > 0 AND dist >= ? AND vel <= ? AND (vmax IS NULL OR vel <= vmax) ORDER BY vel DESC LIMIT 1) AS vel_nome,
-      (SELECT d    FROM combined WHERE vel > 0 AND dist >= ? AND vel <= ? AND (vmax IS NULL OR vel <= vmax) ORDER BY vel DESC LIMIT 1) AS vel_data,
+      (SELECT vel  FROM combined WHERE vel > 0 AND dist >= ? AND vel <= ? AND (vmax IS NULL OR vmax <= 0 OR vel <= vmax) ORDER BY vel DESC LIMIT 1) AS vel_value,
+      (SELECT nome FROM combined WHERE vel > 0 AND dist >= ? AND vel <= ? AND (vmax IS NULL OR vmax <= 0 OR vel <= vmax) ORDER BY vel DESC LIMIT 1) AS vel_nome,
+      (SELECT d    FROM combined WHERE vel > 0 AND dist >= ? AND vel <= ? AND (vmax IS NULL OR vmax <= 0 OR vel <= vmax) ORDER BY vel DESC LIMIT 1) AS vel_data,
 
       (SELECT mov  FROM combined WHERE mov > 0 ORDER BY mov DESC LIMIT 1) AS mov_value,
       (SELECT nome FROM combined WHERE mov > 0 ORDER BY mov DESC LIMIT 1) AS mov_nome,
