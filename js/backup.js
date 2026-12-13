@@ -555,8 +555,14 @@ async function cargaHistorica() {
   try { if (window.Home) Home.load(); } catch (_) {}
 }
 
-function exportWeightsCSV() {
+async function exportWeightsCSV() {
   try {
+    // ⚠️ O botão de backup vive no CABEÇALHO (js/app.js:760), então este export
+    // roda de qualquer seção — inclusive de Início, sem nunca ter passado por
+    // Perfil. Sem o `ensure`, o cache vinha vazio e a tela dizia "Nenhuma
+    // pesagem registrada" a quem tem 75 no banco (BUG-103): falso negativo, não
+    // erro. O router só garante a fatia em Perfil/Histórico/Desempenho.
+    await window.Storage?.ensure(['weights'])?.catch(() => []);
     const weights = Storage.getWeights().sort((a, b) => a.data.localeCompare(b.data));
     if (!weights.length) { toast('Nenhuma pesagem registrada', { kind: 'error' }); return; }
     // Quota campos e neutraliza fórmulas (CSV/formula injection): prefixa com

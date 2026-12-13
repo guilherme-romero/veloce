@@ -33,32 +33,10 @@ function jsFiles(dir, out = []) {
   return out;
 }
 
-/**
- * Zera comentários preservando o COMPRIMENTO (troca por espaço), pra que os
- * números de linha do arquivo original continuem valendo. Um comentário que
- * documenta o bug — e este repo tem um, em cima do eixo consertado — citaria a
- * forma defeituosa e acusaria falso-positivo; comentário não chega ao canvas.
- */
-function semComentarios(src) {
-  let out = '', i = 0;
-  while (i < src.length) {
-    const c = src[i], d = src[i + 1];
-    if (c === '/' && d === '/') {
-      while (i < src.length && src[i] !== '\n') { out += ' '; i++; }
-    } else if (c === '/' && d === '*') {
-      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) { out += src[i] === '\n' ? '\n' : ' '; i++; }
-      out += '  '; i += 2;
-    } else if (c === '"' || c === "'" || c === '`') {
-      out += c; i++;
-      while (i < src.length && src[i] !== c) {
-        if (src[i] === '\\') { out += src[i]; i++; }
-        if (i < src.length) { out += src[i]; i++; }
-      }
-      if (i < src.length) { out += src[i]; i++; }
-    } else { out += c; i++; }
-  }
-  return out;
-}
+// `semComentarios` mora em tests/sem-comentarios.js desde o BUG-103: a guarda
+// de fatias do Storage precisa da mesma coisa, e duas cópias de um varredor de
+// comentários divergem — foi o que as três cores de grade ensinaram.
+const { semComentarios } = require('./sem-comentarios.js');
 
 const ARQUIVOS = jsFiles(path.join(RAIZ, 'js'))
   .map(p => ({ rel: path.relative(RAIZ, p), src: semComentarios(fs.readFileSync(p, 'utf8')) }));

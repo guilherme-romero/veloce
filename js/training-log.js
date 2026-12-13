@@ -32,7 +32,11 @@ function getForDate(iso) {
 function get90DayStats() {
   const d90 = new Date();
   d90.setDate(d90.getDate() - 89);
-  const d90ISO = d90.toISOString().slice(0, 10);
+  // `Utils.dataLocalISO` e nao `toISOString().slice(0,10)`: o segundo converte
+  // para UTC antes de cortar, entao entre 21h e a meia-noite em Sao Paulo o dia
+  // vira o SEGUINTE e a janela de 90 dias comeca um dia adiantada — a familia do
+  // BUG-#88 (#151), que ja custou BUG-100 e BUG-101 em testes.
+  const d90ISO = window.Utils.dataLocalISO(d90);
 
   const log     = Storage.getTrainingLog().filter(e => e.data >= d90ISO);
   const weights = Storage.getWeights().filter(w => w.data >= d90ISO && w.tipo === 'atual');

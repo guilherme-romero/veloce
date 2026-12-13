@@ -754,12 +754,33 @@
       },
       options: {
         responsive: true, maintainAspectRatio: false,
+        // `cutout` igual ao das outras três roscas do app (#266): esta era a
+        // única sem, e saía como pizza cheia no meio de um padrão de donut.
+        cutout: '62%',
         plugins: {
-          legend: { position: 'right', labels: { color: '#9299a8', boxWidth: 12, font: { size: 11 } } },
-          tooltip: { ...TOOLTIP_STYLE, callbacks: { label: c => {
-            const pct = total ? Math.round((c.raw / total) * 100) : 0;
-            return `${c.label}: ${pct}% · ${window.Utils.fmtDuracaoCurta(c.raw)}`;
-          } } },
+          legend: {
+            position: 'right',
+            labels: {
+              // Token, não hex: a cor do tick acompanha o tema (#206/#266).
+              color: window.ChartBase.cor('muted'), boxWidth: 12, font: { size: 11 },
+              // #274 — a legenda passa a dizer % e tempo. O dado já existia, mas
+              // só no tooltip: era preciso passar o mouse em cada fatia para ler
+              // o que cabia ao lado, e no celular isso é pior ainda. A conta mora
+              // em Utils.fmtZonaFC, usada também pelo tooltip logo abaixo —
+              // duas cópias da mesma conta foi como o app chegou a três cores de
+              // grade diferentes (BUG-099).
+              generateLabels: (chart) => chart.data.labels.map((lbl, i) => {
+                const cor = chart.data.datasets[0].backgroundColor[i];
+                return {
+                  text: `${lbl} · ${window.Utils.fmtZonaFC(chart.data.datasets[0].data[i], total)}`,
+                  fillStyle: cor, strokeStyle: cor, lineWidth: 0, hidden: false, index: i,
+                };
+              }),
+            },
+          },
+          tooltip: { ...TOOLTIP_STYLE, callbacks: {
+            label: c => `${c.label}: ${window.Utils.fmtZonaFC(c.raw, total)}`,
+          } },
         },
       },
     });

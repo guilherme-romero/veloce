@@ -247,12 +247,15 @@
     wireSelector();
 
     try {
-      // As pesagens vêm do Storage, não da rede (#215): `Storage.loadAll()` já
-      // trouxe a coleção `weights` no boot (js/storage.js:125), e buscar de
-      // novo era uma requisição redundante a cada entrada em Desempenho.
-      // ⚠️ No gêmeo mobile esta MESMA linha não é redundante — lá o boot carrega
-      // só ['profile','training-log'] de propósito —, e por isso a correção de
-      // lá é `Storage.load(['weights'])`, não ler do cache.
+      // As pesagens vêm do Storage, não da rede (#215) — mas ⚠️ **não é mais o
+      // boot que as traz**: este comentário dizia "`Storage.loadAll()` já trouxe
+      // no boot" e isso deixou de valer na #216, quando a fatia saiu do caminho
+      // crítico (hoje o boot leva só ['profile','training-log','rides'],
+      // js/app.js:694). Quem garante aqui é o ROUTER, no ramo `proximo-treino`
+      // (js/router.js:166-168) — esta seção está coberta, e por isso não repete
+      // o `ensure`. O Insights lia pelo mesmo caminho e NÃO tinha quem
+      // garantisse: foi o BUG-103. A guarda de tests/storage-fatias.test.js
+      // fixa esse pareamento arquivo → quem carrega.
       const [unified, zoneDist] = await Promise.all([
         window.UnifiedActivities.get(180).catch(() => ({ items: [] })),
         window.Api.get('/garmin/zone-distribution-by-activity?days=180').catch(() => ({ items: [] })),

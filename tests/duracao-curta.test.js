@@ -169,3 +169,55 @@ test('o invólucro maiúsculo do mobile preserva as bordas do canônico', () => 
   assert.equal(up(null), '—',       'travessão não vira "—".toUpperCase() estranho');
   assert.equal(up(-5),   '—');
 });
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Utils.fmtZonaFC (#274) — o par "percentual · tempo" da legenda e do tooltip.
+
+   Promovido pelo mesmo motivo que o fmtDuracaoCurta: a conta do percentual
+   vivia DENTRO do callback de tooltip da rosca de zonas, e o pedido era mostrar
+   o mesmo na legenda. Copiar a conta para o segundo lugar é como o app chegou a
+   três cores de grade diferentes (BUG-099) — então ela saiu de lá.
+═══════════════════════════════════════════════════════════════════════ */
+
+const z = Utils.fmtZonaFC;
+
+test('fmtZonaFC: o formato é "pct% · tempo", com o mesmo tempo do canônico', () => {
+  assert.equal(z(15120, 44400), '34% · 4h12');
+  assert.equal(z(44400, 44400), '100% · 12h20', 'zona única leva 100%');
+  assert.equal(z(3420, 44400), '8% · 57min');
+});
+
+test('fmtZonaFC: sem total utilizável, devolve só o tempo — não inventa "0%"', () => {
+  // Total 0 acontece de verdade: é o estado "sem dado de zona no período", que
+  // o próprio gráfico trata antes (js/activities.js). Dividir por ele daria
+  // Infinity/NaN, e exibir "0%" afirmaria uma proporção que não se mediu.
+  assert.equal(z(100, 0), '2min');
+  assert.equal(z(100, null), '2min');
+  assert.equal(z(100, undefined), '2min');
+  assert.equal(z(100, -1), '2min', 'total negativo é dado corrompido, não proporção');
+});
+
+test('fmtZonaFC: herda as bordas do fmtDuracaoCurta em vez de refazê-las', () => {
+  assert.equal(z(0, 44400), '0% · 0min');
+  assert.equal(z(30, 44400), '0% · 1min', 'zona de 30s existe e não pode sumir por arredondamento');
+  assert.equal(z(null, 44400), '0% · —', 'tempo inválido continua travessão');
+});
+
+test('a rosca de zona FC do histórico DELEGA — não refaz a conta do percentual', () => {
+  // Guarda da classe, não do caso: legenda e tooltip do mesmo gráfico têm de
+  // sair da mesma função. Se alguém reintroduzir `/ total * 100` ali, isto cai.
+  const fs = require('node:fs');
+  const path = require('node:path');
+  // Comentário zerado pelo helper compartilhado: o comentário que documenta
+  // ESTA promoção, em cima do gráfico, cita `Utils.fmtZonaFC` e contaria como
+  // terceira ocorrência. Mesmo falso-positivo que `charts-padrao` já tinha.
+  const { semComentarios } = require('./sem-comentarios.js');
+  const src = semComentarios(fs.readFileSync(path.join(__dirname, '..', 'js', 'activities.js'), 'utf8'));
+  const ini = src.indexOf("const zoneCanvas = $('zoneDistChart')");
+  assert.ok(ini > 0, 'o gráfico de zona mudou de nome — reavalie esta guarda');
+  const bloco = src.slice(ini, src.indexOf('\n  }\n', ini));
+  const ocorrencias = (bloco.match(/fmtZonaFC/g) || []).length;
+  assert.equal(ocorrencias, 2, 'legenda e tooltip, as duas pela mesma função');
+  assert.ok(!/\/\s*total\s*\)\s*\*\s*100/.test(bloco),
+    'voltou a calcular o percentual à mão dentro do gráfico');
+});

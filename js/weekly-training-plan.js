@@ -308,6 +308,11 @@
     const activities = (unified && unified.items) || [];
     const { ctl, atl, tsb } = window.Metrics.calcTSBMetrics(activities, u.fcMax);
 
+    // ⚠️ `ensure` antes de ler (BUG-103): a fatia `weights` saiu do boot na #216
+    // e o router não a garante na seção de Treino. Sem isto, gerar o plano sem
+    // ter passado por Perfil mandava `tendenciaPeso: null` para a IA — insumo a
+    // menos, em silêncio, num prompt que custa chamada de provedor.
+    await window.Storage?.ensure(['weights'])?.catch(() => []);
     const pesoAnalise = window.WeightStats.weightAnalysis(u, window.Storage.getWeights());
     const tendenciaPeso = pesoAnalise.ok ? { taxaKgSem: pesoAnalise.taxaKgSem, msg: pesoAnalise.msg } : null;
 
