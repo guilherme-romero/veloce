@@ -761,8 +761,14 @@
           legend: {
             position: 'right',
             labels: {
-              // Token, não hex: a cor do tick acompanha o tema (#206/#266).
-              color: window.ChartBase.cor('muted'), boxWidth: 12, font: { size: 11 },
+              /* `muted2` e não `muted`: trocar o hex `#9299a8` por `cor('muted')`
+                 (#8b95a1) baixou o contraste de 6,23 para 5,87 sobre
+                 `--surface` — e, pior, a legenda DEIXOU DE SER só uma chave
+                 ("Z1") e passou a carregar dado ("Z1 · 34% · 4h12") a 11px.
+                 Texto com número é conteúdo, e conteúdo pede o token de leitura:
+                 `--muted2` (#c4ccd4) dá 10,98. O relato foi do usuário, logo
+                 depois da v2.12.60. */
+              color: window.ChartBase.cor('muted2'), boxWidth: 12, font: { size: 11 },
               // #274 — a legenda passa a dizer % e tempo. O dado já existia, mas
               // só no tooltip: era preciso passar o mouse em cada fatia para ler
               // o que cabia ao lado, e no celular isso é pior ainda. A conta mora

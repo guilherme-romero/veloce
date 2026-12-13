@@ -15,9 +15,24 @@
   function _todayISO() {
     return window.Utils.dataLocalISO();   // #151 — fonte única
   }
+  /* ⚠️ A MESMA armadilha do filtro de recordes, e eu consertei só metade na
+     v2.12.61: a data de PR da Garmin já vem com hora
+     ('2026-05-24T12:18:27.0'), então `iso + 'T12:00:00'` produz Invalid Date —
+     e aqui o resultado ia direto para a TELA, como "São Paulo Ciclismo de rua em
+     Invalid Date.". O sino voltou a tocar e passou a exibir o defeito que antes
+     ficava escondido pelo filtro quebrado. `Records.parseIsoDate` é a conta
+     única; o `includes('T')` é a rede para quando o core não carregou, e é o
+     mesmo idioma de js/activities.js:65. */
   function _fmtDate(iso) {
-    try { return new Date(iso + 'T12:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }); }
-    catch { return iso || ''; }
+    try {
+      const d = window.Records?.parseIsoDate?.(iso)
+             || new Date(String(iso).includes('T') ? iso : iso + 'T12:00:00');
+      if (!d || isNaN(d.getTime())) return '';
+      // O mês abreviado do ICU em pt-BR já termina em ponto ("08 de dez."), e a
+      // frase do sino acrescenta outro: sairia "em 08 de dez..". Mesmo
+      // `.replace` que o PDF e o Insights já fazem nesse formato.
+      return d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace(/\.$/, '');
+    } catch { return ''; }
   }
   function _esc(s) { return (window.esc || (x => String(x == null ? '' : x)))(s); }
 
@@ -69,7 +84,9 @@
         id: `pr:${ult.d}:${n}`,
         icon: 'fa-trophy', color: 'var(--lime)',
         title: n > 1 ? `${n} novos recordes` : 'Novo recorde!',
-        text: `${_esc(ult.p.activity_name || 'atividade')} em ${_fmtDate(ult.d)}` +
+        // Sem data utilizável a frase sai sem o "em", em vez de "em " solto ou
+        // "em Invalid Date": o nome da atividade já é a informação.
+        text: `${_esc(ult.p.activity_name || 'atividade')}${_fmtDate(ult.d) ? ` em ${_fmtDate(ult.d)}` : ''}` +
               (n > 1 ? ` e mais ${n - 1}.` : '.'),
       }];
     } catch { return []; }
