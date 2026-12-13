@@ -139,6 +139,17 @@ test('escalaMobile devolve o padrão mobile e aceita override', () => {
    aquela propriedade nunca chegava ao desenho.
 ═══════════════════════════════════════════════════════════════════════ */
 
+/** Recorte do `generateLabels:` até o fecho do `.map(...)` que ele devolve.
+ *  Janela fixa em caracteres não serve: `semComentarios` preserva o COMPRIMENTO,
+ *  então um comentário grande empurra o campo para fora do recorte e a guarda
+ *  passa a reprovar código correto — foi o que aconteceu na primeira versão. */
+function blocoGenerateLabels(src) {
+  const i = src.indexOf('generateLabels');
+  if (i < 0) return '';
+  const fim = src.indexOf('}),', i);
+  return src.slice(i, fim < 0 ? src.length : fim + 3);
+}
+
 test('todo generateLabels próprio devolve fontColor', () => {
   const comGenerate = ARQUIVOS.filter(f => /\bgenerateLabels\s*:/.test(f.src));
   assert.ok(comGenerate.length >= 1,
@@ -147,12 +158,26 @@ test('todo generateLabels próprio devolve fontColor', () => {
   for (const f of comGenerate) {
     // Do `generateLabels:` até o fecho do `.map(...)` que ele devolve: basta
     // olhar o trecho, porque o objeto é montado ali mesmo.
-    const i = f.src.indexOf('generateLabels');
-    const trecho = f.src.slice(i, i + 900);
+    const trecho = blocoGenerateLabels(f.src);
     assert.ok(/fontColor\s*:/.test(trecho),
       `${f.rel}: generateLabels sem \`fontColor\`. O Chart.js pinta o texto com ` +
       '`fillStyle = legendItem.fontColor` e NÃO cai para `labels.color`; sem ele ' +
       'o canvas recebe undefined, ignora, e mantém a cor anterior do contexto ' +
       '(a mesma armadilha do BUG-099).');
+  }
+});
+
+test('generateLabels próprio deriva `hidden` do chart, em vez de cravar', () => {
+  // A lib risca o rótulo do item oculto com `{strikethrough: legendItem.hidden}`
+  // (js/lib/chart-4.4.0.umd.min.js). Com `hidden: false` cravado, o clique
+  // escondia a fatia — o `onClick` padrão chama `toggleDataVisibility` — e o
+  // rótulo ficava intacto, destoando das outras três roscas do app, que usam o
+  // generateLabels PADRÃO e por isso já riscavam. Relatado pelo usuário.
+  for (const f of ARQUIVOS.filter(x => /\bgenerateLabels\s*:/.test(x.src))) {
+    const trecho = blocoGenerateLabels(f.src);
+    assert.ok(!/hidden\s*:\s*(false|true)\b/.test(trecho),
+      `${f.rel}: \`hidden\` cravado em generateLabels — o risco do item oculto sai de lá`);
+    assert.ok(/hidden\s*:\s*!?\w+\.(getDataVisibility|isDatasetVisible)/.test(trecho),
+      `${f.rel}: \`hidden\` tem de vir de getDataVisibility/isDatasetVisible do chart`);
   }
 });

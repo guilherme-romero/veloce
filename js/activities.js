@@ -790,7 +790,15 @@
                   // `fontColor` é o que de fato pinta o TEXTO (ver acima);
                   // `fillStyle`/`strokeStyle` pintam só o quadradinho da zona.
                   fontColor: COR_LEGENDA,
-                  fillStyle: cor, strokeStyle: cor, lineWidth: 0, hidden: false, index: i,
+                  /* `hidden` tem de vir do CHART, não ser cravado: é dele que
+                     sai o risco no texto do item oculto — a lib desenha com
+                     `{strikethrough: legendItem.hidden}`. Com `false` fixo, o
+                     clique escondia a fatia (o `onClick` padrão chama
+                     `toggleDataVisibility`) mas o rótulo continuava intacto, ao
+                     contrário das outras três roscas do app, que usam o
+                     `generateLabels` PADRÃO e por isso já faziam certo. */
+                  hidden: !chart.getDataVisibility(i),
+                  fillStyle: cor, strokeStyle: cor, lineWidth: 0, index: i,
                 };
               }),
             },
