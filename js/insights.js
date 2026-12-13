@@ -1011,6 +1011,16 @@
     try { await window.LazyLib?.chart(); } catch (e) { console.warn('[insights] Chart.js', e); }
 
     try {
+      // ⚠️ `Storage.ensure(['weights'])` entra AQUI, e não no router (BUG-103):
+      // a fatia `weights` saiu do boot na #216 (hoje o boot leva só
+      // ['profile','training-log','rides'], js/app.js:694) e cada seção passou
+      // a pedi-la na entrada. O router faz isso em Perfil, Histórico e
+      // Desempenho — e NUNCA fez no Insights. Quem abrisse #/insights direto
+      // (deep link, F5 na seção, PWA restaurando a rota) chegava com zero
+      // pesagens, e o gráfico Intensidade/kg saía com trimpKg = 0 nas 12
+      // semanas: achatado, sem erro nenhum no console. Fica no módulo porque
+      // ele já é dono das suas outras oito dependências de dados, e o `ensure`
+      // tem TTL (js/storage.js:216) — custa zero com a marca fresca.
       const [unified, health, readiness, prs, scores, vo2max, weeklyRec, rideRec] = await Promise.all([
         window.UnifiedActivities.get(180).catch(() => ({ items: [] })),
         window.Api.get('/garmin/health?days=60').catch(() => []),
@@ -1020,6 +1030,7 @@
         window.Api.get('/garmin/vo2max').catch(() => null),
         window.Api.get('/activities/weekly-records').catch(() => null),
         window.Api.get('/activities/ride-records').catch(() => null),
+        window.Storage?.ensure(['weights'])?.catch(() => []),
       ]);
 
       const activities = (unified && unified.items) || [];

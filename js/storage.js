@@ -361,6 +361,14 @@ const Storage = {
   // Versão async — busca resumo de atividades Strava/Garmin (campos
   // selecionados, não payload bruto). Fase 13.2.2.
   exportJSON: async () => {
+    /* ⚠️ Garante as quatro coleções antes de serializar (BUG-103). Este é o
+       caso mais grave da classe: o botão de backup é do CABEÇALHO e roda de
+       qualquer seção, então quem exportasse de Início — sem ter visitado
+       Perfil, Passeios e Rotas — levava um JSON com `weights: []` e
+       `routes: []`. Não é tela errada, é ARQUIVO DE BACKUP incompleto, e o
+       defeito só apareceria no dia de restaurar. A fatia saiu do boot na #216
+       (js/app.js:694) e nada aqui acompanhou. */
+    await Storage.ensure(['weights', 'rides', 'training-log', 'routes']).catch(() => []);
     let activitiesSummary = [];
     try {
       const r = await window.UnifiedActivities.get(1825);  // ≈ 5 anos

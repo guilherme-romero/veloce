@@ -355,4 +355,27 @@ function fmtDuracaoCurta(segundos) {
   return h > 0 ? `${h}h${String(m).padStart(2, '0')}` : `${m}min`;
 }
 
-window.Utils = Object.assign(window.Utils || {}, { calcTrainingStreak, wmoIcon, estimateRideTimeMin, dataLocalISO, mesLocalISO, fmtDataHoraLocal, segundaDaSemanaISO, fmtDuracaoCurta });
+/* ── fmtZonaFC — "34% · 4h12" para rótulo de zona de FC (#274) ──────────
+ *
+ * Fonte ÚNICA do par percentual + tempo das zonas. Nasceu de uma duplicação em
+ * potencial: a conta já existia dentro do callback de tooltip da rosca de zonas
+ * (js/activities.js), e o pedido era mostrar o mesmo na legenda. Duas cópias da
+ * mesma conta em gráfico é exatamente como o app acabou com TRÊS cores de grade
+ * diferentes (BUG-099) — então a conta saiu de lá e virou isto.
+ *
+ * `total` é o denominador (soma de todas as zonas), não o valor da zona: sem
+ * total não há percentual, e devolver "0%" seria afirmar o que não se sabe.
+ *
+ * @param  {number} segundos — tempo na zona
+ * @param  {number} total    — tempo somado de todas as zonas
+ * @return {string} "34% · 4h12" · "4h12" se o total não permitir percentual
+ */
+function fmtZonaFC(segundos, total) {
+  const tempo = fmtDuracaoCurta(segundos);
+  const t = Number(total);
+  if (!isFinite(t) || t <= 0) return tempo;
+  const pct = Math.round((Number(segundos) / t) * 100);
+  return isFinite(pct) ? `${pct}% · ${tempo}` : tempo;
+}
+
+window.Utils = Object.assign(window.Utils || {}, { calcTrainingStreak, wmoIcon, estimateRideTimeMin, dataLocalISO, mesLocalISO, fmtDataHoraLocal, segundaDaSemanaISO, fmtDuracaoCurta, fmtZonaFC });
