@@ -176,7 +176,7 @@
     const meta = Storage.getUser().pesoMeta;
     const datasets = [{
       data: pts.map(p => +p.peso.toFixed(1)),
-      borderColor: '#c6f135', borderWidth: 2, tension: .3,
+      borderColor: ChartBase.cor('lime'), borderWidth: 2, tension: .3,
     }];
     // #91: linha de tendência (mesma regressão do core usada na previsão).
     if (analise && analise.ok && analise.t0 != null && analise.slope != null) {
@@ -185,13 +185,13 @@
         ((new Date(iso + 'T12:00:00').getTime() - analise.t0) / DAY)).toFixed(1);
       datasets.push({
         data: pts.map(p => trend(p.data)),
-        borderColor: '#8b95a1', borderWidth: 1.5, borderDash: [5, 4], pointRadius: 0, tension: 0,
+        borderColor: ChartBase.cor('muted'), borderWidth: 1.5, borderDash: [5, 4], pointRadius: 0, tension: 0,
       });
     }
     if (meta) {
       datasets.push({
         data: pts.map(() => meta),
-        borderColor: '#ec3a8b', borderWidth: 1, borderDash: [4, 4],
+        borderColor: ChartBase.cor('magenta'), borderWidth: 1, borderDash: [4, 4],
       });
     }
 
@@ -200,8 +200,8 @@
       data: { labels: pts.map(p => MShell.fmtDate(p.data)), datasets },
       options: {
         scales: {
-          x: { ticks: { color: '#8b95a1', font: { size: 9 }, maxTicksLimit: 4 }, grid: { display: false } },
-          y: { ticks: { color: '#8b95a1', font: { size: 9 }, maxTicksLimit: 4 }, grid: { color: '#2a313a' } },
+          x: ChartBase.escalaMobile({ grid: { display: false } }),
+          y: ChartBase.escalaMobile(),
         },
       },
     });
@@ -225,6 +225,8 @@
       metaHTML(user, analise, daily) +
       `<div class="m-card">
          <div class="m-card-head"><span class="m-eyebrow">Peso · 6 meses</span></div>
+         <!-- 150px e não os 180px da .m-chart: a faixa de peso de 6 meses é
+              estreita, e o gráfico alto só esticaria o ruído. Deliberado. -->
          <div class="m-chart" style="height:150px"><canvas id="m-perfil-chart"></canvas></div>
        </div>` +
       zonasHTML(user);
