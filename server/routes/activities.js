@@ -29,6 +29,19 @@ const EXCLUDED_STRAVA_TYPES = ['VirtualRide', 'EBikeRide'];
 // alcança, e o recorde para de significar qualquer coisa. Não se aplica aos
 // recordes de total (duração, calorias, mês), onde mais é inequivocamente mais.
 const PISO_DIST_M = 10000;
+
+// Teto de sanidade da velocidade MÉDIA, em m/s (60 km/h).
+//
+// Medido em produção em 13/12/2026, logo depois de a v2.12.57 subir: o recorde
+// saiu **170,7 km/h** num passeio de 15,3 km. A atividade (Garmin 21591570301,
+// 18/01/2026) traz `distancia_m = 15300` com `tempo_mov_s = 317` — e
+// `velocidade_max = 7,4 m/s`, MENOR que a média, o que é fisicamente
+// impossível. FC média 119 e 48 kcal batem com cinco minutos leves, então o
+// tempo está certo e a distância é que veio errada por um fator de 10.
+//
+// O piso de distância não pega isso: 15,3 km passa folgado. Um recorde com dado
+// podre é pior que recorde nenhum — é um número falso com cara de conquista.
+const TETO_VEL_MS = 60 / 3.6;
 const EXCLUDED_GARMIN_TYPES = ['virtual_ride', 'indoor_cycling', 'e_bike_fitness'];
 
 async function routes(fastify) {
@@ -148,12 +161,14 @@ async function routes(fastify) {
   const rideRecordsStmt = fastify.db.prepare(`
     WITH combined AS (
       SELECT data_inicio AS d, nome, distancia_m AS dist, tempo_mov_s AS mov,
-             velocidade_avg AS vel, watts_avg AS watts, calorias AS cal
+             velocidade_avg AS vel, velocidade_max AS vmax, watts_avg AS watts,
+             calorias AS cal
         FROM garmin_activities
        WHERE tipo IS NULL OR tipo NOT IN (${EXCLUDED_GARMIN_TYPES.map(() => '?').join(',')})
       UNION ALL
       SELECT s.data_inicio AS d, s.nome, s.distancia_m AS dist, s.tempo_mov_s AS mov,
-             s.velocidade_avg AS vel, s.watts_avg AS watts, NULL AS cal
+             s.velocidade_avg AS vel, s.velocidade_max AS vmax, s.watts_avg AS watts,
+             NULL AS cal
         FROM strava_activities s
         LEFT JOIN activity_links l ON l.strava_id = s.id_strava
        WHERE l.strava_id IS NULL
@@ -166,9 +181,14 @@ async function routes(fastify) {
        GROUP BY mes
     )
     SELECT
-      (SELECT vel  FROM combined WHERE vel > 0 AND dist >= ? ORDER BY vel DESC LIMIT 1) AS vel_value,
-      (SELECT nome FROM combined WHERE vel > 0 AND dist >= ? ORDER BY vel DESC LIMIT 1) AS vel_nome,
-      (SELECT d    FROM combined WHERE vel > 0 AND dist >= ? ORDER BY vel DESC LIMIT 1) AS vel_data,
+      -- vel <= vmax e o invariante FISICO: a media de um passeio nao pode
+      -- superar o pico dele. E o que pega a distancia corrompida descrita no
+      -- comentario de TETO_VEL_MS. O teto absoluto e a rede para quando vmax
+      -- e NULL (ha uma atividade assim) ou veio corrompido junto.
+      -- (sem crases nem acentos: isto vive dentro de um template literal)
+      (SELECT vel  FROM combined WHERE vel > 0 AND dist >= ? AND vel <= ? AND (vmax IS NULL OR vel <= vmax) ORDER BY vel DESC LIMIT 1) AS vel_value,
+      (SELECT nome FROM combined WHERE vel > 0 AND dist >= ? AND vel <= ? AND (vmax IS NULL OR vel <= vmax) ORDER BY vel DESC LIMIT 1) AS vel_nome,
+      (SELECT d    FROM combined WHERE vel > 0 AND dist >= ? AND vel <= ? AND (vmax IS NULL OR vel <= vmax) ORDER BY vel DESC LIMIT 1) AS vel_data,
 
       (SELECT mov  FROM combined WHERE mov > 0 ORDER BY mov DESC LIMIT 1) AS mov_value,
       (SELECT nome FROM combined WHERE mov > 0 ORDER BY mov DESC LIMIT 1) AS mov_nome,
@@ -189,9 +209,11 @@ async function routes(fastify) {
   fastify.get('/api/activities/ride-records', async () => {
     const row = rideRecordsStmt.get(
       ...EXCLUDED_GARMIN_TYPES, ...EXCLUDED_STRAVA_TYPES,
-      // Seis ?: o piso entra uma vez por subquery (valor, nome e data da
-      // velocidade, e as três da potência).
-      PISO_DIST_M, PISO_DIST_M, PISO_DIST_M, PISO_DIST_M, PISO_DIST_M, PISO_DIST_M,
+      // Nove ?: as três subqueries da velocidade levam piso + teto; as três da
+      // potência, só o piso (não há invariante equivalente para watts, e os
+      // dados de potência foram conferidos em produção).
+      PISO_DIST_M, TETO_VEL_MS, PISO_DIST_M, TETO_VEL_MS, PISO_DIST_M, TETO_VEL_MS,
+      PISO_DIST_M, PISO_DIST_M, PISO_DIST_M,
     );
     const linha = (v, n, d) => (v != null ? { value: v, nome: n, data: d } : null);
     return {
