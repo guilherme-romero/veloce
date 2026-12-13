@@ -246,8 +246,14 @@ function reportRenderClient() {
   }
 
   function recordsCard(rec) {
-    const tiles = rec.linhas.filter(l => !l.sintetica).slice(0, 3);
-    const lista = rec.linhas.filter(l => l.sintetica).concat(rec.linhas.filter(l => !l.sintetica).slice(3));
+    /* Os destaques saem da ORDEM CANÔNICA, não da origem (#276). Antes era
+       `filter(l => !l.sintetica).slice(0, 3)`: os três primeiros NATIVOS viravam
+       os destaques e todo o resto virava lista, o que fazia o PDF **ignorar** a
+       ordem do core e ter a sua própria. É o acoplamento que já produziu
+       divergência entre superfícies neste repo — a ordem tem de nascer num lugar
+       só, e esse lugar é js/core/records.js. */
+    const tiles = rec.linhas.slice(0, 3);
+    const lista = rec.linhas.slice(3);
     const tilesHtml = tiles.map(r => `<div style="background:${SURF2};border-radius:12px;padding:12px;border-top:3px solid ${LIME}">${eyebrowSmall(r.label)}<div style="font-family:'Bebas Neue',sans-serif;font-size:30px;line-height:.85">${esc(r.valor)}</div><div style="font-size:10.5px;color:${MUTED};margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.meta || '')}</div></div>`).join('');
     const listaHtml = lista.map(r => `<div style="display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:5px 0;border-bottom:1px solid ${BORDER}"><span style="color:#c4ccd4">${esc(r.label)}</span><strong>${esc(r.valor)}</strong></div>`).join('');
     return card(`
