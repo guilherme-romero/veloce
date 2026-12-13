@@ -198,7 +198,7 @@
     );
     const destaque = _year === 'all' ? null : _month;
     const corBarra = (i) => (destaque === 'all' || destaque == null || (i + 1) === destaque)
-      ? '#c6f135' : 'rgba(198,241,53,0.22)';
+      ? window.ChartBase.cor('lime') : window.ChartBase.corAlpha('lime', 0.22);
 
     window.ChartBase.destruirEm('m-act-volume'); _chart = null;   // #206
     _chart = mChart(canvas, {
@@ -214,10 +214,13 @@
       },
       options: {
         scales: {
-          x: { grid: { display: false },
-               ticks: { color: '#8b95a1', font: { size: 9 }, autoSkip: true, maxTicksLimit: 12 } },
-          y: { grid: { color: '#1c2128' }, border: { display: false },
-               ticks: { color: '#8b95a1', font: { size: 9 }, maxTicksLimit: 4 } },
+          // maxTicksLimit 12 (e não os 4 do padrão): o eixo x é de MESES, e o
+          // ponto do gráfico é justamente ver os doze.
+          x: window.ChartBase.escalaMobile({
+               grid: { display: false },
+               ticks: { color: window.ChartBase.cor('muted'), font: { size: 9 },
+                        autoSkip: true, maxTicksLimit: 12 } }),
+          y: window.ChartBase.escalaMobile(),
         },
         plugins: { tooltip: { callbacks: { label: (c) => `${c.parsed.y} km` } } },
       },

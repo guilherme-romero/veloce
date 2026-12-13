@@ -19,8 +19,12 @@
   const { esc, fmtNum, mChart } = MShell;
 
   let charts = [];
+  // Legenda em HTML: `var()` aqui é legítimo, o navegador resolve no CSS.
   const ZONA_COR = ['var(--z1)', 'var(--z2)', 'var(--z3)', 'var(--z4)', 'var(--z5)'];
-  const ZONA_HEX = ['#3b82f6', '#e5c024', '#22c55e', '#ef4444', '#a855f7'];
+  // Canvas: `var()` NÃO serve (ver renderCalorias) — e hex cravado tampouco,
+  // porque --z1..--z5 só existem no `:root` do mobile. Função, e não const, pra
+  // ler o CSS já aplicado em vez de congelar o fallback no load do script.
+  const zonaHex = () => [1, 2, 3, 4, 5].map(i => ChartBase.cor('z' + i));
 
   function destroyCharts() {
     charts.forEach(c => { try { c.destroy(); } catch (_) {} });
@@ -146,15 +150,14 @@
       data: {
         labels,
         datasets: [
-          { data: porSemana(ctlSerie), borderColor: '#c6f135', borderWidth: 2, tension: .35 },
-          { data: porSemana(atlSerie), borderColor: '#ec3a8b', borderWidth: 2, tension: .35 },
+          { data: porSemana(ctlSerie), borderColor: ChartBase.cor('lime'), borderWidth: 2, tension: .35 },
+          { data: porSemana(atlSerie), borderColor: ChartBase.cor('magenta'), borderWidth: 2, tension: .35 },
         ],
       },
       options: {
         scales: {
-          x: { grid: { display: false }, ticks: { color: '#8b95a1', font: { size: 9 } } },
-          y: { grid: { color: '#1c2128' }, border: { display: false },
-               ticks: { color: '#8b95a1', font: { size: 9 }, maxTicksLimit: 4 } },
+          x: ChartBase.escalaMobile({ grid: { display: false } }),
+          y: ChartBase.escalaMobile(),
         },
       },
     });
@@ -176,6 +179,8 @@
 
     el.innerHTML = `
       <div style="display:flex;align-items:center;gap:14px">
+        <!-- 130x130 inline, e não a .m-chart de 180px: uma rosca precisa ser
+             quadrada, senão sobra vão em cima e embaixo. Deliberado. -->
         <div style="width:130px;height:130px;flex:none;position:relative">
           <canvas id="m-ins-zone"></canvas>
         </div>
@@ -197,8 +202,8 @@
         labels: ['Z1', 'Z2', 'Z3', 'Z4', 'Z5'],
         datasets: [{
           data: seg.slice(0, 5),
-          backgroundColor: ZONA_HEX,
-          borderColor: '#14181d',
+          backgroundColor: zonaHex(),
+          borderColor: ChartBase.cor('surface'),
           borderWidth: 2,
         }],
       },
@@ -312,19 +317,30 @@
             },
           },
         },
+        // ⚠️ Estes três eixos passavam `color: 'var(--muted)'`. O canvas 2D NÃO
+        // resolve `var()`: um `fillStyle` inválido é IGNORADO e o contexto fica
+        // com o valor anterior, que nasce `#000000`. Os rótulos saíam pretos
+        // sobre `--surface`, praticamente ilegíveis — era o único gráfico do app
+        // com `var()` dentro das opções do Chart.js, e por isso o único com o
+        // sintoma. `tests/charts-padrao.test.js` fecha a classe.
         scales: {
-          x:  { ticks: { color: 'var(--muted)', font: { size: 9 },
+          x:  ChartBase.escalaMobile({
+                grid: { display: false },
+                ticks: { color: ChartBase.cor('muted'), font: { size: 9 },
                          // Mês alternado: 12 rótulos não cabem em 390px.
                          callback: (v, i) => (i % 2 === 0 ? rotulos[i] : '') },
-                grid: { display: false } },
-          y:  { position: 'left', beginAtZero: true,
-                ticks: { color: 'var(--muted)', font: { size: 9 }, maxTicksLimit: 4,
+              }),
+          y:  ChartBase.escalaMobile({
+                position: 'left', beginAtZero: true,
+                ticks: { color: ChartBase.cor('muted'), font: { size: 9 }, maxTicksLimit: 4,
                          callback: (v) => (v >= 1000 ? `${Math.round(v / 1000)}k` : v) },
-                grid: { color: ChartBase.GRADE } },
-          y2: { position: 'right', beginAtZero: true,
-                ticks: { color: 'var(--muted)', font: { size: 9 }, maxTicksLimit: 4,
+              }),
+          y2: ChartBase.escalaMobile({
+                position: 'right', beginAtZero: true,
+                grid: { display: false },
+                ticks: { color: ChartBase.cor('muted'), font: { size: 9 }, maxTicksLimit: 4,
                          callback: (v) => `${v}/h` },
-                grid: { display: false } },
+              }),
         },
       },
     });

@@ -19,7 +19,17 @@ const assert = require('node:assert');
 const { loadCore, loadUtils } = require('./core-load.js');
 
 const DIA = 86400000;
-const iso = (dias) => new Date(Date.now() - dias * DIA).toISOString().slice(0, 10);
+
+/* ⚠️ O corte TEM de ser calculado em hora LOCAL, com a mesma função que o
+   código de produção usa (`Utils.dataLocalISO`, #151/BUG-#88). Este helper
+   usava `toISOString().slice(0,10)`, que resolve em UTC: das 21:00 à
+   meia-noite em São Paulo o UTC já virou o dia, então o teste montava os itens
+   e esperava o corte um dia À FRENTE do que o `fatiar` calcula, e os quatro
+   testes de borda falhavam — só nessas três horas, o que é por que ninguém
+   viu. O comentário do `montar()` abaixo já citava a lição; o helper é que não
+   a seguia. */
+loadUtils();
+const iso = (dias) => global.window.Utils.dataLocalISO(new Date(Date.now() - dias * DIA));
 
 /* Histórico sintético com um item por "idade" escolhida para cair em cada lado
    das bordas que importam. */

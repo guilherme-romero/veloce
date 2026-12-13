@@ -45,7 +45,13 @@ const CE = require('../server/services/calendar-event.js');
 
 const log = { info() {}, warn() {}, error() {}, debug() {} };
 const TZ = { timeZone: 'America/Sao_Paulo' };
-const hoje = require('../server/utils/datas.js').diaLocalKey(new Date());
+// ⚠️ "Hoje" TEM de ser lido no fuso do CALENDÁRIO, a mesma fonte que o código
+// usa (calendar-inbox.js:694 — e o comentário ali explica por que não é o fuso
+// do processo). Isto era `diaLocalKey(new Date())`, o dia local de QUEM RODA o
+// teste: num runner em UTC, das 00:00 às 03:00, os dois divergem um dia e os
+// três casos de borda "passado/futuro" falhavam — foi assim que a CI reprovou
+// um PR que passava na máquina de desenvolvimento, às 23h em São Paulo.
+const hoje = CE.instanteNoFuso(new Date().toISOString(), TZ.timeZone).data;
 const amanha = CE.somaDias(hoje, 1);
 const ontem = CE.somaDias(hoje, -1);
 

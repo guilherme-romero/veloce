@@ -37,6 +37,15 @@
     surface: '#14181d',
     border:  '#2a313a',
     bg:      '#0d0f12',
+    /* Zonas de FC: tokens que SÓ existem no `:root` do mobile
+       (css/mobile.css:75). No desktop as roscas de zona montam a paleta na
+       mão; aqui o fallback é o valor do mobile, de propósito. */
+    z1:      '#3b82f6',
+    z2:      '#e5c024',
+    z3:      '#22c55e',
+    z4:      '#ef4444',
+    z5:      '#a855f7',
+    z6:      '#ec3a8b',
   };
 
   /* Cores de MARCA, não de tema: identidade de Garmin e Strava. Não vêm do
@@ -96,11 +105,26 @@
     });
   }
 
-  /** Eixo no tema escuro: grade discreta + tick muted. `extra` sobrescreve. */
-  function escalaDark(extra = {}) {
+  /**
+   * Escala padrão dos eixos nos gráficos MOBILE. `extra` sobrescreve.
+   *
+   * Substituiu a antiga `escalaDark()`, que tinha zero call sites: manter duas
+   * escalas quase iguais foi o que deixou o mobile com TRÊS cores de grade
+   * (`#1c2128`, `#2a313a` e esta) e DUAS de tick.
+   *
+   * Por que o mobile tem escala própria, e não a mesma do desktop: 390px não
+   * comporta a densidade de rótulos de uma tela larga — daí `font.size: 9` e
+   * o `maxTicksLimit` por padrão.
+   *
+   * ⚠️ As cores saem de `cor()`, nunca de hex cravado: o `:root` do mobile
+   * DIVERGE do desktop de propósito (css/mobile.css:53-56) — `--amber` é
+   * `#e5c024` ali contra `#f5d523` aqui. Hex do desktop numa view mobile
+   * pinta a cor errada e o tema deixa de ser a fonte da verdade.
+   */
+  function escalaMobile(extra = {}) {
     return Object.assign({
-      grid:   { color: GRADE, drawBorder: false },
-      ticks:  { color: cor('muted'), font: { size: 10 } },
+      grid:   { color: GRADE },
+      ticks:  { color: cor('muted'), font: { size: 9 }, maxTicksLimit: 4 },
       border: { display: false },
     }, extra);
   }
@@ -132,5 +156,5 @@
     return new window.Chart(el.getContext('2d'), conf);
   }
 
-  window.ChartBase = { cor, corAlpha, opcoes, escalaDark, destruirEm, criar, GRADE, TOKENS, MARCA };
+  window.ChartBase = { cor, corAlpha, opcoes, escalaMobile, destruirEm, criar, GRADE, TOKENS, MARCA };
 })();
