@@ -377,12 +377,12 @@
 
   /* ── Recordes pessoais ───────────────────────────────────────────── */
 
-  function renderPRs(prs, vo2, weeklyRec) {
+  function renderPRs(prs, vo2, weeklyRec, rideRec) {
     const el    = document.getElementById('m-ins-prs');
     const count = document.getElementById('m-ins-prs-count');
     if (!el) return;
 
-    const r = Records.personalRecords(prs, vo2, weeklyRec);
+    const r = Records.personalRecords(prs, vo2, weeklyRec, rideRec);
     if (!r.ok) {
       el.innerHTML = '<div class="m-empty">Nenhum recorde registrado ainda.</div>';
       if (count) count.textContent = '';
@@ -413,7 +413,7 @@
   // As 7 chamadas da tela, isoladas para poderem ser memoizadas. O RENDER
   // continua rodando sempre — ver o comentario em load().
   async function buscarDados() {
-    const [acts, health, vo2, dist, readiness, prs, weeklyRec, calorias] = await Promise.all([
+    const [acts, health, vo2, dist, readiness, prs, weeklyRec, rideRec, calorias] = await Promise.all([
       // 90d (não 180): calcTSBMetrics só consome uma janela fixa dos
       // últimos 60 dias (EMA com warm-up interno a partir de zero, sem
       // precisar de histórico extra antes da janela) — 90 dá margem sem
@@ -425,9 +425,10 @@
       Api.get('/garmin/training-readiness?days=14').catch(() => []),
       Api.get('/garmin/personal-records').catch(() => []),
       Api.get('/activities/weekly-records').catch(() => null),
+      Api.get('/activities/ride-records').catch(() => null),
       Api.get('/garmin/calorias-mensal?months=12').catch(() => null),
     ]);
-    return { acts, health, vo2, dist, readiness, prs, weeklyRec, calorias };
+    return { acts, health, vo2, dist, readiness, prs, weeklyRec, rideRec, calorias };
   }
 
   async function load() {
@@ -448,7 +449,7 @@
     // BUG-073: so a BUSCA e memoizada (TTL de 5 min). O render nao pode ser
     // pulado — o onLeave destroi os graficos, entao uma re-entrada que nao
     // renderizasse deixaria os canvas vazios.
-    const { acts, health, vo2, dist, readiness, prs, weeklyRec, calorias } =
+    const { acts, health, vo2, dist, readiness, prs, weeklyRec, rideRec, calorias } =
       await MShell.cached('insights', MShell.TTL_DADOS, buscarDados);
     await chartReady;
     if (!meuRender.valido()) return;   // saiu da aba durante a busca
@@ -473,7 +474,7 @@
     renderReadiness(readiness);
     renderZonas(dist);
     renderCalorias(calorias);
-    renderPRs(prs, vo2, weeklyRec);
+    renderPRs(prs, vo2, weeklyRec, rideRec);
   }
 
   MRouter.register({

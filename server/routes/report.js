@@ -113,10 +113,11 @@ function reportRenderClient() {
     // /component-types entra aqui (e não numa chamada serial) porque é só
     // mais uma promessa no mesmo lote: sem ela, componentes "Outro (novo)"
     // saem rotulados com a chave crua `custom:<id>` (#142).
-    const [profile, weights, unified, health, readinessItems, prs, vo2max, weeklyRec, fitness, bikes, tiposCustom] = await Promise.all([
+    const [profile, weights, unified, health, readinessItems, prs, vo2max, weeklyRec, rideRec, fitness, bikes, tiposCustom] = await Promise.all([
       get('/profile'), get('/weights'), get(`/activities/unified?days=${fetchDays}`),
       get('/garmin/health?days=40'), get('/garmin/training-readiness?days=14'),
       get('/garmin/personal-records'), get('/garmin/vo2max'), get('/activities/weekly-records'),
+      get('/activities/ride-records'),
       get('/garmin/fitness-scores?days=90'), get('/bikes'), get('/component-types'),
     ]);
 
@@ -141,12 +142,12 @@ function reportRenderClient() {
       }
     }
 
-    buildPage1(u, ws, items, health, readinessItems, prs, vo2max, weeklyRec, fitness);
+    buildPage1(u, ws, items, health, readinessItems, prs, vo2max, weeklyRec, rideRec, fitness);
     buildPage2(u, allItems, totalItems, bikes, maint, fetchDays, tiposCustom);
   }
 
   // ── Página 1: resumo ──────────────────────────────────────────────────
-  function buildPage1(u, ws, items, health, readinessItems, prs, vo2max, weeklyRec, fitness) {
+  function buildPage1(u, ws, items, health, readinessItems, prs, vo2max, weeklyRec, rideRec, fitness) {
     const daily = (window.WeightStats ? window.WeightStats.dailyWeights(ws) : []) || [];
     const pesoAtual = daily.length ? daily[daily.length - 1].peso : (u.pesoAtual != null ? u.pesoAtual : null);
     const altura = u.altura || null;
@@ -186,7 +187,7 @@ function reportRenderClient() {
       ? `<div style="display:grid;grid-template-columns:repeat(${ins.length},1fr);gap:10px;margin-bottom:14px">${ins.join('')}</div>` : '';
 
     // Recordes
-    const rec = window.Records ? window.Records.personalRecords(prs || [], vo2max, weeklyRec) : { ok: false, linhas: [] };
+    const rec = window.Records ? window.Records.personalRecords(prs || [], vo2max, weeklyRec, rideRec) : { ok: false, linhas: [] };
     const recCard = (rec && rec.ok && rec.linhas.length) ? recordsCard(rec) : '';
 
     const nome = u.nome ? String(u.nome).split(/\s+/)[0] : 'Ciclista';
@@ -250,7 +251,7 @@ function reportRenderClient() {
     const tilesHtml = tiles.map(r => `<div style="background:${SURF2};border-radius:12px;padding:12px;border-top:3px solid ${LIME}">${eyebrowSmall(r.label)}<div style="font-family:'Bebas Neue',sans-serif;font-size:30px;line-height:.85">${esc(r.valor)}</div><div style="font-size:10.5px;color:${MUTED};margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.meta || '')}</div></div>`).join('');
     const listaHtml = lista.map(r => `<div style="display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:5px 0;border-bottom:1px solid ${BORDER}"><span style="color:#c4ccd4">${esc(r.label)}</span><strong>${esc(r.valor)}</strong></div>`).join('');
     return card(`
-      ${eyebrow('Recordes pessoais · Garmin')}
+      ${eyebrow('Recordes pessoais')}
       ${tiles.length ? `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:4px 0 14px">${tilesHtml}</div>` : ''}
       ${lista.length ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 24px">${listaHtml}</div>` : ''}`,
       'flex:1');

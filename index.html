@@ -22,13 +22,13 @@
   <!-- variant.js decide desktop x mobile e redireciona antes de qualquer CSS
        carregar. Precisa vir depois da meta viewport e da CSP, e antes do
        primeiro <link> (BUG-069). -->
-  <script src="js/variant.js?v=2.12.56"></script>
+  <script src="js/variant.js?v=2.12.57"></script>
 
-  <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=2.12.56">
-  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=2.12.56">
-  <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png?v=2.12.56">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2.12.56">
-  <link rel="manifest" href="manifest.json?v=2.12.56">
+  <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=2.12.57">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=2.12.57">
+  <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png?v=2.12.57">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2.12.57">
+  <link rel="manifest" href="manifest.json?v=2.12.57">
 
   <title>VELOCE LABS</title>
 
@@ -36,7 +36,7 @@
        arquivos em css/fonts/ e css/webfonts/. Sem Google Fonts/cdnjs pra
        isso: só Leaflet/Chart.js continuam via CDN. O relatório PDF (#95) é
        gerado server-side com Playwright, não mais com jsPDF no cliente. -->
-  <link rel="stylesheet" href="css/font-awesome.min.css?v=2.12.56">
+  <link rel="stylesheet" href="css/font-awesome.min.css?v=2.12.57">
 
   <!-- Leaflet (mapa de rotas) -->
   <!-- Leaflet auto-hospedado (#169 etapa 2). A VERSÃO vai no nome do DIRETÓRIO,
@@ -46,12 +46,12 @@
   <link rel="stylesheet" href="js/lib/leaflet-1.9.4/leaflet.css">
 
   <!-- Estilo do projeto (cache-busted via ?v=) -->
-  <link rel="stylesheet" href="css/style.css?v=2.12.56">
-  <link rel="stylesheet" href="css/rides.css?v=2.12.56">
-  <link rel="stylesheet" href="css/routes.css?v=2.12.56">
-  <link rel="stylesheet" href="css/bikes.css?v=2.12.56">
-  <link rel="stylesheet" href="css/ferramentas.css?v=2.12.56">
-  <link rel="stylesheet" href="css/treino-ia.css?v=2.12.56">
+  <link rel="stylesheet" href="css/style.css?v=2.12.57">
+  <link rel="stylesheet" href="css/rides.css?v=2.12.57">
+  <link rel="stylesheet" href="css/routes.css?v=2.12.57">
+  <link rel="stylesheet" href="css/bikes.css?v=2.12.57">
+  <link rel="stylesheet" href="css/ferramentas.css?v=2.12.57">
+  <link rel="stylesheet" href="css/treino-ia.css?v=2.12.57">
 </head>
 <body>
 
@@ -927,8 +927,8 @@
       <div class="card insight-card insight-prs" id="card-prs" hidden>
         <div class="insight-head">
           <div class="insight-head-left">
-            <div class="card-label">Recordes pessoais (Garmin)</div>
-            <button class="insight-info-btn" aria-label="Mais informações" data-info="Recordes de ciclismo. Badge "Novo!" indica conquistas dos últimos 30 dias. Mostra: maior elevação e maior distância numa semana (soma dos pedais da semana), melhor VO2máx estimado (histórico de corrida medido pelo Garmin), maior distância num pedal, 40 km mais rápido pedalando e maior elevação num pedal."><i class="fa-solid fa-circle-info"></i></button>
+            <div class="card-label">Recordes pessoais</div>
+            <button class="insight-info-btn" aria-label="Mais informações" data-info="Recordes de ciclismo, de duas origens: os PRs que o próprio Garmin confirma (maior distância num pedal, 40 km mais rápido, maior elevação num pedal) e os que o app calcula a partir das atividades importadas do Garmin E do Strava. Badge "Novo!" só aparece nos do Garmin, que são os únicos com data de conquista confirmada pela fonte. Calculados aqui: melhor velocidade média e melhor potência média (só pedais de 10 km ou mais — abaixo disso um trecho curto em descida cravaria um número que nenhum treino alcança), passeio mais longo em tempo, mais calorias num passeio (só Garmin, o Strava não envia esse dado), mês de maior distância, maior elevação e maior distância numa semana, e melhor VO2máx estimado (histórico de corrida medido pelo Garmin)."><i class="fa-solid fa-circle-info"></i></button>
           </div>
           <span class="insight-badge" id="prs-count">—</span>
         </div>
@@ -1698,56 +1698,56 @@
      ⚠️ O leaflet.css FICA no <head>: é barato e os tiles dependem dele. -->
 
 <!-- App scripts (com cache-busting via ?v=) -->
-<script src="js/version.js?v=2.12.56"></script>
-<script src="js/utils.js?v=2.12.56"></script>
+<script src="js/version.js?v=2.12.57"></script>
+<script src="js/utils.js?v=2.12.57"></script>
 <!-- Núcleo de cálculo compartilhado com a UI mobile (js/core/) -->
-<script src="js/core/lazy-lib.js?v=2.12.56"></script>
-<script src="js/core/data-cache.js?v=2.12.56"></script>
-<script src="js/core/render-guard.js?v=2.12.56"></script>
-<script src="js/core/chart-base.js?v=2.12.56"></script>
-<script src="js/core/treino-plano.js?v=2.12.56"></script>
-<script src="js/core/metrics.js?v=2.12.56"></script>
-<script src="js/core/activity-stats.js?v=2.12.56"></script>
-<script src="js/core/weight-stats.js?v=2.12.56"></script>
-<script src="js/core/fatigue.js?v=2.12.56"></script>
-<script src="js/core/records.js?v=2.12.56"></script>
-<script src="js/core/weather-rating.js?v=2.12.56"></script>
-<script src="js/core/air-quality.js?v=2.12.56"></script>
-<script src="js/core/rides-schedule.js?v=2.12.56"></script>
-<script src="js/core/training-suggestion.js?v=2.12.56"></script>
-<script src="js/core/suggestion-history.js?v=2.12.56"></script>
-<script src="js/core/performance-analysis.js?v=2.12.56"></script>
-<script src="js/core/comparative-performance.js?v=2.12.56"></script>
-<script src="js/core/session.js?v=2.12.56"></script>
-<script src="js/core/unified-activities.js?v=2.12.56"></script>
-<script src="js/core/route-viability.js?v=2.12.56"></script>
-<script src="js/router.js?v=2.12.56"></script>
-<script src="js/api.js?v=2.12.56"></script>
-<script src="js/storage.js?v=2.12.56"></script>
-<script src="js/profile.js?v=2.12.56"></script>
-<script src="js/charts.js?v=2.12.56"></script>
-<script src="js/modals.js?v=2.12.56"></script>
-<script src="js/rides.js?v=2.12.56"></script>
-<script src="js/bikes.js?v=2.12.56"></script>
-<script src="js/training-log.js?v=2.12.56"></script>
-<script src="js/backup.js?v=2.12.56"></script>
-<script src="js/gpx.js?v=2.12.56"></script>
-<script src="js/routes.js?v=2.12.56"></script>
-<script src="js/heatmap.js?v=2.12.56"></script>
-<script src="js/strava.js?v=2.12.56"></script>
-<script src="js/garmin.js?v=2.12.56"></script>
-<script src="js/activities.js?v=2.12.56"></script>
-<script src="js/insights.js?v=2.12.56"></script>
-<script src="js/proximo-treino.js?v=2.12.56"></script>
-<script src="js/performance-analysis.js?v=2.12.56"></script>
-<script src="js/comparative-performance.js?v=2.12.56"></script>
-<script src="js/weekly-training-plan.js?v=2.12.56"></script>
-<script src="js/ferramentas.js?v=2.12.56"></script>
-<script src="js/home.js?v=2.12.56"></script>
-<script src="js/notifications.js?v=2.12.56"></script>
-<script src="js/push-optin.js?v=2.12.56"></script>
-<script src="js/app.js?v=2.12.56"></script>
-<script src="js/pwa.js?v=2.12.56"></script>
+<script src="js/core/lazy-lib.js?v=2.12.57"></script>
+<script src="js/core/data-cache.js?v=2.12.57"></script>
+<script src="js/core/render-guard.js?v=2.12.57"></script>
+<script src="js/core/chart-base.js?v=2.12.57"></script>
+<script src="js/core/treino-plano.js?v=2.12.57"></script>
+<script src="js/core/metrics.js?v=2.12.57"></script>
+<script src="js/core/activity-stats.js?v=2.12.57"></script>
+<script src="js/core/weight-stats.js?v=2.12.57"></script>
+<script src="js/core/fatigue.js?v=2.12.57"></script>
+<script src="js/core/records.js?v=2.12.57"></script>
+<script src="js/core/weather-rating.js?v=2.12.57"></script>
+<script src="js/core/air-quality.js?v=2.12.57"></script>
+<script src="js/core/rides-schedule.js?v=2.12.57"></script>
+<script src="js/core/training-suggestion.js?v=2.12.57"></script>
+<script src="js/core/suggestion-history.js?v=2.12.57"></script>
+<script src="js/core/performance-analysis.js?v=2.12.57"></script>
+<script src="js/core/comparative-performance.js?v=2.12.57"></script>
+<script src="js/core/session.js?v=2.12.57"></script>
+<script src="js/core/unified-activities.js?v=2.12.57"></script>
+<script src="js/core/route-viability.js?v=2.12.57"></script>
+<script src="js/router.js?v=2.12.57"></script>
+<script src="js/api.js?v=2.12.57"></script>
+<script src="js/storage.js?v=2.12.57"></script>
+<script src="js/profile.js?v=2.12.57"></script>
+<script src="js/charts.js?v=2.12.57"></script>
+<script src="js/modals.js?v=2.12.57"></script>
+<script src="js/rides.js?v=2.12.57"></script>
+<script src="js/bikes.js?v=2.12.57"></script>
+<script src="js/training-log.js?v=2.12.57"></script>
+<script src="js/backup.js?v=2.12.57"></script>
+<script src="js/gpx.js?v=2.12.57"></script>
+<script src="js/routes.js?v=2.12.57"></script>
+<script src="js/heatmap.js?v=2.12.57"></script>
+<script src="js/strava.js?v=2.12.57"></script>
+<script src="js/garmin.js?v=2.12.57"></script>
+<script src="js/activities.js?v=2.12.57"></script>
+<script src="js/insights.js?v=2.12.57"></script>
+<script src="js/proximo-treino.js?v=2.12.57"></script>
+<script src="js/performance-analysis.js?v=2.12.57"></script>
+<script src="js/comparative-performance.js?v=2.12.57"></script>
+<script src="js/weekly-training-plan.js?v=2.12.57"></script>
+<script src="js/ferramentas.js?v=2.12.57"></script>
+<script src="js/home.js?v=2.12.57"></script>
+<script src="js/notifications.js?v=2.12.57"></script>
+<script src="js/push-optin.js?v=2.12.57"></script>
+<script src="js/app.js?v=2.12.57"></script>
+<script src="js/pwa.js?v=2.12.57"></script>
 
 </body>
 </html>

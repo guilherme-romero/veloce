@@ -4,8 +4,12 @@
 // (Usa toLocaleString/toLocaleDateString 'pt-BR' — Node tem ICU completo.)
 const test = require('node:test');
 const assert = require('node:assert');
-const { loadCore } = require('./core-load.js');
+const { loadCore, loadUtils } = require('./core-load.js');
 
+// Utils ANTES: a linha "Passeio mais longo em tempo" usa
+// Utils.fmtDuracaoCurta, que é a formatação padronizada na #188 — o mesmo
+// módulo que o browser e o headless do PDF carregam antes do records.js.
+loadUtils();
 const { Records } = loadCore('records.js');
 const daysAgo = n => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
 
@@ -76,4 +80,73 @@ test('personalRecords: linhas sintéticas (semanal + VO2máx) sem PRs nativos', 
   assert.equal(vo2.valor, '52 mL/kg/min');
   const dist = r.linhas.find(l => l.label === 'Maior distância semanal');
   assert.equal(dist.valor, '120,0 km');
+});
+
+/* ── Recordes por passeio (v2.12.57) ─────────────────────────────────── */
+
+// Resposta completa de /api/activities/ride-records. 8 m/s = 28,8 km/h.
+const RIDE_REC = {
+  velMedia:     { value: 8.0,   nome: 'Serra do Japi', data: '2026-06-01' },
+  duracao:      { value: 14400, nome: 'Volta longa',   data: '2026-05-10' },
+  potencia:     { value: 184.6, nome: 'Intervalado',   data: '2026-04-02' },
+  calorias:     { value: 1450.7, nome: 'Rapha 500',    data: '2026-03-15' },
+  mesDistancia: { value: 412700, mes: '2026-03' },
+  pisoKm: 10,
+};
+
+test('personalRecords: as cinco linhas de recorde por passeio', () => {
+  const r = Records.personalRecords([], null, null, RIDE_REC);
+  assert.equal(r.ok, true, 'rideRec sozinho já basta para o card existir');
+  assert.equal(r.total, 5);
+  assert.ok(r.linhas.every(l => l.sintetica === true && l.isNew === false && l.sport === ''),
+    'sintéticas não levam selo de esporte nem "Novo!" — não têm type_id nem PR confirmado');
+
+  const por = Object.fromEntries(r.linhas.map(l => [l.label, l]));
+
+  const vel = por['Melhor velocidade média (10 km+)'];
+  assert.ok(vel, 'o piso vai no RÓTULO, para o critério não parecer arbitrário');
+  assert.equal(vel.valor, '28,8 km/h', 'm/s → km/h, mesma conta do formatValue(5, …)');
+  assert.equal(vel.meta, 'Serra do Japi · 01 de jun. de 2026', 'mesmo fmtDataBr das nativas');
+
+  assert.equal(por['Passeio mais longo em tempo'].valor, '4h00');
+  assert.equal(por['Melhor potência média (10 km+)'].valor, '185 W');
+  assert.equal(por['Mais calorias num passeio'].valor, '1.451 kcal');
+
+  const mes = por['Mês recorde de distância'];
+  assert.equal(mes.valor, '412,7 km');
+  assert.equal(mes.meta, 'Mês de mar 2026', 'mês não tem dia — não inventa o dia 1º');
+});
+
+test('personalRecords: o piso do rótulo vem da resposta, não é cravado', () => {
+  const r = Records.personalRecords([], null, null,
+    { velMedia: { value: 8.0, nome: 'X', data: '2026-06-01' }, pisoKm: 25 });
+  assert.equal(r.linhas[0].label, 'Melhor velocidade média (25 km+)');
+});
+
+test('personalRecords: rideRec ausente, null ou vazio não gera linha nem quebra', () => {
+  const semana = { distancia: { value: 120000, weekStart: '2026-01-05' } };
+  for (const rr of [undefined, null, {}, { velMedia: null, duracao: null }]) {
+    const r = Records.personalRecords([], null, semana, rr);
+    assert.equal(r.total, 1, 'só a linha semanal');
+    assert.equal(r.linhas.length, 1);
+  }
+  // E sem NADA segue devolvendo ok:false, como antes.
+  assert.equal(Records.personalRecords([], null, null, {}).ok, false);
+});
+
+test('personalRecords: ordem — passeio, período, VO2máx, e as nativas no fim', () => {
+  const r = Records.personalRecords(
+    [{ type_id: 8, valor: 182000, activity_type: 'cycling', activity_name: 'Longão', pr_date: '2026-02-01' }],
+    { max: { value: 52.4, date: '2026-01-02' } },
+    { distancia: { value: 120000, weekStart: '2026-01-05' } },
+    RIDE_REC,
+  );
+  assert.equal(r.total, 8, '5 por passeio + 1 semanal + 1 VO2máx + 1 nativa');
+  const labels = r.linhas.map(l => l.label);
+  assert.equal(labels[0], 'Melhor velocidade média (10 km+)');
+  assert.equal(labels[labels.length - 1], 'Maior distância (ciclismo)',
+    'as nativas ficam por último: são as únicas que levam selo e "Novo!"');
+  assert.ok(labels.indexOf('Maior distância semanal') > labels.indexOf('Mês recorde de distância'),
+    'os recordes por passeio vêm antes dos agregados por período');
+  assert.ok(labels.indexOf('Melhor VO2máx estimado') < labels.indexOf('Maior distância (ciclismo)'));
 });

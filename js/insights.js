@@ -477,14 +477,14 @@
     return true;
   }
 
-  function renderPRs(items, vo2max, weeklyRec) {
+  function renderPRs(items, vo2max, weeklyRec, rideRec) {
     const card = $('card-prs');
     if (!card) return;
 
     // Filtro por type_id, rótulos, formatação por unidade e as linhas
     // sintéticas (semanais + VO2máx) vivem em js/core/records.js,
     // compartilhado com a aba Insights mobile.
-    const r = Records.personalRecords(items, vo2max, weeklyRec);
+    const r = Records.personalRecords(items, vo2max, weeklyRec, rideRec);
     if (!r.ok) { card.hidden = true; return; }
     card.hidden = false;
 
@@ -1011,7 +1011,7 @@
     try { await window.LazyLib?.chart(); } catch (e) { console.warn('[insights] Chart.js', e); }
 
     try {
-      const [unified, health, readiness, prs, scores, vo2max, weeklyRec] = await Promise.all([
+      const [unified, health, readiness, prs, scores, vo2max, weeklyRec, rideRec] = await Promise.all([
         window.UnifiedActivities.get(180).catch(() => ({ items: [] })),
         window.Api.get('/garmin/health?days=60').catch(() => []),
         window.Api.get('/garmin/training-readiness?days=14').catch(() => []),
@@ -1019,6 +1019,7 @@
         window.Api.get('/garmin/fitness-scores?days=14').catch(() => []),
         window.Api.get('/garmin/vo2max').catch(() => null),
         window.Api.get('/activities/weekly-records').catch(() => null),
+        window.Api.get('/activities/ride-records').catch(() => null),
       ]);
 
       const activities = (unified && unified.items) || [];
@@ -1051,7 +1052,7 @@
       try { renderHrvMA(healthArr); }                               catch (e) { console.error('[insights] hrv-ma', e); }
       try { renderCustoMetabolico(activities); }                    catch (e) { console.error('[insights] 7.5', e); }
       try { renderReadiness(readiness); }                            catch (e) { console.error('[insights] 7.7', e); }
-      try { renderPRs(prs, vo2max, weeklyRec); }                     catch (e) { console.error('[insights] 7.8', e); }
+      try { renderPRs(prs, vo2max, weeklyRec, rideRec); }            catch (e) { console.error('[insights] 7.8', e); }
       try { renderScores(scores); }                                  catch (e) { console.error('[insights] 7.9', e); }
     } catch (err) {
       console.error('[insights]', err);
