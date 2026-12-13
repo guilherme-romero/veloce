@@ -35,14 +35,14 @@ let seqG = 0, seqS = 0;
 function garmin(over = {}) {
   const a = Object.assign({
     nome: 'Pedal', tipo: 'cycling', data: '2026-06-01', dist: 30000,
-    mov: 3600, vel: 8.0, watts: null, cal: null,
+    mov: 3600, vel: 8.0, vmax: null, watts: null, cal: null,
   }, over);
   h.app.db.prepare(`INSERT INTO garmin_activities
       (id_garmin, nome, tipo, data_inicio, inicio_local, distancia_m, tempo_mov_s,
-       velocidade_avg, watts_avg, calorias)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+       velocidade_avg, velocidade_max, watts_avg, calorias)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(++seqG, a.nome, a.tipo, a.data, a.data + 'T07:00:00',
-         a.dist, a.mov, a.vel, a.watts, a.cal);
+         a.dist, a.mov, a.vel, a.vmax, a.watts, a.cal);
   return seqG;
 }
 
@@ -50,14 +50,14 @@ function garmin(over = {}) {
 function strava(over = {}) {
   const a = Object.assign({
     nome: 'Pedal Strava', tipo: 'Ride', data: '2026-06-01', dist: 30000,
-    mov: 3600, vel: 8.0, watts: null,
+    mov: 3600, vel: 8.0, vmax: null, watts: null,
   }, over);
   h.app.db.prepare(`INSERT INTO strava_activities
       (id_strava, nome, tipo, data_inicio, inicio_iso, distancia_m, tempo_mov_s,
-       velocidade_avg, watts_avg)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+       velocidade_avg, velocidade_max, watts_avg)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(++seqS, a.nome, a.tipo, a.data, a.data + 'T07:00:00',
-         a.dist, a.mov, a.vel, a.watts);
+         a.dist, a.mov, a.vel, a.vmax, a.watts);
   return seqS;
 }
 
@@ -189,4 +189,47 @@ test('o mês recorde SOMA o mês, e não pega o maior passeio', async () => {
 test('sem cookie, 401 — é rota autenticada como as outras', async () => {
   const res = await h.app.inject({ method: 'GET', url: '/api/activities/ride-records' });
   assert.strictEqual(res.statusCode, 401);
+});
+
+/* ── 8. Sanidade do dado: o lixo que o piso não pega ──────────────────── */
+
+test('média maior que a máxima é descartada — o invariante físico', async () => {
+  // A atividade real que motivou esta guarda: Garmin 21591570301, 18/01/2026.
+  // distancia_m=15300 com tempo_mov_s=317 dá 173 km/h, e a velocidade_max
+  // registrada é 7,4 m/s — MENOR que a média, o que não existe. O piso de 10 km
+  // não pega: 15,3 km passa folgado.
+  garmin({ nome: 'Dado podre', dist: 15300, mov: 317, vel: 47.41, vmax: 7.399 });
+  garmin({ nome: 'Real', dist: 40000, mov: 6130, vel: 6.52, vmax: 11.0 });
+
+  const r = await json('/api/activities/ride-records');
+  assert.strictEqual(r.velMedia.nome, 'Real',
+    'um recorde com dado podre é pior que recorde nenhum — é número falso com cara de conquista');
+});
+
+test('o teto absoluto cobre quem não tem velocidade_max registrada', async () => {
+  garmin({ nome: 'Sem vmax e absurdo', dist: 15300, mov: 317, vel: 47.41, vmax: null });
+  garmin({ nome: 'Real', dist: 40000, mov: 6130, vel: 6.52, vmax: null });
+
+  const r = await json('/api/activities/ride-records');
+  assert.strictEqual(r.velMedia.nome, 'Real', 'sem vmax, o teto de 60 km/h é a única rede');
+});
+
+test('o teto não corta velocidade alta porém plausível', async () => {
+  // 45 km/h de média é excepcional, mas é ciclismo. 60 km/h é o corte.
+  garmin({ nome: 'Pelotão rápido', dist: 40000, mov: 3200, vel: 12.5, vmax: 18.0 });
+  const r = await json('/api/activities/ride-records');
+  assert.strictEqual(r.velMedia.nome, 'Pelotão rápido');
+  assert.strictEqual(+(r.velMedia.value * 3.6).toFixed(0), 45);
+});
+
+test('a guarda de sanidade NÃO vaza para os outros recordes', async () => {
+  // A mesma atividade podre segue valendo onde o dado dela é bom: o tempo de
+  // movimento e as calorias não foram contaminados pela distância errada.
+  garmin({ nome: 'Dado podre', dist: 15300, mov: 317, vel: 47.41, vmax: 7.399, cal: 48, watts: 400 });
+  const r = await json('/api/activities/ride-records');
+  assert.strictEqual(r.velMedia, null, 'velocidade: descartada');
+  assert.strictEqual(r.duracao.nome, 'Dado podre', 'duração: o tempo dela é confiável');
+  assert.strictEqual(r.calorias.nome, 'Dado podre', 'calorias: idem');
+  assert.strictEqual(r.potencia.nome, 'Dado podre',
+    'potência: só tem piso — não há invariante equivalente para watts');
 });
