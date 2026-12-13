@@ -14,6 +14,13 @@ sudo systemctl restart veloce-api
 systemctl status veloce-api --no-pager -n 5
 ```
 
+> ⚠️ **O primeiro comando PEDE SENHA, por desenho** (issue #271, 13/12/2026). O `cp` do unit do
+> repo para `/etc/systemd/system/` era NOPASSWD até então, e isso, somado ao `daemon-reload` e ao
+> `restart` — que seguem livres —, dava **execução de código como root sem senha**: os units no repo
+> são `prod:prod 664`, então bastava editar o `ExecStart=`. A regra foi comentada no
+> `/etc/sudoers.d/zz-veloce-deploy`. Trocar unit é ação rara e deliberada; o deploy de rotina
+> (`git pull` + `restart`) não precisa de senha nenhuma. Vale o mesmo para a config do nginx.
+
 ### Hardening (#243 A4) — e as quatro diretivas que NÃO entram
 
 Desde a #243 A4 os três units (`veloce-api`, `veloce-demo`,
