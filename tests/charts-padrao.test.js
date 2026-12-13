@@ -122,3 +122,37 @@ test('escalaMobile devolve o padrão mobile e aceita override', () => {
 
   delete global.getComputedStyle; delete global.document; delete global.window;
 });
+
+/* ═══════════════════════════════════════════════════════════════════════
+   generateLabels próprio TEM de devolver `fontColor` — BUG-107.
+
+   Terceira vez que o mesmo alçapão de canvas morde este repo, e desta vez por
+   uma porta que o teste de `var()` não cobria. O Chart.js 4.4 pinta o texto da
+   legenda com `ctx.fillStyle = legendItem.fontColor`, **item a item e sem cair
+   para `labels.color`** (conferido no js/lib/chart-4.4.0.umd.min.js:
+   `this.legendItems.forEach((t,e)=>{u.strokeStyle=t.fontColor,u.fillStyle=t.fontColor`).
+
+   Então um `generateLabels` próprio que não devolve `fontColor` entrega
+   `undefined` ao canvas — que IGNORA valor inválido e mantém a cor anterior do
+   contexto. O texto sai na cor que sobrou, e `labels.color` não adianta: eu
+   troquei o token duas vezes (v2.12.60 e v2.12.62) sem nenhum efeito, porque
+   aquela propriedade nunca chegava ao desenho.
+═══════════════════════════════════════════════════════════════════════ */
+
+test('todo generateLabels próprio devolve fontColor', () => {
+  const comGenerate = ARQUIVOS.filter(f => /\bgenerateLabels\s*:/.test(f.src));
+  assert.ok(comGenerate.length >= 1,
+    'nenhum generateLabels encontrado — se foram removidos, remova esta guarda');
+
+  for (const f of comGenerate) {
+    // Do `generateLabels:` até o fecho do `.map(...)` que ele devolve: basta
+    // olhar o trecho, porque o objeto é montado ali mesmo.
+    const i = f.src.indexOf('generateLabels');
+    const trecho = f.src.slice(i, i + 900);
+    assert.ok(/fontColor\s*:/.test(trecho),
+      `${f.rel}: generateLabels sem \`fontColor\`. O Chart.js pinta o texto com ` +
+      '`fillStyle = legendItem.fontColor` e NÃO cai para `labels.color`; sem ele ' +
+      'o canvas recebe undefined, ignora, e mantém a cor anterior do contexto ' +
+      '(a mesma armadilha do BUG-099).');
+  }
+});

@@ -746,6 +746,7 @@
     }
 
     const data = seg.slice(0, 5);
+    const COR_LEGENDA = window.ChartBase.cor('muted2');
     _zoneChart = new Chart(zoneCanvas, {
       type: 'doughnut',
       data: {
@@ -761,14 +762,21 @@
           legend: {
             position: 'right',
             labels: {
-              /* `muted2` e não `muted`: trocar o hex `#9299a8` por `cor('muted')`
-                 (#8b95a1) baixou o contraste de 6,23 para 5,87 sobre
-                 `--surface` — e, pior, a legenda DEIXOU DE SER só uma chave
-                 ("Z1") e passou a carregar dado ("Z1 · 34% · 4h12") a 11px.
-                 Texto com número é conteúdo, e conteúdo pede o token de leitura:
-                 `--muted2` (#c4ccd4) dá 10,98. O relato foi do usuário, logo
-                 depois da v2.12.60. */
-              color: window.ChartBase.cor('muted2'), boxWidth: 12, font: { size: 11 },
+              /* ⚠️ `labels.color` NÃO pinta o texto quando há `generateLabels`
+                 próprio. O Chart.js 4.4 desenha com
+                 `ctx.fillStyle = legendItem.fontColor` (item a item, sem cair
+                 para `labels.color`), então item sem `fontColor` entrega
+                 `undefined` ao canvas — que IGNORA valor inválido e mantém a cor
+                 anterior do contexto. É o alçapão do BUG-099 noutra porta, e foi
+                 por isso que a legenda ficou escura na v2.12.60 e não melhorou
+                 quando troquei o token na v2.12.62: `color` nunca chegou a valer.
+                 Por isso `fontColor` vai em CADA item, logo abaixo.
+
+                 `muted2` e não `muted` porque a legenda deixou de ser uma chave
+                 ("Z1") e passou a carregar dado ("Z1 · 34% · 4h12") a 11px:
+                 conteúdo pede o token de leitura — #c4ccd4 dá 10,98 de contraste
+                 sobre `--surface`, contra 5,87 do `--muted`. */
+              color: COR_LEGENDA, boxWidth: 12, font: { size: 11 },
               // #274 — a legenda passa a dizer % e tempo. O dado já existia, mas
               // só no tooltip: era preciso passar o mouse em cada fatia para ler
               // o que cabia ao lado, e no celular isso é pior ainda. A conta mora
@@ -779,6 +787,9 @@
                 const cor = chart.data.datasets[0].backgroundColor[i];
                 return {
                   text: `${lbl} · ${window.Utils.fmtZonaFC(chart.data.datasets[0].data[i], total)}`,
+                  // `fontColor` é o que de fato pinta o TEXTO (ver acima);
+                  // `fillStyle`/`strokeStyle` pintam só o quadradinho da zona.
+                  fontColor: COR_LEGENDA,
                   fillStyle: cor, strokeStyle: cor, lineWidth: 0, hidden: false, index: i,
                 };
               }),
