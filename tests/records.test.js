@@ -314,3 +314,38 @@ test('no tema em que MAIOR é melhor, o desempate inverte', () => {
   assert.equal(r.total, 1);
   assert.equal(r.linhas[0].valor, '97,0 km', 'distância: fica a maior, mesmo sendo a mais antiga');
 });
+
+test('o sino não pode montar data por concatenação — a classe do BUG-105', () => {
+  // Guarda ESTÁTICA e escopada às duas funções que lidam com data da GARMIN.
+  // `iso + 'T12:00:00'` segue idioma legítimo no resto do arquivo — em
+  // `_proximoPasseio` a data vem de `Storage.getRides()` e de
+  // `Utils.dataLocalISO()`, que são date-only. O que não pode é fazer isso com
+  // a data da tabela de PRs, que carrega hora: a v2.12.61 consertou o filtro e
+  // DEIXOU o formatador, e o sino voltou a tocar exibindo "em Invalid Date."
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { semComentarios } = require('./sem-comentarios.js');
+  const src = semComentarios(
+    fs.readFileSync(path.join(__dirname, '..', 'js', 'notifications.js'), 'utf8'));
+
+  /** Corpo de uma função nomeada até a próxima declaração no mesmo nível. */
+  const corpoDe = (nome) => {
+    const i = src.indexOf(`function ${nome}(`);
+    assert.ok(i > 0, `${nome} sumiu de js/notifications.js — reavalie esta guarda`);
+    const fim = src.indexOf('\n  function ', i + 1);
+    return src.slice(i, fim < 0 ? undefined : fim);
+  };
+
+  const fmt = corpoDe('_fmtDate');
+  assert.ok(/includes\(['"]T['"]\)\s*\?/.test(fmt),
+    '_fmtDate tem de checar se a string já traz hora antes de concatenar');
+  assert.ok(/parseIsoDate/.test(fmt),
+    '_fmtDate tem de usar o parser do core, que é a mesma conta do card');
+  assert.equal((fmt.match(/\+\s*['"]T12:00:00['"]/g) || []).length, 1,
+    'só a concatenação do fallback guardado por includes(\'T\')');
+
+  const rec = corpoDe('_recordes');
+  assert.equal((rec.match(/\+\s*['"]T12:00:00['"]/g) || []).length, 0,
+    '_recordes não pode montar data à mão: as datas dele vêm da tabela de PRs');
+  assert.ok(/parseIsoDate/.test(rec), '_recordes filtra pela janela usando o parser do core');
+});
