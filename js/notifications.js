@@ -36,7 +36,12 @@
 
   // Recorde: agrega os PRs dos últimos 30 dias (mesma janela/tipos do card de
   // Insights). Uma notificação só, cujo id muda quando surge um recorde novo.
-  const ALLOWED_PR_TYPES = new Set([14, 8, 15, 9, 13]);
+  /* A lista vem do core (#267). Esta cópia era `{14,8,15,9,13}` contra
+     `{8,9,11}` de js/core/records.js: o sino prometia avisar de tipos que o card
+     nem exibe (13/14/15 são recordes de PASSOS, medidos em 13/12/2026) e calava
+     sobre o 11, que o card mostra. Fallback só para o caso de o core não ter
+     carregado — notificação é acessório, não derruba a tela. */
+  const ALLOWED_PR_TYPES = window.Records?.ALLOWED_PR_TYPES || new Set([8, 9, 11]);
   async function _recordes() {
     try {
       // Mesma URL que o Insights pede — getCached (#214).
@@ -46,7 +51,16 @@
       const recentes = prs
         .filter(p => ALLOWED_PR_TYPES.has(p.type_id))
         .map(p => ({ p, d: p.pr_date || p.activity_date }))
-        .filter(x => x.d && (now - new Date(x.d + 'T12:00:00').getTime()) <= 30 * DAY_MS)
+        // ⚠️ `Records.parseIsoDate` e NÃO `new Date(x.d + 'T12:00:00')`: toda data
+        // desta tabela já vem com hora ('2026-05-24T12:18:27.0'), então a
+        // concatenação produzia '…12:18:27.0T12:00:00' → Invalid Date → NaN →
+        // comparação false. Resultado: o sino NUNCA notificou um recorde, desde
+        // que existe. Não havia como perceber — a ausência de notificação é
+        // indistinguível de "não houve recorde".
+        .filter((x) => {
+          const d = window.Records?.parseIsoDate?.(x.d);
+          return d && (now - d.getTime()) <= 30 * DAY_MS;
+        })
         .sort((a, b) => (a.d < b.d ? 1 : -1));
       if (!recentes.length) return [];
       const ult = recentes[0];

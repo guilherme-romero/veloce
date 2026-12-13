@@ -490,23 +490,18 @@
 
     const esc = window.esc || (s2 => String(s2 || ''));
 
-    // Linhas sintéticas nunca têm selo, então saem sem os placeholders — é o
-    // markup que o card sempre teve, e mantê-lo idêntico é o que permite
-    // provar a extração byte a byte contra a implementação anterior.
-    const linhaHTML = (l) => l.sintetica
-      ? `
+    // Um markup só para as duas famílias (#278). Antes havia dois, e o das
+    // calculadas OMITIA o placeholder do selo — então, quando `isNew` passou a
+    // ser calculado para elas, o badge simplesmente não apareceria no desktop
+    // (o mobile sempre renderizou `isNew` de qualquer linha e ganhou de graça).
+    // O selo de ESPORTE segue só nas nativas, por dependência de dado: as
+    // calculadas não têm `activity_type`. Os dois `span` caem sozinhos quando o
+    // campo é vazio, que é o que permitiu juntar os dois ramos.
+    const linhaHTML = (l) => `
         <div class="pr-item">
           <div class="pr-info">
-            <div class="pr-label">${esc(l.label)}</div>
-            <div class="pr-meta">${esc(l.meta)}</div>
-          </div>
-          <div class="pr-value">${esc(l.valor)}</div>
-        </div>`
-      : `
-        <div class="pr-item">
-          <div class="pr-info">
-            <div class="pr-label">${esc(l.label)} ${l.isNew ? '<span class="pr-new">Novo!</span>' : ''}</div>
-            <div class="pr-meta">${esc(l.meta)} ${l.sport ? `<span class="pr-sport">${esc(l.sport)}</span>` : ''}</div>
+            <div class="pr-label">${esc(l.label)}${l.isNew ? ' <span class="pr-new">Novo!</span>' : ''}</div>
+            <div class="pr-meta">${esc(l.meta)}${l.sport ? ` <span class="pr-sport">${esc(l.sport)}</span>` : ''}</div>
           </div>
           <div class="pr-value">${esc(l.valor)}</div>
         </div>`;

@@ -63,8 +63,70 @@
     9: 'Maior elevação num pedal',
   };
 
-  // 8=dist. num pedal · 9=elev. num pedal · 11=40 km mais rápido.
+  /* 8=dist. num pedal · 9=elev. num pedal · 11=40 km mais rápido.
+   *
+   * ⚠️ Por que os outros CINCO que existem no banco ficam de fora (#275, medido
+   * contra a Garmin em 13/12/2026): os types 12–16 chegam **sem
+   * `activity_type`, sem `activity_name` e com `activityId: 0`** — só com
+   * `prStartTimeLocalFormatted` —, e a API **não os rotula**
+   * (`prTypeLabelKey: null` em todos). O que são, pelos valores e pelas datas:
+   *   12 → 26.583 em 2022-07-16 ........ passos num DIA
+   *   13 → 89.810 em 2025-02-23 (dom) .. passos numa SEMANA (fecha no domingo)
+   *   14 → 289.816 em 2025-03-31 ....... passos num MÊS (fecha no último dia)
+   *   15 → 278 em 2026-09-20 (dom) ..... não identificado
+   *   16 → 82 em 2026-12-12 ............ não identificado
+   * Ou seja: é atividade diária, não ciclismo — não é recorde para este card. E
+   * os dois últimos não têm semântica provada: exibir valor cru sob rótulo
+   * adivinhado é pior que não exibir, que é o modo de falha que este filtro
+   * evita desde que a Garmin reusa os type_id de corrida no ciclismo com outro
+   * significado (ver CYCLING_LABEL_OVERRIDE). */
   const ALLOWED_PR_TYPES = new Set([8, 9, 11]);
+
+  /* ── Tema e janela: a chave que ordena e a que decide precedência (#275/#276)
+   *
+   * `tema` é O QUE se mede; `janela` é SOBRE QUANTO. A dupla existe porque
+   * "maior elevação num pedal" (nativa da Garmin) e "maior elevação numa
+   * semana" (calculada aqui) são o mesmo tema e NÃO são duplicata — o que as
+   * distingue é a janela. Precedência só vale com as DUAS iguais.
+   *
+   * A ordem de exibição agrupa por JANELA primeiro, que foi o pedido do usuário
+   * ("velocidade média, potência média, maior elevação, maior distância, maior
+   * elevação semanal, maior distância semanal"): tudo que é por passeio junto,
+   * depois o que é por período. Antes a ordem era por ORIGEM
+   * (`sinteticas.concat(nativas)`), e por isso "maior elevação num pedal" caía
+   * depois das semanais, longe da irmã. */
+  const ORDEM_JANELA = ['passeio', '40km', 'semana', 'mes', 'historico'];
+  const ORDEM_TEMA   = ['velocidade', 'potencia', 'duracao', 'calorias', 'elevacao', 'distancia', 'vo2'];
+
+  /** type_id nativo → {tema, janela}. Só os exibidos (ALLOWED_PR_TYPES). */
+  const TEMA_NATIVO = {
+    8:  { tema: 'distancia',  janela: 'passeio' },
+    9:  { tema: 'elevacao',   janela: 'passeio' },
+    // 40 km mais rápido é marca de velocidade medida em TEMPO sobre distância
+    // fixa — tema de velocidade, janela própria. Não colide com a média de
+    // velocidade por passeio, que é outra pergunta.
+    11: { tema: 'velocidade', janela: '40km' },
+  };
+
+  /* Direção do recorde por type_id nativo, para desempatar DUAS nativas do mesmo
+   * par tema+janela. A Garmin guarda um PR por `activity_type`, então o mesmo
+   * recorde aparece duas vezes quando a pessoa registra em `cycling` e em
+   * `road_biking` — medido em produção em 13/12/2026: **dois** type 11, com
+   * 1:51:23 (cycling, 24/05) e 1:42:24 (road_biking, 08/12), sob rótulo
+   * IDÊNTICO. Era a duplicata que o usuário viu, e ela é entre duas nativas: a
+   * precedência nativa × calculada não a alcançava.
+   *
+   * 'menor' para o type 11 porque o valor é TEMPO sobre distância fixa — ali o
+   * recorde é o menor número, e manter o maior seria exibir o pior resultado
+   * como recorde. */
+  const MELHOR_NATIVO = { 8: 'maior', 9: 'maior', 11: 'menor' };
+
+  /* Temas medidos por DISPOSITIVO, sujeitos ao teto de idade (#277): aparelho
+   * sai do setup e o recorde vira lembrança de hardware. A lista é EXPLÍCITA e
+   * não heurística — distância e elevação também vêm de GPS, mas não envelhecem
+   * do mesmo jeito. Evidência do pedido: o type 12 tem data de 2022. */
+  const TEMAS_DE_DISPOSITIVO = new Set(['vo2', 'potencia']);
+  const MESES_VALIDADE_DISPOSITIVO = 6;
 
   function formatValue(typeId, value, actType) {
     if (value == null) return '—';
@@ -129,6 +191,28 @@
     return m ? `${MESES[+m[2] - 1]} ${m[1]}` : '—';
   }
 
+  /* ── O selo "Novo!" e o teto de idade: uma conta de data só ──────────
+   *
+   * Até a v2.12.59 o `isNew` era calculado SÓ para as nativas e as calculadas
+   * nasciam com `isNew: false` cravado (#278). Era decisão de desenho de quando
+   * as sintéticas eram três linhas de período; com as cinco por passeio da
+   * v2.12.57 virou oito linhas que não podiam avisar que acabaram de ser
+   * batidas — justamente a informação pela qual se olha um card de recordes. E
+   * o dado nunca faltou: toda linha calculada tem data.
+   *
+   * ⚠️ Selo de ESPORTE é outra regra, e continua só nas nativas: depende de
+   * `activity_type`, que as calculadas não têm. "Novo!" depende só de data. */
+  function _idade(raw, agora) {
+    const d = parseIsoDate(raw);
+    return (d && isFinite(d)) ? (agora - d.getTime()) : null;
+  }
+
+  /** Bateu nos últimos 30 dias? `null`/data inválida → não. */
+  function ehNovo(raw, agora) {
+    const idade = _idade(raw, agora);
+    return idade != null && idade >= 0 && idade < DAYS_30;
+  }
+
   /** 'Nome do passeio · 12 dez 2026', com o que houver. */
   function metaDoPasseio(r) {
     return [r && r.nome, fmtDataBr(r && r.data)].filter(x => x && x !== '—').join(' · ') || '—';
@@ -139,11 +223,17 @@
    * @param  {Object} vo2max     — /api/garmin/vo2max
    * @param  {Object} weeklyRec  — /api/activities/weekly-records
    * @param  {Object} [rideRec]   — /api/activities/ride-records (opcional)
-   * @return {Object} { ok, linhas: [{label, valor, meta, sport, isNew, sintetica}], total, temNovo }
-   *                  `sintetica` distingue as linhas derivadas (semanais,
-   *                  VO2máx) dos PRs nativos da Garmin — só as nativas podem
-   *                  ganhar selo de esporte ou "Novo!".
-   *                  `total` = PRs nativos + sintéticos (o contador do card).
+   * @return {Object} { ok, linhas: [{label, valor, meta, sport, isNew, sintetica,
+   *                  tema, janela}], total, temNovo }
+   *                  `sintetica` distingue as linhas derivadas dos PRs nativos
+   *                  da Garmin — só as nativas levam selo de ESPORTE. O selo
+   *                  "Novo!" vale para as duas desde a v2.12.61 (#278).
+   *                  `tema`+`janela` ordenam a lista e decidem precedência
+   *                  (#275/#276): com as duas iguais, a nativa vence e a
+   *                  calculada some.
+   *                  `total` = linhas EXIBIDAS, já descontada a ocultação por
+   *                  idade (#277) e a precedência — contador que promete linha
+   *                  ausente é o defeito do `canceladosTotal` inflado.
    *                  Textos já formatados; quem renderiza ainda deve escapar.
    */
   function personalRecords(prs, vo2max, weeklyRec, rideRec) {
@@ -179,12 +269,13 @@
 
     if (rr.velMedia && rr.velMedia.value != null) {
       sinteticas.push({
+        tema: 'velocidade', janela: 'passeio', dataRef: rr.velMedia.data,
         label: `Melhor velocidade média (${piso} km+)`,
         // m/s → km/h, mesma conta e mesma formatação do formatValue(5, …) e da
         // tela de atividades, pra o recorde não contradizer o passeio.
         valor: (rr.velMedia.value * 3.6).toFixed(1).replace('.', ',') + ' km/h',
         meta: metaDoPasseio(rr.velMedia),
-        sport: '', isNew: false, sintetica: true,
+        sport: '', sintetica: true,
       });
     }
     // Sem Utils (módulo carregado isolado) a linha some em vez de derrubar o
@@ -192,34 +283,41 @@
     const fmtDur = (window.Utils && window.Utils.fmtDuracaoCurta) || null;
     if (rr.duracao && rr.duracao.value != null && fmtDur) {
       sinteticas.push({
+        tema: 'duracao', janela: 'passeio', dataRef: rr.duracao.data,
         label: 'Passeio mais longo em tempo',
         valor: fmtDur(rr.duracao.value),
         meta: metaDoPasseio(rr.duracao),
-        sport: '', isNew: false, sintetica: true,
+        sport: '', sintetica: true,
       });
     }
     if (rr.potencia && rr.potencia.value != null) {
       sinteticas.push({
+        tema: 'potencia', janela: 'passeio', dataRef: rr.potencia.data,
         label: `Melhor potência média (${piso} km+)`,
         valor: Math.round(rr.potencia.value) + ' W',
         meta: metaDoPasseio(rr.potencia),
-        sport: '', isNew: false, sintetica: true,
+        sport: '', sintetica: true,
       });
     }
     if (rr.calorias && rr.calorias.value != null) {
       sinteticas.push({
+        tema: 'calorias', janela: 'passeio', dataRef: rr.calorias.data,
         label: 'Mais calorias num passeio',
         valor: Math.round(rr.calorias.value).toLocaleString('pt-BR') + ' kcal',
         meta: metaDoPasseio(rr.calorias),
-        sport: '', isNew: false, sintetica: true,
+        sport: '', sintetica: true,
       });
     }
     if (rr.mesDistancia && rr.mesDistancia.value != null) {
       sinteticas.push({
+        // `dataRef: null` de propósito (#278): o mês não tem dia, e inventar o
+        // dia 1º para caber na janela de 30 dias daria falsa precisão — é o
+        // mesmo motivo de `fmtMesBr` existir. Esta linha nunca leva "Novo!".
+        tema: 'distancia', janela: 'mes', dataRef: null,
         label: 'Mês recorde de distância',
         valor: (rr.mesDistancia.value / 1000).toFixed(1).replace('.', ',') + ' km',
         meta: 'Mês de ' + fmtMesBr(rr.mesDistancia.mes),
-        sport: '', isNew: false, sintetica: true,
+        sport: '', sintetica: true,
       });
     }
 
@@ -227,53 +325,122 @@
     const wElev = weeklyRec && weeklyRec.elevacao;
     if (wElev && wElev.value != null) {
       sinteticas.push({
-        label: 'Maior elevação semanal',
+        tema: 'elevacao', janela: 'semana', dataRef: wElev.weekStart,
+        // "numa semana" e não "semanal": a irmã nativa é "num pedal", e com as
+        // duas lado a lado (#276) a janela precisa estar no RÓTULO para a
+        // vizinhança não parecer duplicata (#275).
+        label: 'Maior elevação numa semana',
         valor: Math.round(wElev.value).toLocaleString('pt-BR') + ' m',
         meta: 'Semana de ' + fmtDataBr(wElev.weekStart),
-        sport: '', isNew: false, sintetica: true,
+        sport: '', sintetica: true,
       });
     }
     const wDist = weeklyRec && weeklyRec.distancia;
     if (wDist && wDist.value != null) {
       sinteticas.push({
-        label: 'Maior distância semanal',
+        tema: 'distancia', janela: 'semana', dataRef: wDist.weekStart,
+        label: 'Maior distância numa semana',
         valor: (wDist.value / 1000).toFixed(1).replace('.', ',') + ' km',
         meta: 'Semana de ' + fmtDataBr(wDist.weekStart),
-        sport: '', isNew: false, sintetica: true,
+        sport: '', sintetica: true,
       });
     }
     if (vo2max && vo2max.max && vo2max.max.value != null) {
       sinteticas.push({
+        tema: 'vo2', janela: 'historico', dataRef: vo2max.max.date,
         label: 'Melhor VO2máx estimado',
         valor: Math.round(vo2max.max.value) + ' mL/kg/min',
         meta: fmtDataBr(vo2max.max.date),
-        sport: '', isNew: false, sintetica: true,
+        sport: '', sintetica: true,
       });
     }
 
     const nativas = visible.map(p => {
       const isCyc = CYCLING_TYPES.has(p.activity_type);
-      const d = parseIsoDate(p.pr_date || p.activity_date);
-      const dataStr = d && isFinite(d)
-        ? d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' })
-        : '—';
+      const dataRef = p.pr_date || p.activity_date;
+      const dataStr = fmtDataBr(dataRef);
+      const t = TEMA_NATIVO[p.type_id] || {};
       return {
+        tema: t.tema || '', janela: t.janela || '', dataRef,
+        // `typeId` e `bruto` só servem ao desempate entre nativas (passo 0 da
+        // montagem) — ficam no objeto porque a comparação é por valor numérico,
+        // e o `valor` já saiu formatado como texto ("1:51:23").
+        typeId: p.type_id, bruto: Number(p.valor),
         label: (isCyc && CYCLING_LABEL_OVERRIDE[p.type_id]) || TYPE_LABELS[p.type_id],
         valor: formatValue(p.type_id, p.valor, p.activity_type),
-        meta: [p.activity_name, dataStr].filter(Boolean).join(' · '),
+        meta: [p.activity_name, dataStr === '—' ? '' : dataStr].filter(Boolean).join(' · '),
         sport: p.activity_type ? (ACTIVITY_TYPE_LABELS[p.activity_type] || p.activity_type) : '',
-        isNew: !!(d && isFinite(d) && (now - d.getTime()) < DAYS_30),
         sintetica: false,
       };
     });
 
+    /* ── Montagem final: precedência → idade → ordem ───────────────────
+       A ordem destes três passos importa. A precedência roda antes da idade
+       (senão esconder a nativa velha promoveria a calculada que ela suprime), e
+       o `total` sai no fim, contando o que REALMENTE vai à tela. */
+
+    // 0. Duas NATIVAS do mesmo par tema+janela: fica a melhor. É o caso real de
+    //    produção — dois type 11 sob o mesmo rótulo, um por activity_type. O
+    //    selo de esporte distinguia, o rótulo não, e a tela mostrava o mesmo
+    //    recorde duas vezes com números diferentes. Guardar a melhor não perde
+    //    nada: 1:42:24 em 40 km subsume 1:51:23.
+    const melhorPorChave = new Map();
+    for (const l of nativas) {
+      const chave = `${l.tema}:${l.janela}`;
+      if (!l.tema) { continue; }                     // sem tema não há como comparar
+      const atual = melhorPorChave.get(chave);
+      if (!atual) { melhorPorChave.set(chave, l); continue; }
+      const menorEhMelhor = MELHOR_NATIVO[l.typeId] === 'menor';
+      const troca = menorEhMelhor ? (l.bruto < atual.bruto) : (l.bruto > atual.bruto);
+      if (troca) melhorPorChave.set(chave, l);
+    }
+    const nativasUnicas = nativas.filter(l => !l.tema || melhorPorChave.get(`${l.tema}:${l.janela}`) === l);
+
+    // 1. Precedência (#275): com `tema` E `janela` iguais, a nativa vence.
+    //    Hoje não há colisão — as nativas exibidas são distância/elevação por
+    //    passeio e 40 km, e nenhuma calculada cobre essas três. A guarda existe
+    //    para a próxima linha calculada que colidir, e tem teste que fabrica a
+    //    colisão: sem isso, a tela mostraria o mesmo recorde duas vezes com
+    //    números diferentes, que é pior que não mostrar.
+    const chavesNativas = new Set(nativasUnicas.map(l => `${l.tema}:${l.janela}`));
+    const calculadas = sinteticas.filter(l => !chavesNativas.has(`${l.tema}:${l.janela}`));
+
+    // 2. Teto de idade dos temas de dispositivo (#277).
+    const limite = MESES_VALIDADE_DISPOSITIVO * 30.44 * 86400000;
+    const vigentes = calculadas.concat(nativasUnicas).filter((l) => {
+      if (!TEMAS_DE_DISPOSITIVO.has(l.tema)) return true;
+      const idade = _idade(l.dataRef, now);
+      // Sem data não dá para afirmar que está velho — mantém. O que esta regra
+      // esconde é o recorde PROVADAMENTE antigo, não o de data desconhecida.
+      return idade == null || idade < limite;
+    });
+
+    // 3. Ordem canônica (#276): janela, depois tema. Dentro do mesmo par, a
+    //    nativa primeiro (só acontece se a precedência for afrouxada um dia).
+    const peso = (l) => [
+      ORDEM_JANELA.indexOf(l.janela) < 0 ? ORDEM_JANELA.length : ORDEM_JANELA.indexOf(l.janela),
+      ORDEM_TEMA.indexOf(l.tema) < 0 ? ORDEM_TEMA.length : ORDEM_TEMA.indexOf(l.tema),
+      l.sintetica ? 1 : 0,
+    ];
+    const linhas = vigentes
+      .map((l, i) => ({ l, i, k: peso(l) }))   // `i` mantém estável o empate
+      .sort((a2, b2) => a2.k[0] - b2.k[0] || a2.k[1] - b2.k[1] || a2.k[2] - b2.k[2] || a2.i - b2.i)
+      .map(x => Object.assign(x.l, { isNew: ehNovo(x.l.dataRef, now) }));
+
     return {
       ok: true,
-      linhas: sinteticas.concat(nativas),
-      total: visible.length + sinteticas.length,
-      temNovo: nativas.some(l => l.isNew),
+      linhas,
+      total: linhas.length,
+      temNovo: linhas.some(l => l.isNew),
     };
   }
 
-  window.Records = { personalRecords, TYPE_LABELS, ACTIVITY_TYPE_LABELS, formatValue };
+  /* `parseIsoDate` e `ALLOWED_PR_TYPES` saem daqui para o sino de notificações
+     (#267): ele mantinha uma CÓPIA da lista de tipos — `{14,8,15,9,13}` contra
+     `{8,9,11}` daqui — e fazia a sua própria conta de data, que estava errada.
+     Regra que vale em duas superfícies mora em js/core, e esta não morava. */
+  window.Records = {
+    personalRecords, TYPE_LABELS, ACTIVITY_TYPE_LABELS, formatValue,
+    parseIsoDate, ALLOWED_PR_TYPES,
+  };
 })();
