@@ -13,6 +13,12 @@
      type 8 (cycling)     → distancia_m  → exibir como km
      type 9 (road_biking) → elevacao_m   → exibir como metros
      type 12              → centiwatts (÷100 para W)
+
+   As linhas SINTÉTICAS (v2.12.57) não vêm da Garmin: são derivadas em SQL das
+   atividades importadas das duas fontes — /api/activities/ride-records (por
+   passeio e por mês) e /weekly-records (por semana). Entram antes das nativas e
+   nunca levam selo de esporte nem "Novo!", porque não têm type_id nem data de
+   PR confirmada pela fonte.
 ═══════════════════════════════════════════════════════════════════════ */
 (function () {
   const DAYS_30 = 30 * 86400000;
@@ -110,10 +116,29 @@
       : '—';
   }
 
+  // Abreviações próprias, e não toLocaleDateString: o ICU devolve "mar. de
+  // 2026" em pt-BR, e "Mês de mar. de 2026" é ruído. Doze strings resolvem,
+  // sem depender da versão do ICU (que difere entre o browser e o Node do PDF).
+  const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun',
+                 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+
+  /** 'YYYY-MM' → 'dez 2026'. O mês recorde não tem dia, e inventar o dia 1º
+      daria a impressão de uma data exata que o dado não tem. */
+  function fmtMesBr(raw) {
+    const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(String(raw || ''));
+    return m ? `${MESES[+m[2] - 1]} ${m[1]}` : '—';
+  }
+
+  /** 'Nome do passeio · 12 dez 2026', com o que houver. */
+  function metaDoPasseio(r) {
+    return [r && r.nome, fmtDataBr(r && r.data)].filter(x => x && x !== '—').join(' · ') || '—';
+  }
+
   /**
    * @param  {Array}  prs        — /api/garmin/personal-records
    * @param  {Object} vo2max     — /api/garmin/vo2max
    * @param  {Object} weeklyRec  — /api/activities/weekly-records
+   * @param  {Object} [rideRec]   — /api/activities/ride-records (opcional)
    * @return {Object} { ok, linhas: [{label, valor, meta, sport, isNew, sintetica}], total, temNovo }
    *                  `sintetica` distingue as linhas derivadas (semanais,
    *                  VO2máx) dos PRs nativos da Garmin — só as nativas podem
@@ -121,11 +146,13 @@
    *                  `total` = PRs nativos + sintéticos (o contador do card).
    *                  Textos já formatados; quem renderiza ainda deve escapar.
    */
-  function personalRecords(prs, vo2max, weeklyRec) {
+  function personalRecords(prs, vo2max, weeklyRec, rideRec) {
     const items = Array.isArray(prs) ? prs : [];
 
     const temSint = (weeklyRec && (weeklyRec.elevacao || weeklyRec.distancia))
-                 || (vo2max && vo2max.max);
+                 || (vo2max && vo2max.max)
+                 || (rideRec && (rideRec.velMedia || rideRec.duracao || rideRec.potencia
+                              || rideRec.calorias || rideRec.mesDistancia));
     if (!items.length && !temSint) return { ok: false, linhas: [], total: 0, temNovo: false };
 
     const visible = items.filter(p =>
@@ -142,6 +169,61 @@
     // ciclismo (calculados no backend) e o VO2max (máximo histórico; o Garmin
     // deste usuário só registra VO2max de corrida).
     const sinteticas = [];
+
+    // ── Recordes POR PASSEIO (/api/activities/ride-records) ──────────
+    // O piso de distância dos recordes de MÉDIA vai no rótulo, e não só no SQL:
+    // "melhor velocidade média" sem critério visível parece arbitrário, e o
+    // número ficaria inexplicável ao lado de um passeio curto mais rápido.
+    const piso = (rideRec && rideRec.pisoKm) || 10;
+    const rr = rideRec || {};
+
+    if (rr.velMedia && rr.velMedia.value != null) {
+      sinteticas.push({
+        label: `Melhor velocidade média (${piso} km+)`,
+        // m/s → km/h, mesma conta e mesma formatação do formatValue(5, …) e da
+        // tela de atividades, pra o recorde não contradizer o passeio.
+        valor: (rr.velMedia.value * 3.6).toFixed(1).replace('.', ',') + ' km/h',
+        meta: metaDoPasseio(rr.velMedia),
+        sport: '', isNew: false, sintetica: true,
+      });
+    }
+    // Sem Utils (módulo carregado isolado) a linha some em vez de derrubar o
+    // card — mesmo princípio das demais, que somem quando não há dado.
+    const fmtDur = (window.Utils && window.Utils.fmtDuracaoCurta) || null;
+    if (rr.duracao && rr.duracao.value != null && fmtDur) {
+      sinteticas.push({
+        label: 'Passeio mais longo em tempo',
+        valor: fmtDur(rr.duracao.value),
+        meta: metaDoPasseio(rr.duracao),
+        sport: '', isNew: false, sintetica: true,
+      });
+    }
+    if (rr.potencia && rr.potencia.value != null) {
+      sinteticas.push({
+        label: `Melhor potência média (${piso} km+)`,
+        valor: Math.round(rr.potencia.value) + ' W',
+        meta: metaDoPasseio(rr.potencia),
+        sport: '', isNew: false, sintetica: true,
+      });
+    }
+    if (rr.calorias && rr.calorias.value != null) {
+      sinteticas.push({
+        label: 'Mais calorias num passeio',
+        valor: Math.round(rr.calorias.value).toLocaleString('pt-BR') + ' kcal',
+        meta: metaDoPasseio(rr.calorias),
+        sport: '', isNew: false, sintetica: true,
+      });
+    }
+    if (rr.mesDistancia && rr.mesDistancia.value != null) {
+      sinteticas.push({
+        label: 'Mês recorde de distância',
+        valor: (rr.mesDistancia.value / 1000).toFixed(1).replace('.', ',') + ' km',
+        meta: 'Mês de ' + fmtMesBr(rr.mesDistancia.mes),
+        sport: '', isNew: false, sintetica: true,
+      });
+    }
+
+    // ── Recordes por PERÍODO (/api/activities/weekly-records) ─────────
     const wElev = weeklyRec && weeklyRec.elevacao;
     if (wElev && wElev.value != null) {
       sinteticas.push({

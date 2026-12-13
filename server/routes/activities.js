@@ -5,6 +5,9 @@
      Regra de prioridade: Garmin > Strava quando ha link.
    GET /api/activities/latest
      Só a atividade mais recente (issue #42) — sino de notificações.
+   GET /api/activities/ride-records
+     Recordes derivados das atividades (velocidade média, duração, potência,
+     calorias e mês de maior distância) — linhas sintéticas do card de Recordes.
    POST /api/activities/match
      Roda o matcher manualmente (geralmente automatico apos sync).
 ═══════════════════════════════════════════════════════════════════════ */
@@ -20,6 +23,12 @@ const DEFAULT_DAYS = 180;
 // duplicado aqui de propósito, ver issue #13 (unificação de módulos, ainda
 // não feita).
 const EXCLUDED_STRAVA_TYPES = ['VirtualRide', 'EBikeRide'];
+
+// Piso de distância para os recordes de MÉDIA (velocidade e potência): abaixo
+// disso um deslocamento curto em descida crava um número que nenhum treino
+// alcança, e o recorde para de significar qualquer coisa. Não se aplica aos
+// recordes de total (duração, calorias, mês), onde mais é inequivocamente mais.
+const PISO_DIST_M = 10000;
 const EXCLUDED_GARMIN_TYPES = ['virtual_ride', 'indoor_cycling', 'e_bike_fitness'];
 
 async function routes(fastify) {
@@ -108,6 +117,90 @@ async function routes(fastify) {
     return {
       distancia: row.dist_week != null ? { value: row.dist_value, weekStart: row.dist_week } : null,
       elevacao:  row.elev_week != null ? { value: row.elev_value, weekStart: row.elev_week } : null,
+    };
+  });
+
+  // GET /api/activities/ride-records
+  // Recordes derivados das atividades REAIS, que viram linhas sintéticas no card
+  // de Recordes pessoais (js/core/records.js). Mesma dedup e as mesmas exclusões
+  // de tipo do /unified e do weekly-records acima.
+  //
+  // Rota separada do weekly-records de propósito: aquela agrega por SEMANA e
+  // quatro destes são recordes POR PASSEIO. Estender aquela deixaria o nome
+  // mentiroso e tocaria os três consumidores vivos (Insights desktop, Insights
+  // mobile e o card do PDF).
+  //
+  // ⚠️ Piso de 10 km na velocidade média e na potência: sem ele o recorde trava
+  // num deslocamento curto em descida e nunca mais muda. O piso vai no RÓTULO do
+  // card ("Melhor velocidade média (10 km+)"), não escondido aqui — um recorde
+  // com critério invisível parece arbitrário.
+  //
+  // ⚠️ `velocidade_avg` é usada COMO A FONTE REPORTOU (m/s, sobre o tempo em
+  // movimento), e não derivada de distancia_m/tempo_mov_s. É o mesmo número que
+  // a tela de atividades mostra por passeio (js/activities.js:276, velMediaKmh):
+  // um recorde que não bate com o que o usuário vê na própria atividade
+  // contradiz a tela. O repo já tem as duas semânticas convivendo —
+  // server/routes/bikes.js:331 faz média das médias, js/activities.js:93 deriva.
+  //
+  // `calorias` só existe em garmin_activities; o ramo Strava entra com NULL e
+  // passeios só-Strava simplesmente não disputam esse recorde — igual ao VO2máx,
+  // que some sozinho quando não há dado.
+  const rideRecordsStmt = fastify.db.prepare(`
+    WITH combined AS (
+      SELECT data_inicio AS d, nome, distancia_m AS dist, tempo_mov_s AS mov,
+             velocidade_avg AS vel, watts_avg AS watts, calorias AS cal
+        FROM garmin_activities
+       WHERE tipo IS NULL OR tipo NOT IN (${EXCLUDED_GARMIN_TYPES.map(() => '?').join(',')})
+      UNION ALL
+      SELECT s.data_inicio AS d, s.nome, s.distancia_m AS dist, s.tempo_mov_s AS mov,
+             s.velocidade_avg AS vel, s.watts_avg AS watts, NULL AS cal
+        FROM strava_activities s
+        LEFT JOIN activity_links l ON l.strava_id = s.id_strava
+       WHERE l.strava_id IS NULL
+         AND (s.tipo IS NULL OR s.tipo NOT IN (${EXCLUDED_STRAVA_TYPES.map(() => '?').join(',')}))
+    ),
+    mensal AS (
+      SELECT strftime('%Y-%m', d) AS mes, SUM(dist) AS dist
+        FROM combined
+       WHERE d IS NOT NULL
+       GROUP BY mes
+    )
+    SELECT
+      (SELECT vel  FROM combined WHERE vel > 0 AND dist >= ? ORDER BY vel DESC LIMIT 1) AS vel_value,
+      (SELECT nome FROM combined WHERE vel > 0 AND dist >= ? ORDER BY vel DESC LIMIT 1) AS vel_nome,
+      (SELECT d    FROM combined WHERE vel > 0 AND dist >= ? ORDER BY vel DESC LIMIT 1) AS vel_data,
+
+      (SELECT mov  FROM combined WHERE mov > 0 ORDER BY mov DESC LIMIT 1) AS mov_value,
+      (SELECT nome FROM combined WHERE mov > 0 ORDER BY mov DESC LIMIT 1) AS mov_nome,
+      (SELECT d    FROM combined WHERE mov > 0 ORDER BY mov DESC LIMIT 1) AS mov_data,
+
+      (SELECT watts FROM combined WHERE watts > 0 AND dist >= ? ORDER BY watts DESC LIMIT 1) AS pot_value,
+      (SELECT nome  FROM combined WHERE watts > 0 AND dist >= ? ORDER BY watts DESC LIMIT 1) AS pot_nome,
+      (SELECT d     FROM combined WHERE watts > 0 AND dist >= ? ORDER BY watts DESC LIMIT 1) AS pot_data,
+
+      (SELECT cal  FROM combined WHERE cal > 0 ORDER BY cal DESC LIMIT 1) AS cal_value,
+      (SELECT nome FROM combined WHERE cal > 0 ORDER BY cal DESC LIMIT 1) AS cal_nome,
+      (SELECT d    FROM combined WHERE cal > 0 ORDER BY cal DESC LIMIT 1) AS cal_data,
+
+      (SELECT mes  FROM mensal WHERE dist > 0 ORDER BY dist DESC LIMIT 1) AS mes_mes,
+      (SELECT dist FROM mensal WHERE dist > 0 ORDER BY dist DESC LIMIT 1) AS mes_value
+  `);
+
+  fastify.get('/api/activities/ride-records', async () => {
+    const row = rideRecordsStmt.get(
+      ...EXCLUDED_GARMIN_TYPES, ...EXCLUDED_STRAVA_TYPES,
+      // Seis ?: o piso entra uma vez por subquery (valor, nome e data da
+      // velocidade, e as três da potência).
+      PISO_DIST_M, PISO_DIST_M, PISO_DIST_M, PISO_DIST_M, PISO_DIST_M, PISO_DIST_M,
+    );
+    const linha = (v, n, d) => (v != null ? { value: v, nome: n, data: d } : null);
+    return {
+      velMedia:     linha(row.vel_value, row.vel_nome, row.vel_data),
+      duracao:      linha(row.mov_value, row.mov_nome, row.mov_data),
+      potencia:     linha(row.pot_value, row.pot_nome, row.pot_data),
+      calorias:     linha(row.cal_value, row.cal_nome, row.cal_data),
+      mesDistancia: row.mes_mes != null ? { value: row.mes_value, mes: row.mes_mes } : null,
+      pisoKm:       PISO_DIST_M / 1000,
     };
   });
 
