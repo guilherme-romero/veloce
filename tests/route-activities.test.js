@@ -222,6 +222,17 @@ test('o teto não corta velocidade alta porém plausível', async () => {
   assert.strictEqual(+(r.velMedia.value * 3.6).toFixed(0), 45);
 });
 
+test('velocidade_max = 0 vale como AUSENTE, não como pico real', async () => {
+  // O Strava grava 0 quando não tem pico: a atividade real 17618154815 tem
+  // vmax 0 com média de 4,248 m/s (15,3 km/h), coerente com 11,47 km em 45 min.
+  // Tratar o 0 como pico faria `vel <= vmax` descartar um passeio bom em
+  // silêncio — o inverso do erro que a guarda existe para evitar.
+  strava({ nome: 'Oficina', dist: 11470, mov: 2700, vel: 4.248, vmax: 0 });
+
+  const r = await json('/api/activities/ride-records');
+  assert.strictEqual(r.velMedia?.nome, 'Oficina', 'vmax 0 é dado faltando, não teto');
+});
+
 test('a guarda de sanidade NÃO vaza para os outros recordes', async () => {
   // A mesma atividade podre segue valendo onde o dado dela é bom: o tempo de
   // movimento e as calorias não foram contaminados pela distância errada.
