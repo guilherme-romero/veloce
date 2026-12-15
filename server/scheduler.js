@@ -534,7 +534,7 @@ async function runTreinoIa(db, log) {
     //
     // Retry: como nada foi gravado, planoGeradoHoje segue false e o slot :30
     // da mesma hora tenta mais uma vez (custa uma segunda cascata). Se
-    // falhar de novo, só na segunda seguinte.
+    // falhar de novo, amanhã às 6h (o job é DIÁRIO desde a #160, não semanal).
     log.warn({ err: e.message, cascata: e.cascata, bruto: e.bruto && String(e.bruto).slice(0, 500) },
       '[scheduler] treino IA: geração falhou — o plano anterior segue ativo');
     // #160 — a mesma falha, agora também no banco. Antes isto vivia só aqui no

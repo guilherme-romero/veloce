@@ -162,6 +162,65 @@ test('corpo enviado ao Groq carrega max_completion_tokens e reasoning_effort', a
   assert.equal(chat.body.model, 'openai/gpt-oss-120b');
 });
 
+test('corpo enviado ao Gemini carrega maxOutputTokens e thinkingBudget: 0', async () => {
+  // O par do teste do Groq acima, e que faltava: a correção do truncamento no
+  // Gemini (thinkingConfig) é ANTERIOR à do Groq e nunca teve asserção
+  // nenhuma. Era a assimetria exata que custou a segunda-feira 09/11 — a lição
+  // aplicada num provedor e não no outro.
+  chamadas = [];
+  const { gerarAnalise } = moduloLimpo();
+  handler = (u) => {
+    if (u.startsWith(GEMINI_MODELS + '?')) return listaGemini('gemini-flash-latest');
+    if (modeloDaUrlGemini(u)) return respGemini(PLANO_OK);
+    throw new Error('url inesperada: ' + u);
+  };
+
+  await gerarAnalise('prompt', validarPlano);
+
+  const chamada = chamadas.find((c) => modeloDaUrlGemini(c.url));
+  assert.ok(chamada, 'devia ter havido uma chamada de generateContent');
+  const gc = chamada.body.generationConfig;
+  assert.equal(gc.maxOutputTokens, 8192, 'sem orçamento de saída o JSON de 7 dias sai truncado');
+  assert.equal(gc.thinkingConfig.thinkingBudget, 0,
+    'o "pensar" do modelo divide o orçamento de saída com a resposta');
+});
+
+test('{ json: true } pede saída estruturada aos DOIS provedores', async () => {
+  chamadas = [];
+  const { gerarAnalise } = moduloLimpo();
+  handler = (u) => {
+    if (u.startsWith(GEMINI_MODELS + '?')) return listaGemini('gemini-flash-latest');
+    if (modeloDaUrlGemini(u)) return resp({ error: 'indisponível' }, 503);
+    if (u === GROQ_MODELS) return listaGroq('openai/gpt-oss-120b');
+    if (u === GROQ_CHAT) return respGroq(PLANO_OK);
+    throw new Error('url inesperada: ' + u);
+  };
+
+  await gerarAnalise('prompt', validarPlano, { json: true });
+
+  const gemini = chamadas.find((c) => modeloDaUrlGemini(c.url));
+  assert.equal(gemini.body.generationConfig.responseMimeType, 'application/json');
+  const groq = chamadas.find((c) => c.url === GROQ_CHAT);
+  assert.deepEqual(groq.body.response_format, { type: 'json_object' });
+});
+
+test('SEM a flag, nenhum dos dois recebe pedido de JSON — é opt-in', async () => {
+  // A Análise de Performance e a análise mensal dependem de tolerar texto
+  // livre (caem para o bruto): herdar o modo JSON quebraria as duas.
+  chamadas = [];
+  const { gerarAnalise } = moduloLimpo();
+  handler = (u) => {
+    if (u.startsWith(GEMINI_MODELS + '?')) return listaGemini('gemini-flash-latest');
+    if (modeloDaUrlGemini(u)) return respGemini('observação em prosa, sem JSON nenhum');
+    throw new Error('url inesperada: ' + u);
+  };
+
+  await gerarAnalise('prompt');
+
+  const gemini = chamadas.find((c) => modeloDaUrlGemini(c.url));
+  assert.equal(gemini.body.generationConfig.responseMimeType, undefined);
+});
+
 test('sem validador o comportamento é o anterior: devolve o texto como veio', async () => {
   chamadas = [];
   const { gerarAnalise } = moduloLimpo();

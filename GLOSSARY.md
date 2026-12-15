@@ -151,8 +151,11 @@ experiência) é capturado no modal de Perfil do desktop — não tem formulári
 
 **Plano de Treino Semanal**:
 Uma única semana-padrão recorrente (7 dias, sem periodização nem progressão de carga entre
-semanas) gerada pela seção Treino IA, sob demanda (botão "Gerar novo plano" — diferente da Análise
-de Performance, não há job automático às 6h). Cada dia tem um **perfil de esforço**: lista de
+semanas) gerada pela seção Treino IA por **dois** gatilhos: o botão "Gerar novo plano" e o job
+automático **diário das 6h** (#136, desde a v2.12.7; passou de semanal a diário na #160). Esta
+entrada afirmou "não há job automático às 6h" até 15/12/2026 — era a descrição da v1, de 2026-10-07.
+O job para assim que a semana está coberta (`planoCobreSemanaAtual`), então "tentar todo dia" custa
+zero quando não há o que fazer. Cada dia tem um **perfil de esforço**: lista de
 blocos `{min, zona, intensidade, rotulo}` (ex.: aquecimento/bloco principal/desaquecimento), onde
 `zona` usa os mesmos ids/cores de `window.FC_ZONES` (`z1`..`z6`, `js/utils.js`) — granularidade fina,
 para mostrar a estrutura real de cada treino. O resumo semanal (volume, nº de treinos/descanso, %

@@ -15,13 +15,22 @@
    Totais da semana (volume, treinos, descanso, % por zona) são SEMPRE
    calculados aqui a partir de `dias[].blocos` — nunca pedidos à IA.
 
-   Gatilho exclusivamente sob demanda (botão "Gerar novo plano") — sem job
-   automático. Sem conceito de cache "vencido" por tempo — o plano vale até
-   o usuário gerar outro manualmente.
+   Gatilho por DOIS caminhos: o botão "Gerar novo plano" daqui e o job
+   automático diário das 6h (#136/#160, server/scheduler.js) — esta nota
+   afirmou "sem job automático" até 15/12/2026, e o job existe desde a #136.
+   Sem expiração por tempo, mas o plano é julgado VENCIDO pelas datas que
+   carrega: planoCobreSemanaAtual no backend e a mesma conta aqui (#160).
 ═══════════════════════════════════════════════════════════════════════ */
 (function () {
   const $ = (id) => document.getElementById(id);
-  const esc = window.esc || ((s) => String(s ?? ''));
+  // O fallback nunca escapa menos — mesma regra e mesmo corpo do
+  // js/mobile/shell.js:7-11, que é o gêmeo desta tela. Aqui o fallback
+  // devolvia a string CRUA até 15/12/2026: latente (js/utils.js carrega antes,
+  // index.html:1702 vs :1744), mas divergente de um arquivo que se diz espelho
+  // — e é esta tela que renderiza texto livre vindo de um LLM.
+  const esc = window.esc || ((s) => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;'));
 
   /* Constantes e regras puras do plano MUDARAM para js/core/treino-plano.js
      na #208 — eram oito constantes e quatro funções duplicadas byte a byte

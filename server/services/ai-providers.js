@@ -140,8 +140,13 @@ function candidatosParaProvider(provider, modelosAoVivo) {
   return candidatos;
 }
 
-async function chamarGemini(apiKey, model, prompt, orcamentoMs = CALL_TIMEOUT_MS) {
+async function chamarGemini(apiKey, model, prompt, orcamentoMs = CALL_TIMEOUT_MS, pedirJson = false) {
   const url = `${GEMINI_MODELS_URL}/${model}:generateContent?key=${apiKey}`;
+  const generationConfig = { maxOutputTokens: MAX_TOKENS_SAIDA, thinkingConfig: { thinkingBudget: 0 } };
+  // Saída estruturada: o provedor passa a GARANTIR JSON, em vez de o prompt
+  // pedir em prosa ("SOMENTE com um objeto JSON válido, sem markdown"). Só
+  // quem valida estrutura pede isto — ver o JSDoc de gerarAnalise.
+  if (pedirJson) generationConfig.responseMimeType = 'application/json';
   const resp = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -153,7 +158,7 @@ async function chamarGemini(apiKey, model, prompt, orcamentoMs = CALL_TIMEOUT_MS
     // O orçamento de saída vive em MAX_TOKENS_SAIDA (ver lá o porquê do valor).
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { maxOutputTokens: MAX_TOKENS_SAIDA, thinkingConfig: { thinkingBudget: 0 } },
+      generationConfig,
     }),
     signal: AbortSignal.timeout(Math.max(1, Math.min(CALL_TIMEOUT_MS, orcamentoMs))),
   });
@@ -173,7 +178,17 @@ async function chamarGemini(apiKey, model, prompt, orcamentoMs = CALL_TIMEOUT_MS
   return texto.trim();
 }
 
-async function chamarGroq(apiKey, model, prompt, orcamentoMs = CALL_TIMEOUT_MS) {
+async function chamarGroq(apiKey, model, prompt, orcamentoMs = CALL_TIMEOUT_MS, pedirJson = false) {
+  const corpo = {
+    model,
+    messages: [{ role: 'user', content: prompt }],
+    max_completion_tokens: MAX_TOKENS_SAIDA,
+    reasoning_effort: 'low',
+  };
+  // Par do responseMimeType do Gemini. Um modelo que não suporte o campo
+  // responde 400 e a cascata trata como falha deste candidato, seguindo para o
+  // próximo — mesma postura já aplicada ao reasoning_effort abaixo.
+  if (pedirJson) corpo.response_format = { type: 'json_object' };
   const resp = await fetch(GROQ_CHAT_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
@@ -189,12 +204,7 @@ async function chamarGroq(apiKey, model, prompt, orcamentoMs = CALL_TIMEOUT_MS) 
     // que é cortado. Um modelo futuro que não aceite o parâmetro responde 400,
     // a cascata trata como falha deste candidato e segue para o próximo, com o
     // motivo preservado em err.upstreamBody abaixo.
-    body: JSON.stringify({
-      model,
-      messages: [{ role: 'user', content: prompt }],
-      max_completion_tokens: MAX_TOKENS_SAIDA,
-      reasoning_effort: 'low',
-    }),
+    body: JSON.stringify(corpo),
     signal: AbortSignal.timeout(Math.max(1, Math.min(CALL_TIMEOUT_MS, orcamentoMs))),
   });
   if (!resp.ok) {
@@ -222,8 +232,12 @@ async function chamarGroq(apiKey, model, prompt, orcamentoMs = CALL_TIMEOUT_MS) 
 }
 
 /**
- * Cascata de até 4 tentativas: até 2 modelos Gemini, depois até 2 modelos
- * Groq. Qualquer erro do modelo atual (4xx/5xx/timeout) é tratado como
+ * Cascata sobre a fila COMPLETA de candidatos de cada provedor (Gemini e
+ * depois Groq), limitada por CASCATA_BUDGET_MS — não por contagem. O teto de
+ * 2 candidatos por provedor que esta descrição afirmava foi REMOVIDO na #163,
+ * onde ele era justamente o defeito (ver candidatosParaProvider). Na prática
+ * são dezenas de tentativas possíveis dentro dos 75s, não quatro.
+ * Qualquer erro do modelo atual (4xx/5xx/timeout) é tratado como
  * sinal pra tentar o próximo candidato — não há confirmação de documentação
  * sobre um código de erro específico pra "modelo descontinuado" em nenhum
  * dos dois provedores (ADR-0004).
@@ -238,14 +252,24 @@ async function chamarGroq(apiKey, model, prompt, orcamentoMs = CALL_TIMEOUT_MS) 
  * Análise de Performance e do relatório mensal, que toleram resposta fora de
  * JSON (caem para o texto cru) e por isso não querem esta malha.
  *
+ * `opcoes.json` pede SAÍDA ESTRUTURADA ao provedor (`responseMimeType` no
+ * Gemini, `response_format` no Groq). É opt-in, e não o default, porque a
+ * Análise de Performance e a análise mensal **dependem** de tolerar texto
+ * livre — as duas caem para o texto cru quando o JSON não parseia, e o modo
+ * JSON quebraria esse caminho. Hoje só o Treino IA passa a flag: é o único
+ * consumidor cuja saída É a estrutura.
+ *
  * @param {string} prompt
  * @param {(texto: string) => unknown} [validar] lança para rejeitar o candidato
- * @return {{ texto: string, provider: 'gemini'|'groq', model: string }}
+ * @param {{ json?: boolean }} [opcoes]
+ * @return {{ texto: string, provider: 'gemini'|'groq', model: string,
+ *   tentativasFalhas: Array }}
  * @throws {Error} com .cascata = [{ provider, model?, motivo, ... }] quando
  *   todos os provedores falharem (inclusive por falta de chave ou por nenhuma
  *   resposta ter passado em `validar`).
  */
-async function gerarAnalise(prompt, validar) {
+async function gerarAnalise(prompt, validar, opcoes = {}) {
+  const pedirJson = !!opcoes.json;
   const providers = [
     { nome: 'gemini', apiKey: config.GEMINI_API_KEY, listar: listarModelosGemini, chamar: chamarGemini },
     { nome: 'groq', apiKey: config.GROQ_API_KEY, listar: listarModelosGroq, chamar: chamarGroq },
@@ -278,7 +302,7 @@ async function gerarAnalise(prompt, validar) {
         break;   // passa ao próximo PROVEDOR: a chave dele pode estar sadia
       }
       try {
-        const texto = await p.chamar(p.apiKey, model, prompt, restante());
+        const texto = await p.chamar(p.apiKey, model, prompt, restante(), pedirJson);
         if (validar) {
           try {
             validar(texto);

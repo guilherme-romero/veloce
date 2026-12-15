@@ -12,7 +12,7 @@
    nunca calcula número determinístico — `insumos` (CTL/ATL/TSB, tendência
    de peso, limiares calibrados) já vem pronto de quem chama: do frontend no
    caso do botão Gerar, ou de montarInsumos() aqui no caso do job automático
-   das segundas (#136). Esta versão vai
+   DIÁRIO (#136; era só às segundas até a #160). Esta versão vai
    além: a IA também não decide a DATA de cada dia — isso é calculado aqui
    (próxima ocorrência de cada dia da semana a partir de hoje), evitando que
    a IA erre aritmética de calendário.
@@ -76,9 +76,21 @@ function montarPrompt({ perfil, insumos }) {
   const nivel = LABEL_NIVEL[perfil.nivelExperiencia] || perfil.nivelExperiencia;
 
   const linhasInsumos = [];
-  if (insumos?.ctl != null) linhasInsumos.push(`CTL (carga crônica): ${insumos.ctl}`);
-  if (insumos?.atl != null) linhasInsumos.push(`ATL (carga aguda): ${insumos.atl}`);
-  if (insumos?.tsb != null) linhasInsumos.push(`TSB (forma/fadiga): ${insumos.tsb}`);
+  // CTL/ATL/TSB saem de uma EMA e chegam como float longo (42.731829481…):
+  // arredondar é ruído de token a menos e tira a aparência de precisão que o
+  // número não tem — a IA só interpreta a ordem de grandeza.
+  const r1 = (n) => Math.round(n * 10) / 10;
+  // Os TRÊS zerados = `calcTSBMetrics` sobre banco de atividades vazio
+  // (js/core/metrics.js devolve {0,0,0}), não "atleta sem carga". É a mesma
+  // razão pela qual montarInsumos omite as linhas quando falta fcMax: "CTL: 0"
+  // mente mais do que a ausência da linha. Aqui a defesa cobre o outro caso,
+  // que passava porque `0 != null`. TSB zerado com CTL/ATL preenchidos é
+  // legítimo (TSB = CTL − ATL), e `some` preserva esse caso.
+  const cargaUtil = [insumos?.ctl, insumos?.atl, insumos?.tsb]
+    .some((v) => Number.isFinite(v) && v !== 0);
+  if (cargaUtil && insumos?.ctl != null) linhasInsumos.push(`CTL (carga crônica): ${r1(insumos.ctl)}`);
+  if (cargaUtil && insumos?.atl != null) linhasInsumos.push(`ATL (carga aguda): ${r1(insumos.atl)}`);
+  if (cargaUtil && insumos?.tsb != null) linhasInsumos.push(`TSB (forma/fadiga): ${r1(insumos.tsb)}`);
   if (insumos?.tendenciaPeso) linhasInsumos.push(`Tendência de peso: ${insumos.tendenciaPeso.msg || (insumos.tendenciaPeso.taxaKgSem + ' kg/semana')}`);
   if (insumos?.limiares && !insumos.limiares.fallback?.zonaAlvo) {
     linhasInsumos.push(`Limiar calibrado de zona alta (% do tempo em zona alta considerado adequado): ${Math.round((insumos.limiares.zonaAltaMinPct || 0) * 100)}%`);
@@ -165,9 +177,20 @@ function sanitizarRpe(rpeRaw, descanso) {
 
 // Diferente de performance-analysis.js: aqui não há "texto bruto aproveitável"
 // se o parse falhar — a saída É os dados estruturados. Falha de formato lança
-// erro (com .bruto pra log), tratada pela rota como falha de geração (502 +
+// erro (com .bruto pra log), tratada pela rota como falha de geração (503 +
 // cache antigo).
-function parseRespostaIA(texto) {
+//
+// Duas posturas distintas e deliberadas diante de uma resposta imperfeita:
+//   RECONCILIAR o que é rótulo (soma dos blocos ≠ duracao_min — ver abaixo) e
+//   LANÇAR o que é prescrição errada (treino em dia indisponível, longão no
+//   dia errado). Lançar aqui não perde a geração: esta função é o validador
+//   injetado na cascata (#159), então o candidato é descartado e o próximo
+//   modelo tenta.
+//
+// @param {string} texto resposta crua da IA
+// @param {Object} [perfil] o de lerPerfilTreinoIa. OPCIONAL: sem ele as
+//   checagens de agenda são puladas (o parse estrutural continua igual).
+function parseRespostaIA(texto, perfil) {
   let parsed;
   try {
     parsed = JSON.parse(texto);
@@ -187,8 +210,22 @@ function parseRespostaIA(texto) {
     const dia = DIAS_SEMANA.includes(diaNormalizado) ? diaNormalizado : null;
     const descanso = !!d?.descanso || d?.tipo === 'descanso';
     const tipo = descanso ? 'descanso' : (TIPOS.includes(d?.tipo) ? d.tipo : 'resistencia');
-    const duracaoMin = descanso ? 0 : Math.max(0, Number.isFinite(d?.duracao_min) ? Math.round(d.duracao_min) : 0);
+    let duracaoMin = descanso ? 0 : Math.max(0, Number.isFinite(d?.duracao_min) ? Math.round(d.duracao_min) : 0);
     const blocos = sanitizarBlocos(d?.blocos, tipo, duracaoMin);
+    // O prompt exige "soma dos blocos == duracao_min" e nada verificava. A
+    // divergência é VISÍVEL na tela e silenciosa: o resumo semanal tira o
+    // volume de duracaoMin e a barra de zonas de blocos[].min, e a legenda do
+    // gráfico de esforço rotula o eixo com duracaoMin sobre blocos que somam
+    // outra coisa. Reconciliamos pelos BLOCOS, não pelo número: é deles que
+    // saem os dois desenhos, então alinhar o número ao desenho faz volume,
+    // legenda e eixo concordarem sem inventar minuto nenhum.
+    // Não é erro de geração — a prescrição continua válida, só o rótulo
+    // mentia. Quando sanitizarBlocos caiu no bloco único de fallback a soma
+    // já bate por construção, então este ramo não dispara ali.
+    if (blocos.length) {
+      const somaBlocos = blocos.reduce((s, b) => s + b.min, 0);
+      if (somaBlocos !== duracaoMin) duracaoMin = somaBlocos;
+    }
     const titulo = (d?.titulo && typeof d.titulo.a === 'string' && typeof d.titulo.b === 'string')
       ? { a: d.titulo.a.slice(0, 40), b: d.titulo.b.slice(0, 40) }
       : tituloFallback(tipo, duracaoMin);
@@ -200,6 +237,41 @@ function parseRespostaIA(texto) {
   const diasValidos = dias.map((d) => d.dia);
   if (diasValidos.some((d) => d == null) || new Set(diasValidos).size !== 7) {
     const e = new Error('plano com dias duplicados ou inválidos'); e.bruto = texto.slice(0, 500); throw e;
+  }
+
+  // ── Invariantes de AGENDA (só com `perfil`) ───────────────────────────
+  // As duas regras abaixo o prompt declara (:99 e :101) e ninguém verificava.
+  // Aqui a postura é OPOSTA à da soma dos blocos: lança, em vez de
+  // reconciliar. Treinar num dia que o atleta disse não ter, ou pôr o longão
+  // noutro dia, é plano ERRADO PARA O ATLETA — não um rótulo torto —, e
+  // reconciliar significaria o app reescrever a prescrição. Como
+  // parseRespostaIA é o validador injetado na cascata (#159), lançar faz o
+  // candidato ser descartado e o próximo modelo tentar: o mecanismo de
+  // retentativa já existe, só não era usado para isto.
+  //
+  // `perfil` é OPCIONAL de propósito — sem ele (chamada de teste, ou qualquer
+  // consumidor que só queira o parse) as checagens de agenda são puladas e o
+  // comportamento é o de antes.
+  if (perfil) {
+    // `diaLongao` fora de `diasDisponiveis` é estado possível: nada cruza os
+    // dois na gravação do perfil (routes/profile.js) nem em lerPerfilTreinoIa,
+    // e aí o prompt pede duas coisas contraditórias ("esse dia é descanso" e
+    // "esse dia é longão"). A união é a única leitura que satisfaz as duas —
+    // sem ela, qualquer plano seria rejeitado para sempre nesse perfil.
+    const disponiveis = new Set(perfil.diasDisponiveis || []);
+    if (perfil.diaLongao) disponiveis.add(perfil.diaLongao);
+
+    const foraDaAgenda = dias.filter((d) => !d.descanso && !disponiveis.has(d.dia));
+    if (foraDaAgenda.length) {
+      const e = new Error(`plano com treino em dia indisponível: ${foraDaAgenda.map((d) => d.dia).join(', ')}`);
+      e.bruto = texto.slice(0, 500); throw e;
+    }
+
+    const diaDoLongao = dias.find((d) => d.dia === perfil.diaLongao);
+    if (diaDoLongao && diaDoLongao.tipo !== 'longao') {
+      const e = new Error(`longão não caiu em ${perfil.diaLongao} (veio "${diaDoLongao.tipo}")`);
+      e.bruto = texto.slice(0, 500); throw e;
+    }
   }
 
   return {
@@ -222,7 +294,11 @@ function atribuirDatas(dias, refDate = new Date()) {
     const offset = DIAS_SEMANA.indexOf(dia.dia);
     const data = new Date(segunda);
     data.setDate(data.getDate() + offset);
-    return { ...dia, data: data.toISOString().slice(0, 10) };
+    // Utils.dataLocalISO, não toISOString().slice(0,10) — o anti-padrão do
+    // BUG-#88, que esta linha era a última a usar depois da varredura da #151.
+    // A âncora de meio-dia acima já o tornava correto em UTC-3; a troca é para
+    // a regra valer sem depender de qual fuso o servidor roda.
+    return { ...dia, data: Utils.dataLocalISO(data) };
   });
 }
 
@@ -568,8 +644,22 @@ async function gerarEArmazenarPlano(db, { perfil, insumos }) {
     // gerava plano nenhum. O parse roda 2× (aqui e na linha de baixo) — é
     // função pura sobre ~5 KB, e manter o retorno da cascata como texto evita
     // mudar o contrato que a Análise de Performance e o relatório mensal usam.
-    const { texto, provider, model, tentativasFalhas } = await gerarAnalise(montarPrompt({ perfil, insumos }), parseRespostaIA);
-    const { objetivo, dias: diasSemData } = parseRespostaIA(texto);
+    //
+    // O closure é o que leva o `perfil` até o validador: é dele que saem as
+    // checagens de agenda (dia indisponível, dia do longão), e sem elas o
+    // validador só olhava a FORMA da resposta, nunca se o plano servia a este
+    // atleta.
+    //
+    // `{ json: true }` pede saída estruturada aos dois provedores. Esta é a
+    // única chamada do app que a usa: a Análise de Performance e a análise
+    // mensal dependem de tolerar texto livre (caem para o bruto) e quebrariam
+    // se herdassem o modo JSON. O regex de extração e o normalizarDiaSemana
+    // continuam como cinto-e-suspensório — deixam é de ser a única garantia,
+    // que é o que tornou a #159 possível.
+    const validar = (t) => parseRespostaIA(t, perfil);
+    const { texto, provider, model, tentativasFalhas } = await gerarAnalise(
+      montarPrompt({ perfil, insumos }), validar, { json: true });
+    const { objetivo, dias: diasSemData } = parseRespostaIA(texto, perfil);
     const dias = atribuirDatas(diasSemData);
     const payload = JSON.stringify({ objetivo, dias, perfil, insumos, provider, model });
 

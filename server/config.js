@@ -61,7 +61,15 @@ module.exports = {
   // com: node scripts/vapid-setup.js — cole as 3 linhas no .env.
   VAPID_PUBLIC_KEY:  process.env.VAPID_PUBLIC_KEY  || '',
   VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY || '',
-  VAPID_SUBJECT:     process.env.VAPID_SUBJECT     || 'mailto:guilhermeromero@gmail.com',
+  // VAPID_SUBJECT e' o contato que o servico de push usa para falar com quem
+  // envia (spec exige mailto: ou https:). O default era o e-mail PESSOAL do
+  // dono — num repositorio PUBLICO e num arquivo que o nginx serve
+  // (/server/config.js responde 200). Endereco pessoal em pagina publica e'
+  // alvo de spam e de credential stuffing, e nao ha ganho nenhum: a URL do
+  // proprio site identifica o remetente igual. Quem quiser um contato real
+  // poe no .env, que nao e' publico.
+  // ⚠️ Trocar aqui NAO apaga o endereco do historico do git.
+  VAPID_SUBJECT:     process.env.VAPID_SUBJECT     || 'https://veloce.arkhamcloud.net',
 
   // Google Calendar (opcional — reflete os passeios num calendario dedicado).
   // ⚠️ A credencial e' uma chave privada RSA, PEM MULTILINHA: nao cabe no .env,

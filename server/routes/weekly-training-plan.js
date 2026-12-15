@@ -10,7 +10,8 @@
    DELETE /api/weekly-training-plan/historico     exclui todos os planos inativos (preserva o ativo)
 
    Além desta rota (sob demanda, botão Gerar), o scheduler gera um plano
-   automaticamente toda segunda às 6h (#136) — os dois caminhos passam pelo
+   automaticamente TODO DIA às 6h (#136; era só às segundas até a #160, que
+   passou o guard a ser de semana — planoCobreSemanaAtual) — os dois caminhos passam pelo
    mesmo gerarEArmazenarPlano e pelo mesmo lerPerfilTreinoIa. A diferença
    está nos `insumos`: aqui vêm do frontend no body, no job vêm de
    montarInsumos(db). Rota fina: toda a lógica mora em
@@ -29,7 +30,7 @@ const { requireAuth } = require('../middleware/auth');
 const {
   lerCacheAtivo, lerHistorico, gerarEArmazenarPlano, ativarPlano, excluirPlano, limparHistorico,
   favoritarPlano,
-  lerPerfilTreinoIa, sanitizarInsumos,
+  lerPerfilTreinoIa, sanitizarInsumos, registrarTentativaFalha,
 } = require('../services/weekly-training-plan');
 
 // parseInt sozinho trunca no primeiro caractere não numérico ("1; DROP
@@ -142,11 +143,29 @@ async function routes(fastify) {
       row = await gerarEArmazenarPlano(fastify.db, { perfil, insumos });
     } catch (err) {
       req.log.warn({ err: err.message, cascata: err.cascata, bruto: err.bruto }, 'weekly-training-plan: geração falhou');
+      // A trilha de diagnóstico não pode depender de QUAL botão disparou. Até
+      // aqui só o job gravava em weekly_plan_tentativas (scheduler.js), então
+      // uma falha no clique manual vivia apenas no journal — cuja leitura
+      // exige senha, que foi exatamente o que travou o diagnóstico de
+      // 2026-11-09 e motivou a tabela. Nunca lança (best-effort, por design).
+      registrarTentativaFalha(fastify.db, {
+        erro: err.message,
+        detalhe: JSON.stringify({ origem: 'rota', cascata: err.cascata, bruto: err.bruto }),
+      });
       const cache = lerCacheAtivo(fastify.db);
       reply.code(503);
       return cache
         ? { ok: false, error: 'Plano indisponível no momento', cache: { payload: JSON.parse(cache.payload), geradoEm: cache.gerado_em } }
         : { ok: false, error: 'Plano indisponível no momento' };
+    }
+
+    // #163 — mesmo warn que o scheduler já emitia. Sem ele, o caminho MANUAL
+    // ficava cego justamente para o que a #163 existiu para expor: provedor
+    // principal morto enquanto o fallback segura a feature. A instrumentação
+    // estava pela metade — só o job a tinha.
+    if (row.tentativasFalhas) {
+      req.log.warn({ tentativasFalhas: row.tentativasFalhas },
+        'weekly-training-plan: a cascata de IA só acertou DEPOIS de falhas — verificar provedor');
     }
 
     return { ok: true, payload: JSON.parse(row.payload), geradoEm: row.gerado_em };
