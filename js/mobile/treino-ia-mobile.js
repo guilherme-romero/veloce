@@ -302,14 +302,16 @@
   async function montarInsumos(u) {
     const unified = await window.UnifiedActivities.get(365).catch(() => ({ items: [] }));
     const activities = (unified && unified.items) || [];
-    const { ctl, atl, tsb } = Metrics.calcTSBMetrics(activities, u.fcMax);
+    // #291 — a estimativa, não `u.fcMax` cru (ver o gêmeo desktop).
+    const fcMax = Metrics.calcFCMax(u);
+    const { ctl, atl, tsb } = Metrics.calcTSBMetrics(activities, fcMax);
     // ⚠️ Mesmo caso do gêmeo desktop (BUG-103). No mobile é ainda mais provável:
     // o boot de propósito não carrega nada além do essencial e cada tela pede a
     // sua fatia (js/mobile/boot.js:26) — e a tela de Treino IA nunca pedia.
     await window.Storage?.ensure(['weights'])?.catch(() => []);
     const pesoAnalise = WeightStats.weightAnalysis(u, Storage.getWeights());
     const tendenciaPeso = pesoAnalise.ok ? { taxaKgSem: pesoAnalise.taxaKgSem, msg: pesoAnalise.msg } : null;
-    const calib = u.fcMax ? await Api.get('/garmin/calibration?fcMax=' + u.fcMax).catch(() => null) : null;
+    const calib = fcMax ? await Api.get('/garmin/calibration?fcMax=' + fcMax).catch(() => null) : null;
     const limiares = calib ? {
       zonaAltaMinPct: calib.zonaAltaMinPct,
       tssRecuperacaoIgnorada: calib.tssRecuperacaoIgnorada,

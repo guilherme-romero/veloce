@@ -315,7 +315,13 @@
   async function montarInsumos(u) {
     const unified = await window.UnifiedActivities.get(365).catch(() => ({ items: [] }));
     const activities = (unified && unified.items) || [];
-    const { ctl, atl, tsb } = window.Metrics.calcTSBMetrics(activities, u.fcMax);
+    // #291 — `Metrics.calcFCMax(u)`, não `u.fcMax` cru. O campo nunca é
+    // gravado (não há input em formulário nenhum), então o cru era `undefined`
+    // e `calcTSBMetrics` devolvia {0,0,0}: o plano era pedido com "CTL: 0".
+    // A estimativa 220−idade é a mesma que Insights, Sugestão de Treino e
+    // Desempenho já usam — esta tela era a única fora do padrão.
+    const fcMax = window.Metrics.calcFCMax(u);
+    const { ctl, atl, tsb } = window.Metrics.calcTSBMetrics(activities, fcMax);
 
     // ⚠️ `ensure` antes de ler (BUG-103): a fatia `weights` saiu do boot na #216
     // e o router não a garante na seção de Treino. Sem isto, gerar o plano sem
@@ -325,7 +331,7 @@
     const pesoAnalise = window.WeightStats.weightAnalysis(u, window.Storage.getWeights());
     const tendenciaPeso = pesoAnalise.ok ? { taxaKgSem: pesoAnalise.taxaKgSem, msg: pesoAnalise.msg } : null;
 
-    const calib = u.fcMax ? await window.Api.get('/garmin/calibration?fcMax=' + u.fcMax).catch(() => null) : null;
+    const calib = fcMax ? await window.Api.get('/garmin/calibration?fcMax=' + fcMax).catch(() => null) : null;
     const limiares = calib ? {
       zonaAltaMinPct: calib.zonaAltaMinPct,
       tssRecuperacaoIgnorada: calib.tssRecuperacaoIgnorada,

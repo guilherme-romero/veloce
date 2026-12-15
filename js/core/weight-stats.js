@@ -194,5 +194,81 @@
     return { mostra: true, previsao, semanas: String(semsNec), diasNec, slopeAlvoPot };
   }
 
-  window.WeightStats = { dailyWeights, weightAnalysis, adherence, metaScenario };
+  /**
+   * Minutos PLANEJADOS numa semana do plano ativo: soma `duracaoMin` dos dias
+   * que não são descanso. Puro.
+   *
+   * Extraído na #292 porque esta conta estava copiada em js/app.js
+   * (gatherAdherence) e js/mobile/profile-mobile.js (enrichScenario), e a
+   * seção Desempenho ia virar a 3ª e a 4ª cópia. O I/O continua na borda de
+   * cada tela — o que mora aqui é só a aritmética, que é o que não pode
+   * divergir. Mesma lição do weekDelta: cálculo puro preso num arquivo de
+   * página não ganha teste.
+   *
+   * @param {{dias?: Array}} payload — o `payload` de /api/weekly-training-plan
+   * @return {number} minutos; 0 quando não há plano ou nenhum dia de treino
+   */
+  function plannedWeeklyMin(payload) {
+    const dias = (payload && payload.dias) || [];
+    return dias.reduce((s, d) => s + (d && !d.descanso ? (+d.duracaoMin || 0) : 0), 0);
+  }
+
+  /**
+   * Minutos REALIZADOS numa lista de atividades unificadas. Puro.
+   * @param {Array<{tempoMovS?: number}>} items
+   * @return {number} minutos
+   */
+  function realizedMin(items) {
+    return (items || []).reduce((s, a) => s + ((a && a.tempoMovS || 0) / 60), 0);
+  }
+
+  /**
+   * Tudo que a seção Desempenho precisa para desenhar o anel de aderência ao
+   * plano (#292). Puro — devolve números e a FRASE, nunca markup: as duas UIs
+   * montam HTML diferente mas dizem exatamente a mesma coisa, e é a frase que
+   * não pode divergir.
+   *
+   * ⚠️ `pctAnel` existe porque a aderência PASSA DE 100% com frequência
+   * (medido em produção: 129% e 125% — o atleta faz menos sessões e mais
+   * longas que o plano pede). O `conic-gradient` não representa nada acima de
+   * 100%: ele só enche. Então o anel recebe o valor grampeado e o texto
+   * carrega o número verdadeiro — senão o anel cheio diria "cumpriu em cheio"
+   * onde o caso é "fez 30% a mais, em outro formato".
+   *
+   * @param {object} payload — de /api/weekly-training-plan
+   * @param {Array} items    — atividades unificadas JÁ filtradas à janela
+   * @param {number} weeks   — tamanho da janela em semanas (default 4)
+   * @return {{ok:boolean, pct?:number, pctAnel?:number, planejado?:number,
+   *   realizado?:number, sessoes?:number, texto?:string}} `ok:false` quando
+   *   não há plano ativo (ou ele não prescreve treino nenhum).
+   */
+  function adherenceDisplay(payload, items, weeks = 4) {
+    const porSemana = plannedWeeklyMin(payload);
+    const razao = adherence(porSemana, realizedMin(items), weeks);
+    if (razao == null || !isFinite(razao)) return { ok: false };
+
+    const lista = items || [];
+    const realizado = Math.round(realizedMin(lista));
+    const planejado = porSemana * weeks;
+    const pct = Math.round(razao * 100);
+    const sessoes = lista.length;
+    return {
+      ok: true,
+      pct,
+      pctAnel: Math.min(100, pct),
+      planejado,
+      realizado,
+      sessoes,
+      // A JANELA entra na frase, e não no rótulo de cada tela: o anel vizinho
+      // é de 90 dias e este é de 4 semanas. Duas aderências lado a lado com
+      // janelas diferentes e sem dizer qual é qual é armadilha de leitura —
+      // e dizendo numa tela só, as duas divergiriam.
+      texto: `${weeks} semanas: ${realizado} de ${planejado} min em ${sessoes} ${sessoes === 1 ? 'sessão' : 'sessões'}.`,
+    };
+  }
+
+  window.WeightStats = {
+    dailyWeights, weightAnalysis, adherence, metaScenario,
+    plannedWeeklyMin, realizedMin, adherenceDisplay,
+  };
 })();

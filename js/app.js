@@ -568,12 +568,11 @@ async function gatherAdherence() {
       window.UnifiedActivities.get(28).catch(() => ({ items: [] })),
     ]);
     if (!planResp || !planResp.ok || !planResp.payload) return null;
-    const dias = planResp.payload.dias || [];
-    const plannedWeeklyMin = dias.reduce(
-      (s, d) => s + (d && !d.descanso ? (+d.duracaoMin || 0) : 0), 0);
+    // #292 — as duas somas saíram daqui para WeightStats: estavam copiadas no
+    // profile-mobile e a seção Desempenho ia virar a 3ª e a 4ª cópia.
+    const planejado = WeightStats.plannedWeeklyMin(planResp.payload);
     const items = (acts && acts.items) || [];   // já filtrados aos últimos 28d pelo backend
-    const realizedMin = items.reduce((s, a) => s + ((a.tempoMovS || 0) / 60), 0);
-    return WeightStats.adherence(plannedWeeklyMin, realizedMin, 4);
+    return WeightStats.adherence(planejado, WeightStats.realizedMin(items), 4);
   } catch (_) { return null; }
 }
 

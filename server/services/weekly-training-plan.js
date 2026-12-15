@@ -30,6 +30,7 @@
 ═══════════════════════════════════════════════════════════════════════ */
 const { gerarAnalise } = require('./ai-providers');
 const { getUnifiedActivities } = require('./activities');
+const { calcularCalibracao } = require('./calibration');
 const { Metrics, WeightStats, Utils } = require('../utils/core-modules');
 const { diaLocalKey, dataDeTimestampSqlite } = require('../utils/datas');
 
@@ -500,13 +501,16 @@ function sanitizarInsumos(insumos) {
  * js/core/weight-stats.js (via server/utils/core-modules.js). O que existe
  * em dois lugares é só a montagem — buscar atividades, peso e fcMax.
  *
- * `limiares` fica null de propósito: o cálculo mora dentro do closure da
- * rota GET /api/garmin/calibration (server/routes/garmin.js:404+, com cache
- * próprio) e renderia UMA linha no prompt — a de zona alta, e só quando há
- * amostra suficiente para calibrar (ver montarPrompt acima). Extrair aquilo
- * para um service é refactor de rota quente, fora do escopo do #136.
- * sanitizarInsumos já trata null, e a UI nunca lê `payload.insumos` de
- * volta — só o envia.
+ * `limiares` é PREENCHIDO desde a #289. Até ali ficava null porque o cálculo
+ * vivia dentro do closure da rota GET /api/garmin/calibration e era
+ * inalcançável de fora dela — e como o job é o caminho primário desde a #160,
+ * o plano que o usuário recebe nunca tinha a linha de limiar calibrado, só a
+ * geração pelo botão. Hoje o cálculo mora em services/calibration.js e os
+ * dois produtores de insumos convergem.
+ *
+ * ⚠️ O service NÃO tem cache (o da rota ficou lá, por instância de plugin).
+ * Aqui isso é o certo: o job roda 1×/dia e paga o cálculo inteiro, que é
+ * barato, em troca de nunca servir número velho.
  *
  * @return {Object} o shape de sanitizarInsumos(), porque fecha por ela.
  *   Pode lançar se o banco estiver indisponível (db.prepare /
@@ -517,17 +521,42 @@ function montarInsumos(db) {
   const u = lerUserPayload(db);
   if (!u) return insumos;
 
-  // Sem fcMax não há TSS: calcTSBMetrics devolveria zeros, e zero no prompt
-  // ("CTL: 0") mente mais do que a ausência da linha. Divergência consciente
-  // em relação ao frontend, que manda 0 nesse caso (js/weekly-training-plan.js
-  // passa `u.fcMax` cru). Não uso Metrics.calcFCMax como fallback de
-  // propósito: o job inventaria um número (220−idade) que o botão não usa.
-  if (Number.isFinite(u.fcMax) && u.fcMax > 0) {
+  // FCM pela MESMA função que o resto do app (#291): Metrics.calcFCMax usa
+  // `u.fcMax` quando existe e cai em 220−idade quando não.
+  //
+  // Até 15/12/2026 isto exigia `u.fcMax` cru, e o comentário aqui recusava a
+  // estimativa dizendo que "o job inventaria um número que o botão não usa".
+  // A premissa era FALSA, e custou caro: `fcMax` nunca é gravado (não há campo
+  // em formulário nenhum, só a whitelist em routes/profile.js:53), então a
+  // condição era falsa SEMPRE — 6 dos 7 planos existentes foram gerados sem
+  // CTL/ATL/TSB. E o botão também não usava `calcFCMax`: passava `u.fcMax` cru
+  // e mandava zeros. Quem usa a estimativa é todo o resto — Insights,
+  // Sugestão de Treino, Desempenho, relatório. O Treino IA era a exceção.
+  //
+  // Sem `dataNascimento` a estimativa é `null` e as três linhas continuam
+  // ausentes do prompt, que é o comportamento certo: a ausência da linha não
+  // mente, "CTL: 0" mentiria.
+  const fcMax = Metrics.calcFCMax(u);
+  if (Number.isFinite(fcMax) && fcMax > 0) {
     const { items } = getUnifiedActivities(db, JANELA_INSUMOS_DIAS);
-    const m = Metrics.calcTSBMetrics(items, u.fcMax);
+    const m = Metrics.calcTSBMetrics(items, fcMax);
     insumos.ctl = m.ctl;
     insumos.atl = m.atl;
     insumos.tsb = m.tsb;
+
+    // #289 — os limiares calibrados, que até aqui eram sempre null no job.
+    // Depende do MESMO fcMax, por isso vive dentro deste bloco: sem FCM o
+    // percentil de TSS não significa nada. Falha de cálculo não derruba a
+    // geração — o plano sai sem a linha de limiar, como saía antes.
+    try {
+      const c = calcularCalibracao(db, fcMax);
+      insumos.limiares = {
+        zonaAltaMinPct: c.zonaAltaMinPct,
+        tssRecuperacaoIgnorada: c.tssRecuperacaoIgnorada,
+        tsbSobrecarga: c.tsbSobrecarga,
+        fallback: c.fallback,
+      };
+    } catch (_) { /* segue sem limiares, como antes da #289 */ }
   }
 
   // Shape da tabela (data/peso/tipo) já é o que dailyWeights espera de

@@ -128,3 +128,101 @@ test('metaScenario: aderência parcial → potencial mais rápido que o real, ca
   assert.ok(s.slopeAlvoPot <= capKgDia + 1e-9, `slope ${s.slopeAlvoPot} <= cap ${capKgDia}`);
   assert.notEqual(s.previsao, undefined);
 });
+
+/* ── #292: redutores e display da aderência ao plano ─────────────────────
+   Saíram de js/app.js (gatherAdherence) e js/mobile/profile-mobile.js, onde
+   estavam COPIADOS, quando a seção Desempenho ia virar a 3ª e a 4ª cópia.
+   Antes disso a conta estava presa a arquivos de página e não tinha teste —
+   a mesma lição do weekDelta. */
+
+const PLANO = { dias: [
+  { dia: 'segunda', descanso: true,  duracaoMin: 0 },
+  { dia: 'terca',   descanso: false, duracaoMin: 60 },
+  { dia: 'quarta',  descanso: true,  duracaoMin: 0 },
+  { dia: 'quinta',  descanso: false, duracaoMin: 60 },
+  { dia: 'sexta',   descanso: false, duracaoMin: 60 },
+  { dia: 'sabado',  descanso: false, duracaoMin: 60 },
+  { dia: 'domingo', descanso: false, duracaoMin: 60 },
+] };
+
+test('plannedWeeklyMin: soma só os dias de treino', () => {
+  assert.equal(WeightStats.plannedWeeklyMin(PLANO), 300);
+  assert.equal(WeightStats.plannedWeeklyMin({ dias: [] }), 0);
+  assert.equal(WeightStats.plannedWeeklyMin(null), 0, 'sem plano não lança');
+  assert.equal(WeightStats.plannedWeeklyMin({}), 0);
+});
+
+test('plannedWeeklyMin: duracaoMin ausente ou suja não contamina a soma', () => {
+  const sujo = { dias: [
+    { descanso: false, duracaoMin: 60 },
+    { descanso: false },                       // sem o campo
+    { descanso: false, duracaoMin: 'abc' },    // texto
+    { descanso: false, duracaoMin: null },
+  ] };
+  assert.equal(WeightStats.plannedWeeklyMin(sujo), 60);
+});
+
+test('realizedMin: converte segundos em minutos e tolera lista vazia', () => {
+  assert.equal(WeightStats.realizedMin([{ tempoMovS: 3600 }, { tempoMovS: 1800 }]), 90);
+  assert.equal(WeightStats.realizedMin([]), 0);
+  assert.equal(WeightStats.realizedMin(null), 0);
+  assert.equal(WeightStats.realizedMin([{}, { tempoMovS: null }]), 0, 'campo ausente conta zero');
+});
+
+test('adherenceDisplay: sem plano ativo devolve ok:false', () => {
+  assert.equal(WeightStats.adherenceDisplay(null, [{ tempoMovS: 3600 }]).ok, false);
+  assert.equal(WeightStats.adherenceDisplay({ dias: [] }, []).ok, false,
+    'plano que não prescreve treino nenhum não dá denominador');
+});
+
+test('adherenceDisplay: 50% do planejado em 4 semanas', () => {
+  // 300 min/semana × 4 = 1200 planejados; 600 realizados.
+  const items = Array.from({ length: 10 }, () => ({ tempoMovS: 3600 }));
+  const d = WeightStats.adherenceDisplay(PLANO, items, 4);
+  assert.equal(d.ok, true);
+  assert.equal(d.planejado, 1200);
+  assert.equal(d.realizado, 600);
+  assert.equal(d.pct, 50);
+  assert.equal(d.pctAnel, 50, 'abaixo de 100 o anel acompanha o número');
+  assert.equal(d.sessoes, 10);
+});
+
+test('⚠️ acima de 100%: o ANEL grampeia e o NÚMERO continua verdadeiro', () => {
+  // É o caso real: medido em produção, semanas de 129% e 125%. O
+  // conic-gradient não representa nada acima de 100% — ele só enche —, então
+  // o anel cheio diria "cumpriu em cheio" onde o caso é "fez 30% a mais, em
+  // outro formato". O texto é quem carrega a verdade.
+  const items = Array.from({ length: 16 }, () => ({ tempoMovS: 5400 })); // 24 h
+  const d = WeightStats.adherenceDisplay(PLANO, items, 4);
+  assert.equal(d.planejado, 1200);
+  assert.equal(d.realizado, 1440);
+  assert.equal(d.pct, 120);
+  assert.equal(d.pctAnel, 100, 'o anel grampeia');
+  assert.match(d.texto, /1440 de 1200 min/);
+});
+
+test('adherenceDisplay: a JANELA entra na frase, não no rótulo de cada tela', () => {
+  // Os dois anéis vizinhos têm janelas diferentes (90 dias × 4 semanas).
+  // Dizendo a janela só no rótulo, as duas superfícies divergiriam.
+  const d = WeightStats.adherenceDisplay(PLANO, [{ tempoMovS: 3600 }], 4);
+  assert.match(d.texto, /^4 semanas: /);
+  const d2 = WeightStats.adherenceDisplay(PLANO, [{ tempoMovS: 3600 }], 2);
+  assert.match(d2.texto, /^2 semanas: /);
+  assert.equal(d2.planejado, 600, 'a janela também muda o denominador');
+});
+
+test('adherenceDisplay: singular de sessão', () => {
+  const d = WeightStats.adherenceDisplay(PLANO, [{ tempoMovS: 3600 }], 4);
+  assert.match(d.texto, /em 1 sessão\.$/);
+  const d2 = WeightStats.adherenceDisplay(PLANO, [{ tempoMovS: 3600 }, { tempoMovS: 60 }], 4);
+  assert.match(d2.texto, /em 2 sessões\.$/);
+});
+
+test('adherenceDisplay: zero realizado é 0%, e NÃO ok:false', () => {
+  // Semana sem treino nenhum é informação — medi uma de 0% em produção. Só a
+  // ausência de PLANO justifica esconder o anel.
+  const d = WeightStats.adherenceDisplay(PLANO, [], 4);
+  assert.equal(d.ok, true);
+  assert.equal(d.pct, 0);
+  assert.equal(d.sessoes, 0);
+});

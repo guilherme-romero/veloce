@@ -108,8 +108,12 @@ test('montarInsumos: CTL/ATL/TSB saem do banco com números REAIS', () => {
   assert.equal(insumos.tsb, esperado.tsb);
 });
 
-test('montarInsumos: sem fcMax, CTL é null e não zero', () => {
+test('montarInsumos: sem fcMax E sem data de nascimento, CTL é null e não zero', () => {
   limpar();
+  // PERFIL_COMPLETO não tem `dataNascimento`, então tirar o fcMax não deixa
+  // NADA de onde estimar. Desde a #291 é este o único caso que zera: com data
+  // de nascimento, Metrics.calcFCMax cai em 220−idade e os três são
+  // calculados (ver o teste logo abaixo).
   salvarPerfil({ ...PERFIL_COMPLETO, fcMax: undefined });
   semearAtividades();
 
@@ -118,6 +122,22 @@ test('montarInsumos: sem fcMax, CTL é null e não zero', () => {
   assert.equal(insumos.ctl, null);
   assert.equal(insumos.atl, null);
   assert.equal(insumos.tsb, null);
+  assert.equal(insumos.limiares, null, 'limiares dependem do mesmo fcMax');
+});
+
+test('montarInsumos: sem fcMax mas COM data de nascimento, a estimativa preenche (#291)', () => {
+  limpar();
+  // É o caso de produção: `fcMax` nunca é gravado (não há campo em formulário
+  // nenhum, só a whitelist em routes/profile.js), mas `dataNascimento` existe.
+  // Até a #291 isto deixava ctl/atl/tsb nulos — foi assim que 6 dos 7 planos
+  // de produção foram gerados, sem carga alguma no prompt.
+  salvarPerfil({ ...PERFIL_COMPLETO, fcMax: undefined, dataNascimento: '1985-06-10' });
+  semearAtividades();
+
+  const insumos = svc.montarInsumos(db);
+  assert.ok(insumos.ctl != null, 'Metrics.calcFCMax cai em 220−idade');
+  assert.ok(insumos.atl != null);
+  assert.ok(insumos.tsb != null);
 });
 
 test('montarInsumos: tendência de peso é exatamente a de weightAnalysis', () => {
@@ -156,15 +176,23 @@ test('montarInsumos: msg longa é truncada em 200 (sanitizarInsumos fecha a saí
   assert.equal(out.atl, null, 'campo ausente vira null, não undefined');
 });
 
-test('montarInsumos: limiares é null por decisão de escopo (#136)', () => {
+test('montarInsumos: limiares vem PREENCHIDO desde a #289', () => {
   limpar();
   salvarPerfil(PERFIL_COMPLETO);
   semearAtividades();
-  // O cálculo mora no closure da rota /api/garmin/calibration e renderia uma
-  // linha no prompt. Se alguém extrair aquilo para um service, este assert
-  // cai — de propósito: é o lembrete de atualizar montarInsumos junto.
-  assert.equal(svc.montarInsumos(db).limiares, null);
+  // Este teste afirmava o contrário até 15/12/2026, com o aviso de que cairia
+  // quando alguém extraísse o cálculo da rota para um service — foi o que a
+  // #289 fez (server/services/calibration.js). O tripwire funcionou.
+  const limiares = svc.montarInsumos(db).limiares;
+  assert.ok(limiares, 'o job era o caminho primário e nunca via limiar calibrado');
+  assert.equal(typeof limiares.zonaAltaMinPct, 'number');
+  assert.equal(typeof limiares.tsbSobrecarga, 'number');
+  // Amostra curta: os três caem no fixo, e é isso que o prompt tem de saber
+  // para NÃO apresentar o número como se fosse medido (montarPrompt omite a
+  // linha quando fallback.zonaAlvo é true).
+  assert.deepEqual(limiares.fallback, { zonaAlvo: true, tss: true, tsb: true });
 });
+
 
 test('montarInsumos: banco vazio não lança, devolve tudo null', () => {
   limpar();
