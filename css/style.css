@@ -2363,21 +2363,26 @@ main {
 }
 .desemp-verdict__sub { font-size: 14px; font-weight: 500; margin-top: 14px; opacity: .85; }
 
+/* #292 — a coluna de 300px passa a abrigar DOIS cards de aderência: a de
+   descanso (90 dias) e a do plano (4 semanas). Os anéis encolheram de 148
+   para 120 px para a coluna não ficar mais alta que o veredito ao lado. */
+.desemp-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
 .desemp-adherence {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
-  padding: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 14px; text-align: center;
+  padding: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; text-align: center; flex: 1;
 }
 .desemp-adherence__ring {
-  width: 148px; height: 148px; border-radius: 50%;
+  width: 120px; height: 120px; border-radius: 50%; flex: none;
   display: flex; align-items: center; justify-content: center;
 }
 .desemp-adherence__ring[hidden] { display: none; }
 .desemp-adherence__ring-inner {
-  width: 116px; height: 116px; border-radius: 50%; background: var(--surface);
+  width: 94px; height: 94px; border-radius: 50%; background: var(--surface);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
 }
-.desemp-adherence__pct { font-family: var(--font-display); font-size: 46px; line-height: .85; color: var(--lime); }
+.desemp-adherence__pct { font-family: var(--font-display); font-size: 36px; line-height: .85; color: var(--lime); }
 .desemp-adherence__label { font-size: 10px; color: var(--muted); letter-spacing: .1em; text-transform: uppercase; }
 .desemp-adherence__text { font-size: 12px; color: var(--muted); }
 

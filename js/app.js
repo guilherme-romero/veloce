@@ -202,8 +202,9 @@ function profileTreinoIaFieldsHTML(u) {
 
       <div class="field-row" style="margin-top:12px;">
         <div class="field">
-          <label class="field-label" for="f-tia-duracao">Duração por sessão (min)</label>
+          <label class="field-label" for="f-tia-duracao">Duração preferida por sessão (min)</label>
           <input id="f-tia-duracao" class="field-input" type="number" min="15" max="300" step="5" value="${escAttr(u.duracaoSessaoMin || '')}" />
+          <small class="field-hint">Referência, não obrigação: o plano pode variar a duração entre os dias para se aproximar do que você de fato treina.</small>
         </div>
         <div class="field">
           <label class="field-label" for="f-tia-longao">Dia do treino longão</label>
@@ -568,12 +569,11 @@ async function gatherAdherence() {
       window.UnifiedActivities.get(28).catch(() => ({ items: [] })),
     ]);
     if (!planResp || !planResp.ok || !planResp.payload) return null;
-    const dias = planResp.payload.dias || [];
-    const plannedWeeklyMin = dias.reduce(
-      (s, d) => s + (d && !d.descanso ? (+d.duracaoMin || 0) : 0), 0);
+    // #292 — as duas somas saíram daqui para WeightStats: estavam copiadas no
+    // profile-mobile e a seção Desempenho ia virar a 3ª e a 4ª cópia.
+    const planejado = WeightStats.plannedWeeklyMin(planResp.payload);
     const items = (acts && acts.items) || [];   // já filtrados aos últimos 28d pelo backend
-    const realizedMin = items.reduce((s, a) => s + ((a.tempoMovS || 0) / 60), 0);
-    return WeightStats.adherence(plannedWeeklyMin, realizedMin, 4);
+    return WeightStats.adherence(planejado, WeightStats.realizedMin(items), 4);
   } catch (_) { return null; }
 }
 

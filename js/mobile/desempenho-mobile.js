@@ -60,9 +60,21 @@
             </div>
           </div>
           <div class="mdesemp-adherence__body">
-            <span class="mdesemp-adherence__label">Aderência · 90 dias</span>
+            <span class="mdesemp-adherence__label">Aderência · descanso</span>
             <p class="mdesemp-adherence__text" id="mdesemp-adherence-text"></p>
             <p class="mdesemp-adherence__empty" id="mdesemp-adherence-empty" hidden>Sem histórico suficiente.</p>
+          </div>
+        </div>
+        <div class="mdesemp-adherence">
+          <div class="mdesemp-adherence__ring" id="mdesemp-plano-ring" hidden>
+            <div class="mdesemp-adherence__ring-inner">
+              <span class="mdesemp-adherence__pct" id="mdesemp-plano-pct"></span>
+            </div>
+          </div>
+          <div class="mdesemp-adherence__body">
+            <span class="mdesemp-adherence__label">Aderência · ao plano</span>
+            <p class="mdesemp-adherence__text" id="mdesemp-plano-text"></p>
+            <p class="mdesemp-adherence__empty" id="mdesemp-plano-empty" hidden>Gere um plano em TREINO para medir a aderência.</p>
           </div>
         </div>
       </div>
@@ -186,6 +198,43 @@
   // sobrescrever o Veredito/Aderência com dado desatualizado. onLeave (no
   // MRouter.register abaixo) também invalida os módulos de Análise e
   // Comparativo, que têm a sua própria guarda de render.
+  /**
+   * #292 — aderência ao PLANO, ao lado da de descanso. Janela de 4 semanas
+   * (a de descanso é de 90 dias; por isso os dois rótulos dizem a janela).
+   *
+   * Recebe as atividades que a view JÁ carregou (365 dias) e filtra aqui, em
+   * vez de buscar de novo: o comentário do Promise.all acima registra que
+   * consolidar 3 fetches em 1 foi deliberado. O único fetch novo é o do plano.
+   */
+  async function renderAderenciaPlano(todasAtividades) {
+    const meuRender = _guardaView.atual();
+    const ring  = document.getElementById('mdesemp-plano-ring');
+    const texto = document.getElementById('mdesemp-plano-text');
+    const vazio = document.getElementById('mdesemp-plano-empty');
+    if (!ring || !texto || !vazio) return;
+
+    const plano = await window.Api.get('/weekly-training-plan').catch(() => null);
+    if (meuRender && !meuRender.valido(ring)) return;   // saiu da tela no meio
+
+    const corte = window.Utils.dataLocalISO(new Date(Date.now() - 28 * 86400000));
+    const janela = (todasAtividades || []).filter((a) => (a.data || '') >= corte);
+    const d = (plano && plano.ok)
+      ? window.WeightStats.adherenceDisplay(plano.payload, janela, 4)
+      : { ok: false };
+
+    if (!d.ok) {
+      ring.hidden = true; texto.hidden = true; vazio.hidden = false;
+      return;
+    }
+    ring.hidden = false;
+    ring.style.background = `conic-gradient(var(--lime) 0 ${d.pctAnel}%, var(--border) ${d.pctAnel}% 100%)`;
+    const pct = document.getElementById('mdesemp-plano-pct');
+    if (pct) pct.textContent = d.pct + '%';
+    texto.hidden = false;
+    texto.textContent = d.texto;
+    vazio.hidden = true;
+  }
+
   // Guarda de render única (#207) — era um `_gen` próprio, uma de NOVE
   // cópias manuais do mesmo padrão nesta base.
   const _guardaView = window.RenderGuard.criar('desempenho-mobile');
@@ -287,6 +336,8 @@
           if (texto) texto.hidden = true;
           if (vazio) vazio.hidden = false;
         }
+
+        renderAderenciaPlano(activities);
       }
     } catch (err) {
       if (!meuRender.valido()) return;

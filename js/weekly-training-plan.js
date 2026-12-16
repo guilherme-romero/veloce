@@ -315,7 +315,13 @@
   async function montarInsumos(u) {
     const unified = await window.UnifiedActivities.get(365).catch(() => ({ items: [] }));
     const activities = (unified && unified.items) || [];
-    const { ctl, atl, tsb } = window.Metrics.calcTSBMetrics(activities, u.fcMax);
+    // #291 — `Metrics.calcFCMax(u)`, não `u.fcMax` cru. O campo nunca é
+    // gravado (não há input em formulário nenhum), então o cru era `undefined`
+    // e `calcTSBMetrics` devolvia {0,0,0}: o plano era pedido com "CTL: 0".
+    // A estimativa 220−idade é a mesma que Insights, Sugestão de Treino e
+    // Desempenho já usam — esta tela era a única fora do padrão.
+    const fcMax = window.Metrics.calcFCMax(u);
+    const { ctl, atl, tsb } = window.Metrics.calcTSBMetrics(activities, fcMax);
 
     // ⚠️ `ensure` antes de ler (BUG-103): a fatia `weights` saiu do boot na #216
     // e o router não a garante na seção de Treino. Sem isto, gerar o plano sem
@@ -325,7 +331,7 @@
     const pesoAnalise = window.WeightStats.weightAnalysis(u, window.Storage.getWeights());
     const tendenciaPeso = pesoAnalise.ok ? { taxaKgSem: pesoAnalise.taxaKgSem, msg: pesoAnalise.msg } : null;
 
-    const calib = u.fcMax ? await window.Api.get('/garmin/calibration?fcMax=' + u.fcMax).catch(() => null) : null;
+    const calib = fcMax ? await window.Api.get('/garmin/calibration?fcMax=' + fcMax).catch(() => null) : null;
     const limiares = calib ? {
       zonaAltaMinPct: calib.zonaAltaMinPct,
       tssRecuperacaoIgnorada: calib.tssRecuperacaoIgnorada,
@@ -333,7 +339,31 @@
       fallback: calib.fallback,
     } : null;
 
-    return { ctl, atl, tsb, tendenciaPeso, limiares };
+    // #287 — o FORMATO real, pela mesma função que o job usa
+    // (ActivityStats.executionShape via server/utils/core-modules.js).
+    const execucaoReal = window.ActivityStats.executionShape(activities);
+    // #288 — contexto que o app já coletava e nunca chegava ao prompt:
+    // aderência ao plano anterior, prontidão e estado de treino da Garmin.
+    // As três agregações são as MESMAS que o job usa (WeightStats.Fatigue via
+    // server/utils/core-modules.js) — a #289 fechou a divergência entre os
+    // dois produtores e não vale reabri-la.
+    const [planoResp, prontRows, statusRows] = await Promise.all([
+      window.Api.get('/weekly-training-plan').catch(() => null),
+      window.Api.get('/garmin/training-readiness?days=7').catch(() => []),
+      window.Api.get('/garmin/training-status?days=7').catch(() => []),
+    ]);
+
+    let aderencia = null;
+    if (planoResp && planoResp.ok && planoResp.payload) {
+      const corte = window.Utils.dataLocalISO(new Date(Date.now() - 28 * 86400000));
+      const janela = activities.filter((a) => (a.data || '') >= corte);
+      const d = window.WeightStats.adherenceDisplay(planoResp.payload, janela, 4);
+      if (d.ok) aderencia = { pct: d.pct, planejado: d.planejado, realizado: d.realizado };
+    }
+    const prontidao = window.Fatigue.readinessWindow(prontRows, 7);
+    const estadoTreino = window.Fatigue.trainingStatusWindow(statusRows, 7);
+
+    return { ctl, atl, tsb, tendenciaPeso, limiares, execucaoReal, aderencia, prontidao, estadoTreino };
   }
 
   async function gerar() {

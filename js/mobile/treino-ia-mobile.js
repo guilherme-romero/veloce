@@ -302,21 +302,47 @@
   async function montarInsumos(u) {
     const unified = await window.UnifiedActivities.get(365).catch(() => ({ items: [] }));
     const activities = (unified && unified.items) || [];
-    const { ctl, atl, tsb } = Metrics.calcTSBMetrics(activities, u.fcMax);
+    // #291 — a estimativa, não `u.fcMax` cru (ver o gêmeo desktop).
+    const fcMax = Metrics.calcFCMax(u);
+    const { ctl, atl, tsb } = Metrics.calcTSBMetrics(activities, fcMax);
     // ⚠️ Mesmo caso do gêmeo desktop (BUG-103). No mobile é ainda mais provável:
     // o boot de propósito não carrega nada além do essencial e cada tela pede a
     // sua fatia (js/mobile/boot.js:26) — e a tela de Treino IA nunca pedia.
     await window.Storage?.ensure(['weights'])?.catch(() => []);
     const pesoAnalise = WeightStats.weightAnalysis(u, Storage.getWeights());
     const tendenciaPeso = pesoAnalise.ok ? { taxaKgSem: pesoAnalise.taxaKgSem, msg: pesoAnalise.msg } : null;
-    const calib = u.fcMax ? await Api.get('/garmin/calibration?fcMax=' + u.fcMax).catch(() => null) : null;
+    const calib = fcMax ? await Api.get('/garmin/calibration?fcMax=' + fcMax).catch(() => null) : null;
     const limiares = calib ? {
       zonaAltaMinPct: calib.zonaAltaMinPct,
       tssRecuperacaoIgnorada: calib.tssRecuperacaoIgnorada,
       tsbSobrecarga: calib.tsbSobrecarga,
       fallback: calib.fallback,
     } : null;
-    return { ctl, atl, tsb, tendenciaPeso, limiares };
+    // #287 — o FORMATO real, pela mesma função que o job usa
+    // (ActivityStats.executionShape via server/utils/core-modules.js).
+    const execucaoReal = ActivityStats.executionShape(activities);
+    // #288 — contexto que o app já coletava e nunca chegava ao prompt:
+    // aderência ao plano anterior, prontidão e estado de treino da Garmin.
+    // As três agregações são as MESMAS que o job usa (WeightStats.Fatigue via
+    // server/utils/core-modules.js) — a #289 fechou a divergência entre os
+    // dois produtores e não vale reabri-la.
+    const [planoResp, prontRows, statusRows] = await Promise.all([
+      Api.get('/weekly-training-plan').catch(() => null),
+      Api.get('/garmin/training-readiness?days=7').catch(() => []),
+      Api.get('/garmin/training-status?days=7').catch(() => []),
+    ]);
+
+    let aderencia = null;
+    if (planoResp && planoResp.ok && planoResp.payload) {
+      const corte = window.Utils.dataLocalISO(new Date(Date.now() - 28 * 86400000));
+      const janela = activities.filter((a) => (a.data || '') >= corte);
+      const d = WeightStats.adherenceDisplay(planoResp.payload, janela, 4);
+      if (d.ok) aderencia = { pct: d.pct, planejado: d.planejado, realizado: d.realizado };
+    }
+    const prontidao = Fatigue.readinessWindow(prontRows, 7);
+    const estadoTreino = Fatigue.trainingStatusWindow(statusRows, 7);
+
+    return { ctl, atl, tsb, tendenciaPeso, limiares, execucaoReal, aderencia, prontidao, estadoTreino };
   }
 
   // Conteúdo padrão do botão Gerar, compartilhado entre o markup do header e a

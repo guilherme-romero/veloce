@@ -42,6 +42,41 @@
 
   const EMPTY_MSG_DEFAULT = 'Sincronize com o Garmin e treine por pelo menos 7 dias para ver a sugestão aqui.';
 
+  /**
+   * #292 — aderência ao PLANO, ao lado da de descanso. Gêmeo de
+   * js/mobile/desempenho-mobile.js: o markup difere, a conta e a frase vêm
+   * ambas de WeightStats.adherenceDisplay, que é onde elas não podem divergir.
+   *
+   * Reusa as atividades que a view JÁ carregou e filtra para 28 dias aqui — a
+   * alternativa seria um segundo fetch de atividades, e o Promise.all acima
+   * existe justamente para não ter isso.
+   */
+  async function renderAderenciaPlano(todasAtividades) {
+    const ring  = $('desemp-plano-ring');
+    const texto = $('desemp-plano-text');
+    const vazio = $('desemp-plano-empty');
+    if (!ring || !texto || !vazio) return;
+
+    const plano = await window.Api.get('/weekly-training-plan').catch(() => null);
+    const corte = window.Utils.dataLocalISO(new Date(Date.now() - 28 * 86400000));
+    const janela = (todasAtividades || []).filter((a) => (a.data || '') >= corte);
+    const d = (plano && plano.ok)
+      ? window.WeightStats.adherenceDisplay(plano.payload, janela, 4)
+      : { ok: false };
+
+    if (!d.ok) {
+      ring.hidden = true; texto.hidden = true; vazio.hidden = false;
+      return;
+    }
+    ring.hidden = false;
+    ring.style.background = `conic-gradient(var(--lime) 0 ${d.pctAnel}%, var(--border) ${d.pctAnel}% 100%)`;
+    const pct = $('desemp-plano-pct');
+    if (pct) pct.textContent = d.pct + '%';
+    texto.hidden = false;
+    texto.textContent = d.texto;
+    vazio.hidden = true;
+  }
+
   async function load() {
     const empty   = $('proximo-treino-empty');
     const content = $('proximo-treino-content');
@@ -132,6 +167,8 @@
         if (texto) texto.hidden = true;
         if (vazio) vazio.hidden = false;
       }
+
+      renderAderenciaPlano(activities);
     } catch (err) {
       console.error('[proximo-treino]', err);
       empty.textContent = 'Falha ao calcular a sugestão de treino.';

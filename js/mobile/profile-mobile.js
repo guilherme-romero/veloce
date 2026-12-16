@@ -251,10 +251,11 @@
         window.UnifiedActivities.get(28).catch(() => ({ items: [] })),
       ]);
       if (planResp && planResp.ok && planResp.payload) {
-        const dias = planResp.payload.dias || [];
-        const planejado = dias.reduce((s, d) => s + (d && !d.descanso ? (+d.duracaoMin || 0) : 0), 0);
-        const realizado = ((acts && acts.items) || []).reduce((s, a) => s + ((a.tempoMovS || 0) / 60), 0);
-        aderencia = WeightStats.adherence(planejado, realizado, 4);
+        // #292 — somas vindas de WeightStats, não mais copiadas do desktop.
+        aderencia = WeightStats.adherence(
+          WeightStats.plannedWeeklyMin(planResp.payload),
+          WeightStats.realizedMin((acts && acts.items) || []),
+          4);
       }
     } catch (_) { /* silencioso — cenário é opcional */ }
 
