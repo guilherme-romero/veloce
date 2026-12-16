@@ -223,6 +223,30 @@
   }
 
   /**
+   * JANELA ÚNICA das DUAS aderências da seção Desempenho — a de descanso
+   * (SuggestionHistory.analyze) e a do plano (adherenceDisplay, abaixo).
+   *
+   * Existe porque elas nasceram em janelas diferentes: 90 dias o descanso e
+   * 28 o plano. Enquanto um anel ficava embaixo do outro ninguém notava;
+   * lado a lado (v2.12.69) virou armadilha de leitura — comparar um
+   * trimestre com um mês sem perceber. Os quatro números estavam escritos à
+   * mão nas duas superfícies, então "igualar" sem um ponto único só adiaria
+   * a próxima divergência.
+   *
+   * `dias` é DERIVADO de `semanas`: os dois não podem discordar.
+   *
+   * ⚠️ Para subir a janela (90 dias, por exemplo), não basta trocar o número:
+   * ela só é honesta enquanto os planos armazenados cobrirem a janela
+   * inteira. Fora da cobertura, `adherenceDisplay` conta `porSemana × weeks`
+   * para semanas que não tiveram plano nenhum, e a aderência despenca por
+   * artefato de cálculo. O primeiro plano em produção é de 2026-11-02, em
+   * semanas consecutivas — 90 dias de cobertura se fecham por volta de
+   * 2027-01-31. Confira com MIN(gerado_em) de weekly_training_plans antes.
+   */
+  const SEMANAS_ADERENCIA = 4;
+  const JANELA_ADERENCIA = { semanas: SEMANAS_ADERENCIA, dias: SEMANAS_ADERENCIA * 7 };
+
+  /**
    * Tudo que a seção Desempenho precisa para desenhar o anel de aderência ao
    * plano (#292). Puro — devolve números e a FRASE, nunca markup: as duas UIs
    * montam HTML diferente mas dizem exatamente a mesma coisa, e é a frase que
@@ -259,16 +283,17 @@
       planejado,
       realizado,
       sessoes,
-      // A JANELA entra na frase, e não no rótulo de cada tela: o anel vizinho
-      // é de 90 dias e este é de 4 semanas. Duas aderências lado a lado com
-      // janelas diferentes e sem dizer qual é qual é armadilha de leitura —
-      // e dizendo numa tela só, as duas divergiriam.
+      // A JANELA entra na frase, e não no rótulo de cada tela. Os dois anéis
+      // hoje leem a MESMA janela (JANELA_ADERENCIA), mas ela continua dita em
+      // voz alta: um anel sem período declarado não se deixa conferir, e o
+      // rótulo é markup — duplicado entre desktop e mobile, é onde as duas
+      // telas divergiriam. A frase sai daqui, de um lugar só.
       texto: `${weeks} semanas: ${realizado} de ${planejado} min em ${sessoes} ${sessoes === 1 ? 'sessão' : 'sessões'}.`,
     };
   }
 
   window.WeightStats = {
     dailyWeights, weightAnalysis, adherence, metaScenario,
-    plannedWeeklyMin, realizedMin, adherenceDisplay,
+    plannedWeeklyMin, realizedMin, adherenceDisplay, JANELA_ADERENCIA,
   };
 })();

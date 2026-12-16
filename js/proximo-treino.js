@@ -47,9 +47,12 @@
    * js/mobile/desempenho-mobile.js: o markup difere, a conta e a frase vêm
    * ambas de WeightStats.adherenceDisplay, que é onde elas não podem divergir.
    *
-   * Reusa as atividades que a view JÁ carregou e filtra para 28 dias aqui — a
-   * alternativa seria um segundo fetch de atividades, e o Promise.all acima
+   * Reusa as atividades que a view JÁ carregou e filtra para a janela aqui —
+   * a alternativa seria um segundo fetch de atividades, e o Promise.all acima
    * existe justamente para não ter isso.
+   *
+   * A janela vem de WeightStats.JANELA_ADERENCIA, a MESMA que o anel de
+   * descanso usa logo acima — é o que permite ler um anel contra o outro.
    */
   async function renderAderenciaPlano(todasAtividades) {
     const ring  = $('desemp-plano-ring');
@@ -57,11 +60,12 @@
     const vazio = $('desemp-plano-empty');
     if (!ring || !texto || !vazio) return;
 
+    const janelaCfg = window.WeightStats.JANELA_ADERENCIA;
     const plano = await window.Api.get('/weekly-training-plan').catch(() => null);
-    const corte = window.Utils.dataLocalISO(new Date(Date.now() - 28 * 86400000));
+    const corte = window.Utils.dataLocalISO(new Date(Date.now() - janelaCfg.dias * 86400000));
     const janela = (todasAtividades || []).filter((a) => (a.data || '') >= corte);
     const d = (plano && plano.ok)
-      ? window.WeightStats.adherenceDisplay(plano.payload, janela, 4)
+      ? window.WeightStats.adherenceDisplay(plano.payload, janela, janelaCfg.semanas)
       : { ok: false };
 
     if (!d.ok) {
@@ -93,10 +97,13 @@
 
       const [unified, health, zoneDist, calibracao] = await Promise.all([
         window.UnifiedActivities.get(180).catch(() => ({ items: [] })),
-        // 104 dias: os 60 originais + margem pro Cruzamento sugestão×execução
-        // (janela de 90 dias, e fatigueIndex olha até 14 dias antes de cada dia
-        // analisado). Não muda o card de Sugestão do dia, que só lê os
-        // primeiros 7-14 itens do array.
+        // 104 dias: os 60 originais + margem pro Cruzamento sugestão×execução.
+        // A janela de EXIBIÇÃO dele encolheu para 4 semanas (JANELA_ADERENCIA),
+        // mas a busca NÃO acompanha: fatigueIndex monta a baseline de HRV com
+        // os 35 dias anteriores a cada dia analisado, então 28 dias de janela
+        // ainda exigem ~63 de histórico — e os 104 continuam servindo os outros
+        // blocos da tela que leem o mesmo array. Não muda o card de Sugestão do
+        // dia, que só lê os primeiros 7-14 itens.
         window.Api.get('/garmin/health?days=104').catch(() => []),
         // Mesma URL que o Insights pede — getCached corta a segunda ida (#214).
         window.Api.getCached('/garmin/zone-distribution?days=30').catch(() => null),
@@ -141,7 +148,11 @@
       if (subEl) subEl.textContent = subtitulo;
 
       const limiarTss = calibracao ? calibracao.tssRecuperacaoIgnorada : undefined;
-      const hist = window.SuggestionHistory.analyze({ activities, health: healthArr, fcMax, days: 90, limiarTss });
+      // MESMA janela do anel de aderência ao plano (JANELA_ADERENCIA): os dois
+      // ficam lado a lado e eram 90 dias × 4 semanas, o que convidava a
+      // comparar períodos diferentes sem perceber.
+      const janelaCfg = window.WeightStats.JANELA_ADERENCIA;
+      const hist = window.SuggestionHistory.analyze({ activities, health: healthArr, fcMax, days: janelaCfg.dias, limiarTss });
       const ring   = $('desemp-adherence-ring');
       const texto  = $('desemp-adherence-text');
       const vazio  = $('desemp-adherence-empty');
@@ -159,7 +170,10 @@
           const strong = document.createElement('strong');
           strong.style.color = 'var(--text)';
           strong.textContent = `${hist.seguiu} de ${hist.total}`;
-          texto.append(strong, ` ocasiões nos últimos ${hist.janelaDias} dias.`);
+          // Em SEMANAS, igual ao card vizinho: as duas frases descrevem a
+          // mesma janela e precisam dizê-la na mesma unidade, senão o leitor
+          // tem de converter 28 dias em 4 semanas de cabeça para comparar.
+          texto.append(strong, ` ocasiões nas últimas ${janelaCfg.semanas} semanas.`);
         }
         if (vazio) vazio.hidden = true;
       } else {

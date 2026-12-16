@@ -46,8 +46,10 @@ existir, e como fallback enquanto há pouco histórico).
 Comparação retrospectiva entre a Sugestão de Treino que teria aparecido num dia passado e o que o
 atleta de fato pedalou naquele dia — hoje só cobre a categoria recuperação (dia com TSS acima da
 mediana do próprio histórico de 90 dias conta como "treinou pesado mesmo assim"; volume e zona-alvo
-não têm veredito ainda). Mostrado como bloco inline na seção Desempenho ("nos últimos 90 dias, você
-seguiu a recomendação de recuperação em X de Y ocasiões"). Sem persistência: recalculado
+não têm veredito ainda). Mostrado como bloco inline na seção Desempenho ("nas últimas 4 semanas,
+você seguiu a recomendação de recuperação em X de Y ocasiões") — a janela de EXIBIÇÃO é a mesma da
+aderência ao plano, com que ele divide a tela, e não se confunde com os 90 dias da calibração do
+limiar acima. Sem persistência: recalculado
 retroativamente reaplicando a função pura da Sugestão de Treino a cada dia passado — não quebra a
 premissa de a Sugestão de Treino ser efêmera.
 

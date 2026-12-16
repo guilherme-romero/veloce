@@ -55,9 +55,9 @@ Um plano de treino da semana inteira gerado por IA a partir do seu perfil e dos 
 
 ### 📈 Desempenho
 - **Sugestão do dia** — o que treinar hoje, a partir da carga e da forma recentes
-- **Duas aderências lado a lado**, porque medem coisas diferentes:
-  - **ao descanso · 90 dias** — quantas vezes você de fato respeitou a recuperação que foi sugerida
-  - **ao plano · 4 semanas** — minutos pedalados ÷ minutos prescritos pelo plano da semana. Passa de 100% com frequência (poucas sessões, porém longas): o anel enche em 100% e o número verdadeiro fica no texto, porque "cumpriu em cheio" e "fez 30% a mais, em outro formato" não são a mesma coisa
+- **Duas aderências lado a lado**, na **mesma janela de 4 semanas** — elas medem coisas diferentes, mas sobre o mesmo período, senão olhar uma ao lado da outra engana:
+  - **ao descanso** — quantas vezes você de fato respeitou a recuperação que foi sugerida
+  - **ao plano** — minutos pedalados ÷ minutos prescritos pelo plano da semana. Passa de 100% com frequência (poucas sessões, porém longas): o anel enche em 100% e o número verdadeiro fica no texto, porque "cumpriu em cheio" e "fez 30% a mais, em outro formato" não são a mesma coisa
 - **Análise de Performance** — comentário gerado por IA comparando a última atividade com um grupo de rides semelhantes; roda sozinha às 6h e só gasta IA quando a atividade de referência muda
 - **Comparativo de Desempenho** — evolução entre períodos
 
