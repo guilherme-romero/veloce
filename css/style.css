@@ -2334,7 +2334,7 @@ main {
 #proximo-treino-content[hidden] { display: none; }
 
 /* Bloco 1: Veredito + Aderência */
-.desemp-top { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; }
+.desemp-top { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; }
 
 .desemp-verdict {
   position: relative;
@@ -2363,15 +2363,29 @@ main {
 }
 .desemp-verdict__sub { font-size: 14px; font-weight: 500; margin-top: 14px; opacity: .85; }
 
-/* #292 — a coluna de 300px passa a abrigar DOIS cards de aderência: a de
-   descanso (90 dias) e a do plano (4 semanas). Os anéis encolheram de 148
-   para 120 px para a coluna não ficar mais alta que o veredito ao lado. */
-.desemp-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+/* #292 — a coluna lateral abriga DOIS cards de aderência: a de descanso
+   (90 dias) e a do plano (4 semanas). Os anéis encolheram de 148 para 120 px
+   quando o segundo card entrou.
+
+   Eles ficam lado a lado, não empilhados, e a razão é medida: empilhados, a
+   coluna somava 421 px e esticava a LINHA inteira do grid, deixando o card do
+   veredito ao lado com um vazio enorme — o `align-items: stretch` do grid faz
+   o irmão mais alto ditar a altura dos dois. Lado a lado a linha cai para
+   248 px e o veredito volta a ter altura de veredito.
+
+   Daí a coluna ser 380 px e não 300: a 300 px cada card teria 122 px úteis e o
+   anel de 120 px encostaria nas bordas. A 380 px sobram 182 px por card, que é
+   onde a frase do descanso ("...em 42 de 50 ocasiões nos últimos 90 dias")
+   para de quebrar em quatro linhas. Acima disso só se tira largura do
+   veredito sem ganhar nada na quebra. Abaixo de 1100 px o grid vira uma
+   coluna só (media query no fim do arquivo) e os dois cards dividem a
+   largura cheia. */
+.desemp-side { display: flex; flex-direction: row; gap: 16px; min-width: 0; }
 
 .desemp-adherence {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
-  padding: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 12px; text-align: center; flex: 1;
+  padding: 20px 14px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; text-align: center; flex: 1 1 0; min-width: 0;
 }
 .desemp-adherence__ring {
   width: 120px; height: 120px; border-radius: 50%; flex: none;
