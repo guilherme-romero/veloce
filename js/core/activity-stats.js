@@ -191,8 +191,55 @@
     return `${meses[Number(mes) - 1]}/${ano}`;
   }
 
+  /**
+   * FORMATO REAL de treino do atleta: quantas sessões por semana e de que
+   * duração ele de fato sustenta. Puro.
+   *
+   * Nasceu da #287: o plano era prescrito com `diasDisponiveis ×
+   * duracaoSessaoMin` — muitas sessões curtas — enquanto a execução real eram
+   * poucas sessões longas, semana após semana, e nada no sistema percebia. A
+   * IA não estava errando: o intake fixava o formato e ela não tinha latitude.
+   * Este número é o que lhe dá latitude com base em fato, não em suposição.
+   *
+   * ⚠️ MEDIANA, não média. Um passeio-fantasma de 2 minutos ou uma epopeia de
+   * 6 horas distorcem a média e não representam o hábito. Mesma escolha que a
+   * calibração de limiares faz com percentil.
+   *
+   * ⚠️ Conta SEMANAS CHEIAS da janela, não "semanas com treino": quem pedala
+   * 4 vezes em 8 semanas treina 0,5×/semana, não 4. Diluir no denominador
+   * certo é o que impede o plano de prescrever para um atleta que não existe.
+   *
+   * @param {Array} items    atividades unificadas (precisam de `data` e `tempoMovS`)
+   * @param {number} semanas janela, em semanas (default 8)
+   * @param {Date}   agora   injetável para teste
+   * @return {{sessoesPorSemana:number, duracaoMedianaMin:number,
+   *   sessoes:number, semanas:number}|null} `null` quando a amostra é curta
+   *   demais para caracterizar hábito — e aí o prompt não recebe a linha, em
+   *   vez de receber um número inventado.
+   */
+  function executionShape(items, semanas = 8, agora = new Date()) {
+    const MIN_SESSOES = 4;
+    const corte = window.Utils.dataLocalISO(new Date(agora.getTime() - semanas * 7 * 86400000));
+    const janela = (items || [])
+      .filter((a) => a && (a.data || '') >= corte && Number.isFinite(a.tempoMovS) && a.tempoMovS > 0);
+    if (janela.length < MIN_SESSOES) return null;
+
+    const duracoes = janela.map((a) => a.tempoMovS / 60).sort((x, y) => x - y);
+    const meio = Math.floor(duracoes.length / 2);
+    const mediana = duracoes.length % 2
+      ? duracoes[meio]
+      : (duracoes[meio - 1] + duracoes[meio]) / 2;
+
+    return {
+      sessoes: janela.length,
+      semanas,
+      sessoesPorSemana: Math.round((janela.length / semanas) * 10) / 10,
+      duracaoMedianaMin: Math.round(mediana),
+    };
+  }
+
   window.ActivityStats = {
     parseLocalDT, weekStatsFromActivities, totals, monthlyVolume, consistencyGrid,
-    weekDelta, filtrarPorPeriodo, rotuloPeriodo, MESES_CURTOS,
+    weekDelta, filtrarPorPeriodo, rotuloPeriodo, MESES_CURTOS, executionShape,
   };
 })();

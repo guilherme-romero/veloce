@@ -31,7 +31,7 @@
 const { gerarAnalise } = require('./ai-providers');
 const { getUnifiedActivities } = require('./activities');
 const { calcularCalibracao } = require('./calibration');
-const { Metrics, WeightStats, Utils } = require('../utils/core-modules');
+const { Metrics, WeightStats, Utils, ActivityStats } = require('../utils/core-modules');
 const { diaLocalKey, dataDeTimestampSqlite } = require('../utils/datas');
 
 const DIAS_SEMANA = ['segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'domingo'];
@@ -39,6 +39,13 @@ const OBJETIVOS_TREINO_IA = ['condicionamento', 'performance', 'perdaPeso'];
 const NIVEIS_EXPERIENCIA = ['iniciante', 'intermediario', 'avancado'];
 const ZONA_IDS = ['z1', 'z2', 'z3', 'z4', 'z5', 'z6'];
 const TIPOS = ['resistencia', 'intervalado', 'longao', 'descanso'];
+
+// #287 — teto de duração de um dia, como múltiplo da duração PREFERIDA. A
+// duração deixou de ser contrato para a IA poder aproximar o plano do formato
+// que o atleta sustenta (poucas sessões longas, não muitas curtas); este
+// fator é o que impede a latitude de virar prescrição absurda. Está escrito
+// no prompt E exigido no validador: pedir sem validar foi o buraco da #286.
+const TETO_DURACAO_FATOR = 2;
 
 // Mesma janela que o frontend usa em UnifiedActivities.get(365)
 // (js/weekly-training-plan.js:309) — calcTSBMetrics só olha os últimos 60
@@ -93,6 +100,12 @@ function montarPrompt({ perfil, insumos }) {
   if (cargaUtil && insumos?.atl != null) linhasInsumos.push(`ATL (carga aguda): ${r1(insumos.atl)}`);
   if (cargaUtil && insumos?.tsb != null) linhasInsumos.push(`TSB (forma/fadiga): ${r1(insumos.tsb)}`);
   if (insumos?.tendenciaPeso) linhasInsumos.push(`Tendência de peso: ${insumos.tendenciaPeso.msg || (insumos.tendenciaPeso.taxaKgSem + ' kg/semana')}`);
+  if (insumos?.execucaoReal) {
+    const e = insumos.execucaoReal;
+    linhasInsumos.push(
+      `Formato que o atleta de fato sustenta (últimas semanas): ${e.sessoesPorSemana} sessões por semana, ` +
+      `de ${e.duracaoMedianaMin} minutos (mediana).`);
+  }
   if (insumos?.limiares && !insumos.limiares.fallback?.zonaAlvo) {
     linhasInsumos.push(`Limiar calibrado de zona alta (% do tempo em zona alta considerado adequado): ${Math.round((insumos.limiares.zonaAltaMinPct || 0) * 100)}%`);
   }
@@ -106,12 +119,18 @@ function montarPrompt({ perfil, insumos }) {
     `Objetivos do atleta, em ordem de prioridade: ${objetivos || 'não informado'}.\n`,
     `Nível de experiência: ${nivel || 'não informado'}.\n`,
     `Dias disponíveis para treinar: ${dias || 'não informado'}.\n`,
-    `Duração fixa por sessão: ${perfil.duracaoSessaoMin} minutos.\n`,
+    `Duração PREFERIDA por sessão: ${perfil.duracaoSessaoMin} minutos (referência, não obrigação).\n`,
     `Dia do treino longão: ${longao || 'não informado'}.\n`,
     linhasInsumos.length ? `\nDados atuais do atleta (já calculados, não recalcule):\n${linhasInsumos.join('\n')}\n` : '',
     '\nRegras de preenchimento: dias FORA da lista de "dias disponíveis" têm descanso=true, ',
     'tipo "descanso", duracao_min 0, rpe [0,0] e blocos vazio. O dia do treino longão tem tipo ',
-    '"longao". Para os demais dias de treino, varie o tipo ("resistencia" ou "intervalado") de ',
+    '"longao". ',
+    'VOCÊ DECIDE QUANTOS dos dias disponíveis viram treino e QUANTO dura cada um: não é obrigatório ',
+    'usar todos os dias disponíveis, nem repetir a duração preferida em todos eles. Se o "formato que ',
+    'o atleta de fato sustenta" estiver informado acima, aproxime-se DELE — um plano que prescreve mais ',
+    'sessões do que a pessoa consegue fazer é um plano que não vai ser seguido, e é pior que um plano ',
+    'menor que ela cumpra. Nenhum dia pode passar do DOBRO da duração preferida. ',
+    'Para os dias de treino, varie o tipo ("resistencia" ou "intervalado") de ',
     'forma coerente com os objetivos e o nível declarados. Em cada dia de treino, "blocos" descreve ',
     'o perfil de esforço da sessão (aquecimento, bloco(s) principal(is), desaquecimento): cada bloco ',
     'tem "min" (minutos, inteiro positivo), "zona" ("z1" a "z6", conforme a intensidade do bloco), ',
@@ -271,6 +290,20 @@ function parseRespostaIA(texto, perfil) {
     const diaDoLongao = dias.find((d) => d.dia === perfil.diaLongao);
     if (diaDoLongao && diaDoLongao.tipo !== 'longao') {
       const e = new Error(`longão não caiu em ${perfil.diaLongao} (veio "${diaDoLongao.tipo}")`);
+      e.bruto = texto.slice(0, 500); throw e;
+    }
+
+    // #287 — com a duração virando PREFERÊNCIA, a IA ganhou latitude sobre o
+    // volume. O teto é o que impede a latitude de virar absurdo: um plano de
+    // 5 horas num dia é tão inútil quanto um que ignora a pessoa. O mesmo
+    // número está escrito no prompt; aqui ele é exigido, porque prompt pede e
+    // validação garante — foi a lição da #286.
+    const teto = perfil.duracaoSessaoMin * TETO_DURACAO_FATOR;
+    const excedentes = dias.filter((d) => !d.descanso && d.duracaoMin > teto);
+    if (excedentes.length) {
+      const e = new Error(
+        `dia acima do teto de ${teto} min: ` +
+        excedentes.map((d) => `${d.dia} ${d.duracaoMin}min`).join(', '));
       e.bruto = texto.slice(0, 500); throw e;
     }
   }
@@ -471,7 +504,17 @@ function sanitizarInsumos(insumos) {
     tsb: num(insumos?.tsb),
     tendenciaPeso: null,
     limiares: null,
+    execucaoReal: null,
   };
+  // #287 — o formato que o atleta de fato sustenta. Fecha pela mesma
+  // whitelist dos demais: só número, nada de texto livre vindo do body.
+  if (insumos?.execucaoReal && typeof insumos.execucaoReal === 'object') {
+    const sp = num(insumos.execucaoReal.sessoesPorSemana);
+    const dm = num(insumos.execucaoReal.duracaoMedianaMin);
+    if (sp != null && dm != null) {
+      out.execucaoReal = { sessoesPorSemana: sp, duracaoMedianaMin: dm };
+    }
+  }
   if (insumos?.tendenciaPeso && typeof insumos.tendenciaPeso === 'object') {
     out.tendenciaPeso = {
       taxaKgSem: num(insumos.tendenciaPeso.taxaKgSem),
@@ -517,9 +560,17 @@ function sanitizarInsumos(insumos) {
  *   getUnifiedActivities) — quem chama é runTreinoIa, que roda em try/catch.
  */
 function montarInsumos(db) {
-  const insumos = { ctl: null, atl: null, tsb: null, tendenciaPeso: null, limiares: null };
+  const insumos = { ctl: null, atl: null, tsb: null, tendenciaPeso: null, limiares: null, execucaoReal: null };
   const u = lerUserPayload(db);
   if (!u) return insumos;
+
+  // #287 — o FORMATO real, independente de fcMax: é contagem e duração, não
+  // intensidade. Fica fora do bloco de carga de propósito — um atleta sem
+  // data de nascimento continua tendo hábito mensurável.
+  {
+    const { items } = getUnifiedActivities(db, JANELA_INSUMOS_DIAS);
+    insumos.execucaoReal = ActivityStats.executionShape(items);
+  }
 
   // FCM pela MESMA função que o resto do app (#291): Metrics.calcFCMax usa
   // `u.fcMax` quando existe e cai em 220−idade quando não.

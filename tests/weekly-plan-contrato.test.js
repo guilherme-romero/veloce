@@ -280,12 +280,12 @@ test('a ordem das datas segue o slug do dia, não a ordem do array recebido', ()
 
 /* ── montarPrompt ────────────────────────────────────────────────────── */
 
-const vazios = { ctl: null, atl: null, tsb: null, tendenciaPeso: null, limiares: null };
+const vazios = { ctl: null, atl: null, tsb: null, tendenciaPeso: null, limiares: null, execucaoReal: null };
 
 test('sem insumo nenhum, o bloco "Dados atuais do atleta" não aparece', () => {
   const p = svc.montarPrompt({ perfil: perfilBase(), insumos: vazios });
   assert.ok(!p.includes('Dados atuais do atleta'));
-  assert.ok(p.includes('Duração fixa por sessão: 90 minutos'), 'o perfil continua no prompt');
+  assert.ok(p.includes('Duração PREFERIDA por sessão: 90 minutos'), 'o perfil continua no prompt');
 });
 
 test('CTL/ATL/TSB entram arredondados em 1 casa, não como float de EMA', () => {
@@ -345,4 +345,98 @@ test('a msg da tendência de peso é truncada em 200 chars', () => {
 
 test('insumos ausente por inteiro devolve o shape completo com nulls', () => {
   assert.deepEqual(svc.sanitizarInsumos(undefined), vazios);
+});
+
+/* ── #287: a semana virou ADAPTATIVA ──────────────────────────────────────
+   `duracaoSessaoMin` deixou de ser contrato e virou preferência: a IA decide
+   quantos dos dias disponíveis viram treino e quanto dura cada um. O teto é o
+   que impede a latitude de virar absurdo — e, como a lição da #286, o que o
+   prompt pede o validador exige. */
+
+test('duração VARIÁVEL entre os dias é aceita — era o ponto da #287', () => {
+  const perfil = perfilBase();                       // preferência: 90 min
+  const texto = plano({
+    terca:  { duracao_min: 120, blocos: [{ min: 120, zona: 'z2', intensidade: 0.4, rotulo: 'Z2' }] },
+    quinta: { duracao_min: 45,  blocos: [{ min: 45,  zona: 'z4', intensidade: 0.8, rotulo: 'limiar' }] },
+    sabado: { tipo: 'longao', duracao_min: 150, blocos: [{ min: 150, zona: 'z2', intensidade: 0.4, rotulo: 'longo' }] },
+  });
+  const r = svc.parseRespostaIA(texto, perfil);
+  assert.equal(achar(r, 'terca').duracaoMin, 120);
+  assert.equal(achar(r, 'quinta').duracaoMin, 45);
+  assert.equal(achar(r, 'sabado').duracaoMin, 150);
+});
+
+test('usar MENOS dias do que os disponíveis é aceito', () => {
+  // "um plano menor que a pessoa cumpra é melhor que um grande que ela não
+  // cumpra" — a regra nova do prompt. Antes isto já passava, mas agora é
+  // comportamento desejado e não acidente.
+  const perfil = perfilBase();                       // 3 dias disponíveis
+  const r = svc.parseRespostaIA(plano({ sabado: { tipo: 'longao' } }), perfil);
+  assert.equal(r.dias.filter((d) => !d.descanso).length, 1);
+});
+
+test('dia acima do DOBRO da duração preferida é rejeitado', () => {
+  const perfil = perfilBase();                       // 90 min → teto 180
+  const texto = plano({
+    terca: { duracao_min: 181, blocos: [{ min: 181, zona: 'z2', intensidade: 0.4, rotulo: 'Z2' }] },
+    sabado: { tipo: 'longao' },
+  });
+  const e = capturar(() => svc.parseRespostaIA(texto, perfil));
+  assert.match(e.message, /acima do teto de 180 min/);
+  assert.match(e.message, /terca/);
+});
+
+test('exatamente no teto passa — a fronteira é inclusiva', () => {
+  const perfil = perfilBase();
+  const texto = plano({
+    terca: { duracao_min: 180, blocos: [{ min: 180, zona: 'z2', intensidade: 0.4, rotulo: 'Z2' }] },
+    sabado: { tipo: 'longao' },
+  });
+  assert.equal(achar(svc.parseRespostaIA(texto, perfil), 'terca').duracaoMin, 180);
+});
+
+test('⚠️ o teto é checado DEPOIS da reconciliação pelos blocos', () => {
+  // A IA escreve duracao_min 100 (dentro do teto) mas blocos somando 200.
+  // A reconciliação manda nos blocos, então o dia vale 200 — e aí estoura.
+  // Checar antes da reconciliação deixaria passar um dia de 200 min.
+  const perfil = perfilBase();
+  const texto = plano({
+    terca: { duracao_min: 100, blocos: [{ min: 200, zona: 'z2', intensidade: 0.4, rotulo: 'Z2' }] },
+    sabado: { tipo: 'longao' },
+  });
+  const e = capturar(() => svc.parseRespostaIA(texto, perfil));
+  assert.match(e.message, /acima do teto/);
+});
+
+test('sem perfil não há teto — o parâmetro segue opcional', () => {
+  const texto = plano({ terca: { duracao_min: 600, blocos: [{ min: 600, zona: 'z2', intensidade: 0.4, rotulo: 'Z2' }] } });
+  assert.equal(achar(svc.parseRespostaIA(texto), 'terca').duracaoMin, 600);
+});
+
+test('montarPrompt: a duração entra como PREFERÊNCIA, não como obrigação', () => {
+  const p = svc.montarPrompt({ perfil: perfilBase(), insumos: vazios });
+  assert.ok(p.includes('Duração PREFERIDA por sessão: 90 minutos (referência, não obrigação)'));
+  assert.ok(!p.includes('Duração fixa'), 'a redação antiga impunha o volume');
+  assert.ok(p.includes('VOCÊ DECIDE QUANTOS'), 'a latitude tem de estar escrita');
+  assert.ok(p.includes('DOBRO da duração preferida'), 'e o teto também');
+});
+
+test('montarPrompt: o formato real entra quando há amostra, e some quando não há', () => {
+  const com = svc.montarPrompt({
+    perfil: perfilBase(),
+    insumos: { ...vazios, execucaoReal: { sessoesPorSemana: 2.2, duracaoMedianaMin: 98 } },
+  });
+  assert.ok(com.includes('2.2 sessões por semana'));
+  assert.ok(com.includes('98 minutos'));
+
+  const sem = svc.montarPrompt({ perfil: perfilBase(), insumos: vazios });
+  assert.ok(!sem.includes('sessões por semana'), 'sem amostra, nenhuma linha inventada');
+});
+
+test('sanitizarInsumos: execucaoReal só passa com os DOIS números', () => {
+  const ok = svc.sanitizarInsumos({ execucaoReal: { sessoesPorSemana: 2, duracaoMedianaMin: 90, lixo: 'x' } });
+  assert.deepEqual(ok.execucaoReal, { sessoesPorSemana: 2, duracaoMedianaMin: 90 });
+  assert.equal(svc.sanitizarInsumos({ execucaoReal: { sessoesPorSemana: 2 } }).execucaoReal, null);
+  assert.equal(svc.sanitizarInsumos({ execucaoReal: { sessoesPorSemana: NaN, duracaoMedianaMin: 90 } }).execucaoReal, null);
+  assert.equal(svc.sanitizarInsumos({ execucaoReal: 'texto do cliente' }).execucaoReal, null);
 });

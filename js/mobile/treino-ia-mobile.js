@@ -318,7 +318,10 @@
       tsbSobrecarga: calib.tsbSobrecarga,
       fallback: calib.fallback,
     } : null;
-    return { ctl, atl, tsb, tendenciaPeso, limiares };
+    // #287 — o FORMATO real, pela mesma função que o job usa
+    // (ActivityStats.executionShape via server/utils/core-modules.js).
+    const execucaoReal = ActivityStats.executionShape(activities);
+    return { ctl, atl, tsb, tendenciaPeso, limiares, execucaoReal };
   }
 
   // Conteúdo padrão do botão Gerar, compartilhado entre o markup do header e a

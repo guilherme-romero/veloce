@@ -202,8 +202,9 @@ function profileTreinoIaFieldsHTML(u) {
 
       <div class="field-row" style="margin-top:12px;">
         <div class="field">
-          <label class="field-label" for="f-tia-duracao">Duração por sessão (min)</label>
+          <label class="field-label" for="f-tia-duracao">Duração preferida por sessão (min)</label>
           <input id="f-tia-duracao" class="field-input" type="number" min="15" max="300" step="5" value="${escAttr(u.duracaoSessaoMin || '')}" />
+          <small class="field-hint">Referência, não obrigação: o plano pode variar a duração entre os dias para se aproximar do que você de fato treina.</small>
         </div>
         <div class="field">
           <label class="field-label" for="f-tia-longao">Dia do treino longão</label>

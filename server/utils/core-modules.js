@@ -37,6 +37,10 @@ require(path.join(CORE_DIR, 'air-quality.js'));
 require(path.join(CORE_DIR, 'rides-schedule.js'));
 require(path.join(CORE_DIR, 'metrics.js'));
 require(path.join(CORE_DIR, 'weight-stats.js'));
+// #287 — activity-stats entrou para o job do Treino IA poder calcular o
+// FORMATO real de treino (ActivityStats.executionShape) com a mesma função
+// que o frontend usa. Depende só de Utils.dataLocalISO, já carregado acima.
+require(path.join(CORE_DIR, 'activity-stats.js'));
 
 module.exports = {
   Utils: global.window.Utils,
@@ -45,4 +49,5 @@ module.exports = {
   RidesSchedule: global.window.RidesSchedule,
   Metrics: global.window.Metrics,
   WeightStats: global.window.WeightStats,
+  ActivityStats: global.window.ActivityStats,
 };
