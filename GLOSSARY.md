@@ -180,7 +180,13 @@ produção: o formato prescrito (muitas sessões curtas) divergia sistematicamen
 recebe como insumo o **formato real** que o atleta sustenta
 (`ActivityStats.executionShape` — sessões/semana e duração mediana das últimas 8 semanas,
 calculado aqui, nunca pela IA). O teto é `duracaoSessaoMin × 2` por dia, escrito no prompt **e**
-exigido no validador. _Avoid_: ler a duração do Perfil como promessa — ela é referência.
+exigido no validador. Desde a **#288** o prompt recebe também o **contexto** que o app
+já coletava e nunca usava: aderência ao plano anterior (4 semanas), prontidão agregada da Garmin
+(média e dias baixos em 7 dias) e o estado de treino (`status_label`). Todos vêm **agregados e
+calculados aqui** — `Fatigue.readinessWindow`, `Fatigue.trainingStatusWindow`,
+`WeightStats.adherenceDisplay` —, e o prompt diz **o que fazer** com cada um, porque dado sem
+instrução é decoração. ⚠️ `load_ratio` (ACWR), VO₂máx e hill score **não** entram: existem na
+tabela e o sync nunca os preenche. _Avoid_: ler a duração do Perfil como promessa — ela é referência.
 
 _Avoid_: confundir com Sugestão de Treino — são opostos em quase todo eixo: Sugestão de Treino é
 diária, reativa, 100% local/determinística (sem IA) e nunca persistida; o Plano de Treino Semanal é

@@ -46,7 +46,8 @@ Cadastro de bicicletas com rastreamento automático de desgaste de componentes:
 Um plano de treino da semana inteira gerado por IA a partir do seu perfil e dos seus dados reais (CTL/ATL/TSB, tendência de peso, limiares calibrados pelo seu próprio histórico, dias disponíveis, nível e dia de longão):
 - **Sete dias** com tipo (resistência, intervalado, longão, descanso), duração, RPE e blocos por zona de FC
 - **Formato adaptativo** — a duração que você informa é **preferência, não contrato**: o plano decide quantos dos seus dias disponíveis viram treino e quanto dura cada um, aproximando-se do que você de fato sustenta (sessões por semana e duração mediana das últimas 8 semanas). Um plano menor que você cumpra vale mais que um grande que você não cumpra
-- **A IA não calcula número nenhum** — carga, forma, tendência de peso, limiares, o formato real e até a data de cada dia são computados aqui e entram prontos no prompt; ela só prescreve. Um número errado com cara de autoritativo é pior que número nenhum
+- **Lê o seu contexto, não só o seu perfil** — aderência ao plano da quinzena anterior, prontidão da Garmin dos últimos 7 dias e o estado de treino (Productive, Overreaching, Recovery…) entram na decisão. Aderência baixa faz o plano prescrever **menos**, não mais; prontidão baixa ou sobrecarga pedem semana leve
+- **A IA não calcula número nenhum** — carga, forma, tendência de peso, limiares, o formato real, a aderência e até a data de cada dia são computados aqui e entram prontos no prompt; ela só prescreve. Um número errado com cara de autoritativo é pior que número nenhum
 - O que ela devolve é **validado contra o que foi pedido**: plano com treino num dia indisponível, ou com o longão no dia errado, é recusado e outro modelo é tentado
 - **Geração automática** — o job roda todo dia às 6h e gera só quando a semana ainda não tem plano; o resto do tempo não faz nada
 - **Histórico** paginado com objetivo de cada plano, **favoritos** (protegidos de exclusão) e teto de 30 planos não-favoritados
@@ -164,7 +165,7 @@ Arquivo novo em `js/`, `css/` ou na raiz também precisa entrar no array `SHELL`
 - **Strava:** OAuth simplificado single-user
 - **IA:** cascata Gemini → Groq, com os nomes de modelo **descobertos em runtime** pelo endpoint de listagem de cada provedor — nomes saem de circulação em poucos meses, então nada é fixado no código
 - **Gráficos:** Chart.js 4.4 · **Mapas:** Leaflet 1.9 · **Clima:** Open-Meteo — os dois primeiros auto-hospedados em `js/lib/`
-- **Testes:** **853** testes `node:test` em 65 arquivos (sem browser, rodam na CI) mais suítes locais que dirigem Chromium por CDP contra o app real. ⚠️ Número escrito em doc envelhece — confira com `node --test tests/*.test.js`
+- **Testes:** **869** testes `node:test` em 66 arquivos (sem browser, rodam na CI) mais suítes locais que dirigem Chromium por CDP contra o app real. ⚠️ Número escrito em doc envelhece — confira com `node --test tests/*.test.js`
 
 A ordem de carregamento dos módulos JS, o esquema do banco e as responsabilidades de cada arquivo estão documentados em comentários no próprio código.
 

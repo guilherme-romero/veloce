@@ -41,6 +41,10 @@ require(path.join(CORE_DIR, 'weight-stats.js'));
 // FORMATO real de treino (ActivityStats.executionShape) com a mesma função
 // que o frontend usa. Depende só de Utils.dataLocalISO, já carregado acima.
 require(path.join(CORE_DIR, 'activity-stats.js'));
+// #288 — fatigue entrou pelos agregados de janela (readinessWindow,
+// trainingStatusWindow), que viram linha do prompt do Treino IA. Sem
+// dependência externa: só entra array e sai número.
+require(path.join(CORE_DIR, 'fatigue.js'));
 
 module.exports = {
   Utils: global.window.Utils,
@@ -50,4 +54,5 @@ module.exports = {
   Metrics: global.window.Metrics,
   WeightStats: global.window.WeightStats,
   ActivityStats: global.window.ActivityStats,
+  Fatigue: global.window.Fatigue,
 };

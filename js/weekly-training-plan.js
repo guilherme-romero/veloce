@@ -342,7 +342,28 @@
     // #287 — o FORMATO real, pela mesma função que o job usa
     // (ActivityStats.executionShape via server/utils/core-modules.js).
     const execucaoReal = window.ActivityStats.executionShape(activities);
-    return { ctl, atl, tsb, tendenciaPeso, limiares, execucaoReal };
+    // #288 — contexto que o app já coletava e nunca chegava ao prompt:
+    // aderência ao plano anterior, prontidão e estado de treino da Garmin.
+    // As três agregações são as MESMAS que o job usa (WeightStats.Fatigue via
+    // server/utils/core-modules.js) — a #289 fechou a divergência entre os
+    // dois produtores e não vale reabri-la.
+    const [planoResp, prontRows, statusRows] = await Promise.all([
+      window.Api.get('/weekly-training-plan').catch(() => null),
+      window.Api.get('/garmin/training-readiness?days=7').catch(() => []),
+      window.Api.get('/garmin/training-status?days=7').catch(() => []),
+    ]);
+
+    let aderencia = null;
+    if (planoResp && planoResp.ok && planoResp.payload) {
+      const corte = window.Utils.dataLocalISO(new Date(Date.now() - 28 * 86400000));
+      const janela = activities.filter((a) => (a.data || '') >= corte);
+      const d = window.WeightStats.adherenceDisplay(planoResp.payload, janela, 4);
+      if (d.ok) aderencia = { pct: d.pct, planejado: d.planejado, realizado: d.realizado };
+    }
+    const prontidao = window.Fatigue.readinessWindow(prontRows, 7);
+    const estadoTreino = window.Fatigue.trainingStatusWindow(statusRows, 7);
+
+    return { ctl, atl, tsb, tendenciaPeso, limiares, execucaoReal, aderencia, prontidao, estadoTreino };
   }
 
   async function gerar() {

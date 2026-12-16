@@ -31,7 +31,7 @@
 const { gerarAnalise } = require('./ai-providers');
 const { getUnifiedActivities } = require('./activities');
 const { calcularCalibracao } = require('./calibration');
-const { Metrics, WeightStats, Utils, ActivityStats } = require('../utils/core-modules');
+const { Metrics, WeightStats, Utils, ActivityStats, Fatigue } = require('../utils/core-modules');
 const { diaLocalKey, dataDeTimestampSqlite } = require('../utils/datas');
 
 const DIAS_SEMANA = ['segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'domingo'];
@@ -46,6 +46,14 @@ const TIPOS = ['resistencia', 'intervalado', 'longao', 'descanso'];
 // fator é o que impede a latitude de virar prescrição absurda. Está escrito
 // no prompt E exigido no validador: pedir sem validar foi o buraco da #286.
 const TETO_DURACAO_FATOR = 2;
+
+// #288 — os rótulos de estado de treino que a Garmin emite. Whitelist porque
+// `estadoTreino.atual` é o único campo novo que chega ao prompt como TEXTO, e
+// pelo caminho do POST ele vem do cliente.
+const ESTADOS_GARMIN = [
+  'PRODUCTIVE', 'MAINTAINING', 'RECOVERY', 'OVERREACHING', 'DETRAINING',
+  'UNPRODUCTIVE', 'PEAKING', 'NO_STATUS',
+];
 
 // Mesma janela que o frontend usa em UnifiedActivities.get(365)
 // (js/weekly-training-plan.js:309) — calcTSBMetrics só olha os últimos 60
@@ -106,6 +114,23 @@ function montarPrompt({ perfil, insumos }) {
       `Formato que o atleta de fato sustenta (últimas semanas): ${e.sessoesPorSemana} sessões por semana, ` +
       `de ${e.duracaoMedianaMin} minutos (mediana).`);
   }
+  if (insumos?.aderencia) {
+    const a = insumos.aderencia;
+    linhasInsumos.push(
+      `Aderência ao plano anterior (4 semanas): ${a.pct}% — fez ${a.realizado} dos ${a.planejado} minutos prescritos.`);
+  }
+  if (insumos?.prontidao) {
+    const pr = insumos.prontidao;
+    linhasInsumos.push(
+      `Prontidão (Garmin, ${pr.dias} dias): média ${pr.scoreMedio} de 100; ` +
+      `${pr.diasBaixos} ${pr.diasBaixos === 1 ? 'dia' : 'dias'} em prontidão baixa.`);
+  }
+  if (insumos?.estadoTreino) {
+    const e = insumos.estadoTreino;
+    linhasInsumos.push(
+      `Estado de treino (Garmin): ${e.atual}` +
+      (e.diasSobrecarga ? ` — ${e.diasSobrecarga} dos últimos ${e.dias} dias em OVERREACHING.` : '.'));
+  }
   if (insumos?.limiares && !insumos.limiares.fallback?.zonaAlvo) {
     linhasInsumos.push(`Limiar calibrado de zona alta (% do tempo em zona alta considerado adequado): ${Math.round((insumos.limiares.zonaAltaMinPct || 0) * 100)}%`);
   }
@@ -130,6 +155,14 @@ function montarPrompt({ perfil, insumos }) {
     'o atleta de fato sustenta" estiver informado acima, aproxime-se DELE — um plano que prescreve mais ',
     'sessões do que a pessoa consegue fazer é um plano que não vai ser seguido, e é pior que um plano ',
     'menor que ela cumpra. Nenhum dia pode passar do DOBRO da duração preferida. ',
+    '\nO QUE FAZER com os dados acima, quando estiverem informados: ',
+    '(a) aderência bem abaixo de 100% significa que o plano anterior era grande demais para a vida ',
+    'desta pessoa — prescreva MENOS, não mais, e não tente compensar o que ficou para trás; ',
+    '(b) prontidão média baixa, ou vários dias em prontidão baixa, pedem uma semana mais leve: ',
+    'menos intensidade antes de menos volume; ',
+    '(c) estado OVERREACHING pede semana de recuperação — nada de intervalado pesado; ',
+    'RECOVERY ou DETRAINING pedem retomada gradual; PRODUCTIVE ou MAINTAINING autorizam seguir. ',
+    'Explique no campo "objetivo" qual desses sinais mais pesou na semana que você montou.\n\n',
     'Para os dias de treino, varie o tipo ("resistencia" ou "intervalado") de ',
     'forma coerente com os objetivos e o nível declarados. Em cada dia de treino, "blocos" descreve ',
     'o perfil de esforço da sessão (aquecimento, bloco(s) principal(is), desaquecimento): cada bloco ',
@@ -505,6 +538,9 @@ function sanitizarInsumos(insumos) {
     tendenciaPeso: null,
     limiares: null,
     execucaoReal: null,
+    aderencia: null,
+    prontidao: null,
+    estadoTreino: null,
   };
   // #287 — o formato que o atleta de fato sustenta. Fecha pela mesma
   // whitelist dos demais: só número, nada de texto livre vindo do body.
@@ -513,6 +549,37 @@ function sanitizarInsumos(insumos) {
     const dm = num(insumos.execucaoReal.duracaoMedianaMin);
     if (sp != null && dm != null) {
       out.execucaoReal = { sessoesPorSemana: sp, duracaoMedianaMin: dm };
+    }
+  }
+  // #288 — os três insumos de contexto. Todos numéricos, menos `atual`, que é
+  // um ENUM da Garmin: vai por whitelist, porque é o único campo novo que
+  // chegaria ao prompt como texto.
+  if (insumos?.aderencia && typeof insumos.aderencia === 'object') {
+    const pct = num(insumos.aderencia.pct);
+    if (pct != null) {
+      out.aderencia = {
+        pct,
+        planejado: num(insumos.aderencia.planejado),
+        realizado: num(insumos.aderencia.realizado),
+      };
+    }
+  }
+  if (insumos?.prontidao && typeof insumos.prontidao === 'object') {
+    const sm = num(insumos.prontidao.scoreMedio);
+    const db_ = num(insumos.prontidao.diasBaixos);
+    const dd = num(insumos.prontidao.dias);
+    if (sm != null && db_ != null && dd != null) {
+      out.prontidao = { scoreMedio: sm, diasBaixos: db_, dias: dd };
+    }
+  }
+  if (insumos?.estadoTreino && typeof insumos.estadoTreino === 'object') {
+    const atual = String(insumos.estadoTreino.atual || '').toUpperCase();
+    if (ESTADOS_GARMIN.includes(atual)) {
+      out.estadoTreino = {
+        atual,
+        diasSobrecarga: num(insumos.estadoTreino.diasSobrecarga),
+        dias: num(insumos.estadoTreino.dias),
+      };
     }
   }
   if (insumos?.tendenciaPeso && typeof insumos.tendenciaPeso === 'object') {
@@ -560,7 +627,10 @@ function sanitizarInsumos(insumos) {
  *   getUnifiedActivities) — quem chama é runTreinoIa, que roda em try/catch.
  */
 function montarInsumos(db) {
-  const insumos = { ctl: null, atl: null, tsb: null, tendenciaPeso: null, limiares: null, execucaoReal: null };
+  const insumos = {
+    ctl: null, atl: null, tsb: null, tendenciaPeso: null, limiares: null,
+    execucaoReal: null, aderencia: null, prontidao: null, estadoTreino: null,
+  };
   const u = lerUserPayload(db);
   if (!u) return insumos;
 
@@ -570,6 +640,33 @@ function montarInsumos(db) {
   {
     const { items } = getUnifiedActivities(db, JANELA_INSUMOS_DIAS);
     insumos.execucaoReal = ActivityStats.executionShape(items);
+
+    // #288 — ADERÊNCIA ao plano que está sendo substituído. É o laço que não
+    // existia: sem ela, um atleta que cumpre 60% do prescrito recebia o mesmo
+    // volume de novo, para sempre. O denominador certo é o plano ATIVO, lido
+    // antes da transação que o desativa.
+    const ativo = lerCacheAtivo(db);
+    if (ativo) {
+      try {
+        const corte = Utils.dataLocalISO(new Date(Date.now() - 28 * 86400000));
+        const janela = items.filter((a) => (a.data || '') >= corte);
+        const d = WeightStats.adherenceDisplay(JSON.parse(ativo.payload), janela, 4);
+        if (d.ok) insumos.aderencia = { pct: d.pct, planejado: d.planejado, realizado: d.realizado };
+      } catch (_) { /* payload corrompido não derruba a geração */ }
+    }
+  }
+
+  // #288 — prontidão e estado de treino da Garmin. Independentes de fcMax:
+  // são leitura do relógio, não cálculo nosso.
+  {
+    const corte7 = Utils.dataLocalISO(new Date(Date.now() - 7 * 86400000));
+    const pront = db.prepare(
+      'SELECT data, score, level FROM garmin_training_readiness WHERE data >= ? ORDER BY data DESC').all(corte7);
+    insumos.prontidao = Fatigue.readinessWindow(pront, 7);
+
+    const status = db.prepare(
+      'SELECT data, status_label FROM garmin_training_status WHERE data >= ? ORDER BY data DESC').all(corte7);
+    insumos.estadoTreino = Fatigue.trainingStatusWindow(status, 7);
   }
 
   // FCM pela MESMA função que o resto do app (#291): Metrics.calcFCMax usa

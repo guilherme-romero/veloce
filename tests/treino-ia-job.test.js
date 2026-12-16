@@ -197,7 +197,7 @@ test('montarInsumos: limiares vem PREENCHIDO desde a #289', () => {
 test('montarInsumos: banco vazio não lança, devolve tudo null', () => {
   limpar();
   const insumos = svc.montarInsumos(db);
-  assert.deepEqual(insumos, { ctl: null, atl: null, tsb: null, tendenciaPeso: null, limiares: null, execucaoReal: null });
+  assert.deepEqual(insumos, { ctl: null, atl: null, tsb: null, tendenciaPeso: null, limiares: null, execucaoReal: null, aderencia: null, prontidao: null, estadoTreino: null });
 });
 
 test('montarInsumos: perfil com fcMax mas sem atividades devolve ZERO, não null', () => {
