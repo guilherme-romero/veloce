@@ -155,5 +155,74 @@
     };
   }
 
-  window.Fatigue = { fatigueIndex, readiness, READINESS_INFO };
+  // Níveis que contam como "não deu para treinar forte". A Garmin usa cinco
+  // (POOR < LOW < MODERATE < HIGH < PRIME); estes dois são os que mudam a
+  // prescrição da semana.
+  const NIVEIS_BAIXOS = ['POOR', 'LOW'];
+
+  /**
+   * Prontidão AGREGADA numa janela (#288). Puro, e devolve DADO, não texto de
+   * tela — ao contrário de `readiness()` acima, que formata o último dia para
+   * o card ("8h", "— ").
+   *
+   * ⚠️ Janela, não "hoje". Prontidão é sinal DIÁRIO e o plano é SEMANAL: um
+   * plano gerado na segunda não pode conhecer a prontidão de quinta. O que
+   * cabe num plano de semana é a tendência dos últimos dias, nunca o valor de
+   * um dia projetado para os outros seis.
+   *
+   * @param {Array}  items /api/garmin/training-readiness (qualquer ordem)
+   * @param {number} dias  tamanho da janela (default 7)
+   * @return {{scoreMedio:number, diasBaixos:number, dias:number}|null}
+   *   `null` com menos de 3 dias de amostra — média de um ou dois dias não é
+   *   tendência, e o prompt prefere a ausência da linha a um número frágil.
+   */
+  function readinessWindow(items, dias = 7) {
+    const MIN_DIAS = 3;
+    if (!Array.isArray(items)) return null;
+    const ordenado = [...items]
+      .filter((r) => r && Number.isFinite(r.score))
+      .sort((a, b) => String(b.data).localeCompare(String(a.data)))
+      .slice(0, dias);
+    if (ordenado.length < MIN_DIAS) return null;
+
+    const soma = ordenado.reduce((s, r) => s + r.score, 0);
+    return {
+      dias: ordenado.length,
+      scoreMedio: Math.round(soma / ordenado.length),
+      diasBaixos: ordenado.filter((r) => NIVEIS_BAIXOS.includes(String(r.level || '').toUpperCase())).length,
+    };
+  }
+
+  /**
+   * Estado de treino da Garmin numa janela (#288): o rótulo mais recente e
+   * quantos dias da janela ficaram em OVERREACHING.
+   *
+   * É o veredito do próprio fabricante do relógio sobre carga — o app calcula
+   * CTL/ATL por conta e ignorava isto.
+   *
+   * ⚠️ Só `status_label` é usado. `load_ratio` (o ACWR), `vo2max_cycling` e
+   * `weekly_load` existem na tabela mas o sync NUNCA os preenche — conferido
+   * em produção. Propor o ACWR foi erro meu na #288, corrigido lá.
+   *
+   * @return {{atual:string, diasSobrecarga:number, dias:number}|null}
+   */
+  function trainingStatusWindow(items, dias = 7) {
+    if (!Array.isArray(items)) return null;
+    const ordenado = [...items]
+      .filter((r) => r && r.status_label)
+      .sort((a, b) => String(b.data).localeCompare(String(a.data)))
+      .slice(0, dias);
+    if (!ordenado.length) return null;
+
+    return {
+      dias: ordenado.length,
+      atual: String(ordenado[0].status_label).toUpperCase(),
+      diasSobrecarga: ordenado.filter((r) => String(r.status_label).toUpperCase() === 'OVERREACHING').length,
+    };
+  }
+
+  window.Fatigue = {
+    fatigueIndex, readiness, READINESS_INFO,
+    readinessWindow, trainingStatusWindow, NIVEIS_BAIXOS,
+  };
 })();

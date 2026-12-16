@@ -867,8 +867,9 @@ async function routes(fastify) {
   // NUNCA quebra o relatório — responde {observacao:null} e o client omite a
   // seção (o resto do PNG renderiza igual).
   // Rate limit (#243 A5): dispara a cascata de services/ai-providers.js — ate
-  // 4 chamadas Gemini/Groq por request, 8192 tokens de saida. Era a unica rota
-  // cara sem teto; as vizinhas (weekly-training-plan, report/pdf, avatar,
+  // dezenas de chamadas Gemini/Groq por request (fila completa de candidatos,
+  // limitada por tempo desde a #163 — nao mais 4), 8192 tokens de saida cada.
+  // Era a unica rota cara sem teto; as vizinhas (weekly-training-plan, report/pdf, avatar,
   // backup/snapshot, calendar/resync) ja declaravam o opt-in. Com cookie
   // vazado, ou um laco acidental no front, isso e' queima de cota e dinheiro.
   fastify.post('/api/report/monthly-analysis', {

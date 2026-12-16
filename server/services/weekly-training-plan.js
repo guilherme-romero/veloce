@@ -12,7 +12,7 @@
    nunca calcula número determinístico — `insumos` (CTL/ATL/TSB, tendência
    de peso, limiares calibrados) já vem pronto de quem chama: do frontend no
    caso do botão Gerar, ou de montarInsumos() aqui no caso do job automático
-   das segundas (#136). Esta versão vai
+   DIÁRIO (#136; era só às segundas até a #160). Esta versão vai
    além: a IA também não decide a DATA de cada dia — isso é calculado aqui
    (próxima ocorrência de cada dia da semana a partir de hoje), evitando que
    a IA erre aritmética de calendário.
@@ -30,7 +30,8 @@
 ═══════════════════════════════════════════════════════════════════════ */
 const { gerarAnalise } = require('./ai-providers');
 const { getUnifiedActivities } = require('./activities');
-const { Metrics, WeightStats, Utils } = require('../utils/core-modules');
+const { calcularCalibracao } = require('./calibration');
+const { Metrics, WeightStats, Utils, ActivityStats, Fatigue } = require('../utils/core-modules');
 const { diaLocalKey, dataDeTimestampSqlite } = require('../utils/datas');
 
 const DIAS_SEMANA = ['segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'domingo'];
@@ -38,6 +39,21 @@ const OBJETIVOS_TREINO_IA = ['condicionamento', 'performance', 'perdaPeso'];
 const NIVEIS_EXPERIENCIA = ['iniciante', 'intermediario', 'avancado'];
 const ZONA_IDS = ['z1', 'z2', 'z3', 'z4', 'z5', 'z6'];
 const TIPOS = ['resistencia', 'intervalado', 'longao', 'descanso'];
+
+// #287 — teto de duração de um dia, como múltiplo da duração PREFERIDA. A
+// duração deixou de ser contrato para a IA poder aproximar o plano do formato
+// que o atleta sustenta (poucas sessões longas, não muitas curtas); este
+// fator é o que impede a latitude de virar prescrição absurda. Está escrito
+// no prompt E exigido no validador: pedir sem validar foi o buraco da #286.
+const TETO_DURACAO_FATOR = 2;
+
+// #288 — os rótulos de estado de treino que a Garmin emite. Whitelist porque
+// `estadoTreino.atual` é o único campo novo que chega ao prompt como TEXTO, e
+// pelo caminho do POST ele vem do cliente.
+const ESTADOS_GARMIN = [
+  'PRODUCTIVE', 'MAINTAINING', 'RECOVERY', 'OVERREACHING', 'DETRAINING',
+  'UNPRODUCTIVE', 'PEAKING', 'NO_STATUS',
+];
 
 // Mesma janela que o frontend usa em UnifiedActivities.get(365)
 // (js/weekly-training-plan.js:309) — calcTSBMetrics só olha os últimos 60
@@ -76,10 +92,45 @@ function montarPrompt({ perfil, insumos }) {
   const nivel = LABEL_NIVEL[perfil.nivelExperiencia] || perfil.nivelExperiencia;
 
   const linhasInsumos = [];
-  if (insumos?.ctl != null) linhasInsumos.push(`CTL (carga crônica): ${insumos.ctl}`);
-  if (insumos?.atl != null) linhasInsumos.push(`ATL (carga aguda): ${insumos.atl}`);
-  if (insumos?.tsb != null) linhasInsumos.push(`TSB (forma/fadiga): ${insumos.tsb}`);
+  // CTL/ATL/TSB saem de uma EMA e chegam como float longo (42.731829481…):
+  // arredondar é ruído de token a menos e tira a aparência de precisão que o
+  // número não tem — a IA só interpreta a ordem de grandeza.
+  const r1 = (n) => Math.round(n * 10) / 10;
+  // Os TRÊS zerados = `calcTSBMetrics` sobre banco de atividades vazio
+  // (js/core/metrics.js devolve {0,0,0}), não "atleta sem carga". É a mesma
+  // razão pela qual montarInsumos omite as linhas quando falta fcMax: "CTL: 0"
+  // mente mais do que a ausência da linha. Aqui a defesa cobre o outro caso,
+  // que passava porque `0 != null`. TSB zerado com CTL/ATL preenchidos é
+  // legítimo (TSB = CTL − ATL), e `some` preserva esse caso.
+  const cargaUtil = [insumos?.ctl, insumos?.atl, insumos?.tsb]
+    .some((v) => Number.isFinite(v) && v !== 0);
+  if (cargaUtil && insumos?.ctl != null) linhasInsumos.push(`CTL (carga crônica): ${r1(insumos.ctl)}`);
+  if (cargaUtil && insumos?.atl != null) linhasInsumos.push(`ATL (carga aguda): ${r1(insumos.atl)}`);
+  if (cargaUtil && insumos?.tsb != null) linhasInsumos.push(`TSB (forma/fadiga): ${r1(insumos.tsb)}`);
   if (insumos?.tendenciaPeso) linhasInsumos.push(`Tendência de peso: ${insumos.tendenciaPeso.msg || (insumos.tendenciaPeso.taxaKgSem + ' kg/semana')}`);
+  if (insumos?.execucaoReal) {
+    const e = insumos.execucaoReal;
+    linhasInsumos.push(
+      `Formato que o atleta de fato sustenta (últimas semanas): ${e.sessoesPorSemana} sessões por semana, ` +
+      `de ${e.duracaoMedianaMin} minutos (mediana).`);
+  }
+  if (insumos?.aderencia) {
+    const a = insumos.aderencia;
+    linhasInsumos.push(
+      `Aderência ao plano anterior (4 semanas): ${a.pct}% — fez ${a.realizado} dos ${a.planejado} minutos prescritos.`);
+  }
+  if (insumos?.prontidao) {
+    const pr = insumos.prontidao;
+    linhasInsumos.push(
+      `Prontidão (Garmin, ${pr.dias} dias): média ${pr.scoreMedio} de 100; ` +
+      `${pr.diasBaixos} ${pr.diasBaixos === 1 ? 'dia' : 'dias'} em prontidão baixa.`);
+  }
+  if (insumos?.estadoTreino) {
+    const e = insumos.estadoTreino;
+    linhasInsumos.push(
+      `Estado de treino (Garmin): ${e.atual}` +
+      (e.diasSobrecarga ? ` — ${e.diasSobrecarga} dos últimos ${e.dias} dias em OVERREACHING.` : '.'));
+  }
   if (insumos?.limiares && !insumos.limiares.fallback?.zonaAlvo) {
     linhasInsumos.push(`Limiar calibrado de zona alta (% do tempo em zona alta considerado adequado): ${Math.round((insumos.limiares.zonaAltaMinPct || 0) * 100)}%`);
   }
@@ -93,12 +144,26 @@ function montarPrompt({ perfil, insumos }) {
     `Objetivos do atleta, em ordem de prioridade: ${objetivos || 'não informado'}.\n`,
     `Nível de experiência: ${nivel || 'não informado'}.\n`,
     `Dias disponíveis para treinar: ${dias || 'não informado'}.\n`,
-    `Duração fixa por sessão: ${perfil.duracaoSessaoMin} minutos.\n`,
+    `Duração PREFERIDA por sessão: ${perfil.duracaoSessaoMin} minutos (referência, não obrigação).\n`,
     `Dia do treino longão: ${longao || 'não informado'}.\n`,
     linhasInsumos.length ? `\nDados atuais do atleta (já calculados, não recalcule):\n${linhasInsumos.join('\n')}\n` : '',
     '\nRegras de preenchimento: dias FORA da lista de "dias disponíveis" têm descanso=true, ',
     'tipo "descanso", duracao_min 0, rpe [0,0] e blocos vazio. O dia do treino longão tem tipo ',
-    '"longao". Para os demais dias de treino, varie o tipo ("resistencia" ou "intervalado") de ',
+    '"longao". ',
+    'VOCÊ DECIDE QUANTOS dos dias disponíveis viram treino e QUANTO dura cada um: não é obrigatório ',
+    'usar todos os dias disponíveis, nem repetir a duração preferida em todos eles. Se o "formato que ',
+    'o atleta de fato sustenta" estiver informado acima, aproxime-se DELE — um plano que prescreve mais ',
+    'sessões do que a pessoa consegue fazer é um plano que não vai ser seguido, e é pior que um plano ',
+    'menor que ela cumpra. Nenhum dia pode passar do DOBRO da duração preferida. ',
+    '\nO QUE FAZER com os dados acima, quando estiverem informados: ',
+    '(a) aderência bem abaixo de 100% significa que o plano anterior era grande demais para a vida ',
+    'desta pessoa — prescreva MENOS, não mais, e não tente compensar o que ficou para trás; ',
+    '(b) prontidão média baixa, ou vários dias em prontidão baixa, pedem uma semana mais leve: ',
+    'menos intensidade antes de menos volume; ',
+    '(c) estado OVERREACHING pede semana de recuperação — nada de intervalado pesado; ',
+    'RECOVERY ou DETRAINING pedem retomada gradual; PRODUCTIVE ou MAINTAINING autorizam seguir. ',
+    'Explique no campo "objetivo" qual desses sinais mais pesou na semana que você montou.\n\n',
+    'Para os dias de treino, varie o tipo ("resistencia" ou "intervalado") de ',
     'forma coerente com os objetivos e o nível declarados. Em cada dia de treino, "blocos" descreve ',
     'o perfil de esforço da sessão (aquecimento, bloco(s) principal(is), desaquecimento): cada bloco ',
     'tem "min" (minutos, inteiro positivo), "zona" ("z1" a "z6", conforme a intensidade do bloco), ',
@@ -165,9 +230,20 @@ function sanitizarRpe(rpeRaw, descanso) {
 
 // Diferente de performance-analysis.js: aqui não há "texto bruto aproveitável"
 // se o parse falhar — a saída É os dados estruturados. Falha de formato lança
-// erro (com .bruto pra log), tratada pela rota como falha de geração (502 +
+// erro (com .bruto pra log), tratada pela rota como falha de geração (503 +
 // cache antigo).
-function parseRespostaIA(texto) {
+//
+// Duas posturas distintas e deliberadas diante de uma resposta imperfeita:
+//   RECONCILIAR o que é rótulo (soma dos blocos ≠ duracao_min — ver abaixo) e
+//   LANÇAR o que é prescrição errada (treino em dia indisponível, longão no
+//   dia errado). Lançar aqui não perde a geração: esta função é o validador
+//   injetado na cascata (#159), então o candidato é descartado e o próximo
+//   modelo tenta.
+//
+// @param {string} texto resposta crua da IA
+// @param {Object} [perfil] o de lerPerfilTreinoIa. OPCIONAL: sem ele as
+//   checagens de agenda são puladas (o parse estrutural continua igual).
+function parseRespostaIA(texto, perfil) {
   let parsed;
   try {
     parsed = JSON.parse(texto);
@@ -187,8 +263,22 @@ function parseRespostaIA(texto) {
     const dia = DIAS_SEMANA.includes(diaNormalizado) ? diaNormalizado : null;
     const descanso = !!d?.descanso || d?.tipo === 'descanso';
     const tipo = descanso ? 'descanso' : (TIPOS.includes(d?.tipo) ? d.tipo : 'resistencia');
-    const duracaoMin = descanso ? 0 : Math.max(0, Number.isFinite(d?.duracao_min) ? Math.round(d.duracao_min) : 0);
+    let duracaoMin = descanso ? 0 : Math.max(0, Number.isFinite(d?.duracao_min) ? Math.round(d.duracao_min) : 0);
     const blocos = sanitizarBlocos(d?.blocos, tipo, duracaoMin);
+    // O prompt exige "soma dos blocos == duracao_min" e nada verificava. A
+    // divergência é VISÍVEL na tela e silenciosa: o resumo semanal tira o
+    // volume de duracaoMin e a barra de zonas de blocos[].min, e a legenda do
+    // gráfico de esforço rotula o eixo com duracaoMin sobre blocos que somam
+    // outra coisa. Reconciliamos pelos BLOCOS, não pelo número: é deles que
+    // saem os dois desenhos, então alinhar o número ao desenho faz volume,
+    // legenda e eixo concordarem sem inventar minuto nenhum.
+    // Não é erro de geração — a prescrição continua válida, só o rótulo
+    // mentia. Quando sanitizarBlocos caiu no bloco único de fallback a soma
+    // já bate por construção, então este ramo não dispara ali.
+    if (blocos.length) {
+      const somaBlocos = blocos.reduce((s, b) => s + b.min, 0);
+      if (somaBlocos !== duracaoMin) duracaoMin = somaBlocos;
+    }
     const titulo = (d?.titulo && typeof d.titulo.a === 'string' && typeof d.titulo.b === 'string')
       ? { a: d.titulo.a.slice(0, 40), b: d.titulo.b.slice(0, 40) }
       : tituloFallback(tipo, duracaoMin);
@@ -200,6 +290,55 @@ function parseRespostaIA(texto) {
   const diasValidos = dias.map((d) => d.dia);
   if (diasValidos.some((d) => d == null) || new Set(diasValidos).size !== 7) {
     const e = new Error('plano com dias duplicados ou inválidos'); e.bruto = texto.slice(0, 500); throw e;
+  }
+
+  // ── Invariantes de AGENDA (só com `perfil`) ───────────────────────────
+  // As duas regras abaixo o prompt declara (:99 e :101) e ninguém verificava.
+  // Aqui a postura é OPOSTA à da soma dos blocos: lança, em vez de
+  // reconciliar. Treinar num dia que o atleta disse não ter, ou pôr o longão
+  // noutro dia, é plano ERRADO PARA O ATLETA — não um rótulo torto —, e
+  // reconciliar significaria o app reescrever a prescrição. Como
+  // parseRespostaIA é o validador injetado na cascata (#159), lançar faz o
+  // candidato ser descartado e o próximo modelo tentar: o mecanismo de
+  // retentativa já existe, só não era usado para isto.
+  //
+  // `perfil` é OPCIONAL de propósito — sem ele (chamada de teste, ou qualquer
+  // consumidor que só queira o parse) as checagens de agenda são puladas e o
+  // comportamento é o de antes.
+  if (perfil) {
+    // `diaLongao` fora de `diasDisponiveis` é estado possível: nada cruza os
+    // dois na gravação do perfil (routes/profile.js) nem em lerPerfilTreinoIa,
+    // e aí o prompt pede duas coisas contraditórias ("esse dia é descanso" e
+    // "esse dia é longão"). A união é a única leitura que satisfaz as duas —
+    // sem ela, qualquer plano seria rejeitado para sempre nesse perfil.
+    const disponiveis = new Set(perfil.diasDisponiveis || []);
+    if (perfil.diaLongao) disponiveis.add(perfil.diaLongao);
+
+    const foraDaAgenda = dias.filter((d) => !d.descanso && !disponiveis.has(d.dia));
+    if (foraDaAgenda.length) {
+      const e = new Error(`plano com treino em dia indisponível: ${foraDaAgenda.map((d) => d.dia).join(', ')}`);
+      e.bruto = texto.slice(0, 500); throw e;
+    }
+
+    const diaDoLongao = dias.find((d) => d.dia === perfil.diaLongao);
+    if (diaDoLongao && diaDoLongao.tipo !== 'longao') {
+      const e = new Error(`longão não caiu em ${perfil.diaLongao} (veio "${diaDoLongao.tipo}")`);
+      e.bruto = texto.slice(0, 500); throw e;
+    }
+
+    // #287 — com a duração virando PREFERÊNCIA, a IA ganhou latitude sobre o
+    // volume. O teto é o que impede a latitude de virar absurdo: um plano de
+    // 5 horas num dia é tão inútil quanto um que ignora a pessoa. O mesmo
+    // número está escrito no prompt; aqui ele é exigido, porque prompt pede e
+    // validação garante — foi a lição da #286.
+    const teto = perfil.duracaoSessaoMin * TETO_DURACAO_FATOR;
+    const excedentes = dias.filter((d) => !d.descanso && d.duracaoMin > teto);
+    if (excedentes.length) {
+      const e = new Error(
+        `dia acima do teto de ${teto} min: ` +
+        excedentes.map((d) => `${d.dia} ${d.duracaoMin}min`).join(', '));
+      e.bruto = texto.slice(0, 500); throw e;
+    }
   }
 
   return {
@@ -222,7 +361,11 @@ function atribuirDatas(dias, refDate = new Date()) {
     const offset = DIAS_SEMANA.indexOf(dia.dia);
     const data = new Date(segunda);
     data.setDate(data.getDate() + offset);
-    return { ...dia, data: data.toISOString().slice(0, 10) };
+    // Utils.dataLocalISO, não toISOString().slice(0,10) — o anti-padrão do
+    // BUG-#88, que esta linha era a última a usar depois da varredura da #151.
+    // A âncora de meio-dia acima já o tornava correto em UTC-3; a troca é para
+    // a regra valer sem depender de qual fuso o servidor roda.
+    return { ...dia, data: Utils.dataLocalISO(data) };
   });
 }
 
@@ -394,7 +537,51 @@ function sanitizarInsumos(insumos) {
     tsb: num(insumos?.tsb),
     tendenciaPeso: null,
     limiares: null,
+    execucaoReal: null,
+    aderencia: null,
+    prontidao: null,
+    estadoTreino: null,
   };
+  // #287 — o formato que o atleta de fato sustenta. Fecha pela mesma
+  // whitelist dos demais: só número, nada de texto livre vindo do body.
+  if (insumos?.execucaoReal && typeof insumos.execucaoReal === 'object') {
+    const sp = num(insumos.execucaoReal.sessoesPorSemana);
+    const dm = num(insumos.execucaoReal.duracaoMedianaMin);
+    if (sp != null && dm != null) {
+      out.execucaoReal = { sessoesPorSemana: sp, duracaoMedianaMin: dm };
+    }
+  }
+  // #288 — os três insumos de contexto. Todos numéricos, menos `atual`, que é
+  // um ENUM da Garmin: vai por whitelist, porque é o único campo novo que
+  // chegaria ao prompt como texto.
+  if (insumos?.aderencia && typeof insumos.aderencia === 'object') {
+    const pct = num(insumos.aderencia.pct);
+    if (pct != null) {
+      out.aderencia = {
+        pct,
+        planejado: num(insumos.aderencia.planejado),
+        realizado: num(insumos.aderencia.realizado),
+      };
+    }
+  }
+  if (insumos?.prontidao && typeof insumos.prontidao === 'object') {
+    const sm = num(insumos.prontidao.scoreMedio);
+    const db_ = num(insumos.prontidao.diasBaixos);
+    const dd = num(insumos.prontidao.dias);
+    if (sm != null && db_ != null && dd != null) {
+      out.prontidao = { scoreMedio: sm, diasBaixos: db_, dias: dd };
+    }
+  }
+  if (insumos?.estadoTreino && typeof insumos.estadoTreino === 'object') {
+    const atual = String(insumos.estadoTreino.atual || '').toUpperCase();
+    if (ESTADOS_GARMIN.includes(atual)) {
+      out.estadoTreino = {
+        atual,
+        diasSobrecarga: num(insumos.estadoTreino.diasSobrecarga),
+        dias: num(insumos.estadoTreino.dias),
+      };
+    }
+  }
   if (insumos?.tendenciaPeso && typeof insumos.tendenciaPeso === 'object') {
     out.tendenciaPeso = {
       taxaKgSem: num(insumos.tendenciaPeso.taxaKgSem),
@@ -424,34 +611,100 @@ function sanitizarInsumos(insumos) {
  * js/core/weight-stats.js (via server/utils/core-modules.js). O que existe
  * em dois lugares é só a montagem — buscar atividades, peso e fcMax.
  *
- * `limiares` fica null de propósito: o cálculo mora dentro do closure da
- * rota GET /api/garmin/calibration (server/routes/garmin.js:404+, com cache
- * próprio) e renderia UMA linha no prompt — a de zona alta, e só quando há
- * amostra suficiente para calibrar (ver montarPrompt acima). Extrair aquilo
- * para um service é refactor de rota quente, fora do escopo do #136.
- * sanitizarInsumos já trata null, e a UI nunca lê `payload.insumos` de
- * volta — só o envia.
+ * `limiares` é PREENCHIDO desde a #289. Até ali ficava null porque o cálculo
+ * vivia dentro do closure da rota GET /api/garmin/calibration e era
+ * inalcançável de fora dela — e como o job é o caminho primário desde a #160,
+ * o plano que o usuário recebe nunca tinha a linha de limiar calibrado, só a
+ * geração pelo botão. Hoje o cálculo mora em services/calibration.js e os
+ * dois produtores de insumos convergem.
+ *
+ * ⚠️ O service NÃO tem cache (o da rota ficou lá, por instância de plugin).
+ * Aqui isso é o certo: o job roda 1×/dia e paga o cálculo inteiro, que é
+ * barato, em troca de nunca servir número velho.
  *
  * @return {Object} o shape de sanitizarInsumos(), porque fecha por ela.
  *   Pode lançar se o banco estiver indisponível (db.prepare /
  *   getUnifiedActivities) — quem chama é runTreinoIa, que roda em try/catch.
  */
 function montarInsumos(db) {
-  const insumos = { ctl: null, atl: null, tsb: null, tendenciaPeso: null, limiares: null };
+  const insumos = {
+    ctl: null, atl: null, tsb: null, tendenciaPeso: null, limiares: null,
+    execucaoReal: null, aderencia: null, prontidao: null, estadoTreino: null,
+  };
   const u = lerUserPayload(db);
   if (!u) return insumos;
 
-  // Sem fcMax não há TSS: calcTSBMetrics devolveria zeros, e zero no prompt
-  // ("CTL: 0") mente mais do que a ausência da linha. Divergência consciente
-  // em relação ao frontend, que manda 0 nesse caso (js/weekly-training-plan.js
-  // passa `u.fcMax` cru). Não uso Metrics.calcFCMax como fallback de
-  // propósito: o job inventaria um número (220−idade) que o botão não usa.
-  if (Number.isFinite(u.fcMax) && u.fcMax > 0) {
+  // #287 — o FORMATO real, independente de fcMax: é contagem e duração, não
+  // intensidade. Fica fora do bloco de carga de propósito — um atleta sem
+  // data de nascimento continua tendo hábito mensurável.
+  {
     const { items } = getUnifiedActivities(db, JANELA_INSUMOS_DIAS);
-    const m = Metrics.calcTSBMetrics(items, u.fcMax);
+    insumos.execucaoReal = ActivityStats.executionShape(items);
+
+    // #288 — ADERÊNCIA ao plano que está sendo substituído. É o laço que não
+    // existia: sem ela, um atleta que cumpre 60% do prescrito recebia o mesmo
+    // volume de novo, para sempre. O denominador certo é o plano ATIVO, lido
+    // antes da transação que o desativa.
+    const ativo = lerCacheAtivo(db);
+    if (ativo) {
+      try {
+        const corte = Utils.dataLocalISO(new Date(Date.now() - 28 * 86400000));
+        const janela = items.filter((a) => (a.data || '') >= corte);
+        const d = WeightStats.adherenceDisplay(JSON.parse(ativo.payload), janela, 4);
+        if (d.ok) insumos.aderencia = { pct: d.pct, planejado: d.planejado, realizado: d.realizado };
+      } catch (_) { /* payload corrompido não derruba a geração */ }
+    }
+  }
+
+  // #288 — prontidão e estado de treino da Garmin. Independentes de fcMax:
+  // são leitura do relógio, não cálculo nosso.
+  {
+    const corte7 = Utils.dataLocalISO(new Date(Date.now() - 7 * 86400000));
+    const pront = db.prepare(
+      'SELECT data, score, level FROM garmin_training_readiness WHERE data >= ? ORDER BY data DESC').all(corte7);
+    insumos.prontidao = Fatigue.readinessWindow(pront, 7);
+
+    const status = db.prepare(
+      'SELECT data, status_label FROM garmin_training_status WHERE data >= ? ORDER BY data DESC').all(corte7);
+    insumos.estadoTreino = Fatigue.trainingStatusWindow(status, 7);
+  }
+
+  // FCM pela MESMA função que o resto do app (#291): Metrics.calcFCMax usa
+  // `u.fcMax` quando existe e cai em 220−idade quando não.
+  //
+  // Até 15/12/2026 isto exigia `u.fcMax` cru, e o comentário aqui recusava a
+  // estimativa dizendo que "o job inventaria um número que o botão não usa".
+  // A premissa era FALSA, e custou caro: `fcMax` nunca é gravado (não há campo
+  // em formulário nenhum, só a whitelist em routes/profile.js:53), então a
+  // condição era falsa SEMPRE — 6 dos 7 planos existentes foram gerados sem
+  // CTL/ATL/TSB. E o botão também não usava `calcFCMax`: passava `u.fcMax` cru
+  // e mandava zeros. Quem usa a estimativa é todo o resto — Insights,
+  // Sugestão de Treino, Desempenho, relatório. O Treino IA era a exceção.
+  //
+  // Sem `dataNascimento` a estimativa é `null` e as três linhas continuam
+  // ausentes do prompt, que é o comportamento certo: a ausência da linha não
+  // mente, "CTL: 0" mentiria.
+  const fcMax = Metrics.calcFCMax(u);
+  if (Number.isFinite(fcMax) && fcMax > 0) {
+    const { items } = getUnifiedActivities(db, JANELA_INSUMOS_DIAS);
+    const m = Metrics.calcTSBMetrics(items, fcMax);
     insumos.ctl = m.ctl;
     insumos.atl = m.atl;
     insumos.tsb = m.tsb;
+
+    // #289 — os limiares calibrados, que até aqui eram sempre null no job.
+    // Depende do MESMO fcMax, por isso vive dentro deste bloco: sem FCM o
+    // percentil de TSS não significa nada. Falha de cálculo não derruba a
+    // geração — o plano sai sem a linha de limiar, como saía antes.
+    try {
+      const c = calcularCalibracao(db, fcMax);
+      insumos.limiares = {
+        zonaAltaMinPct: c.zonaAltaMinPct,
+        tssRecuperacaoIgnorada: c.tssRecuperacaoIgnorada,
+        tsbSobrecarga: c.tsbSobrecarga,
+        fallback: c.fallback,
+      };
+    } catch (_) { /* segue sem limiares, como antes da #289 */ }
   }
 
   // Shape da tabela (data/peso/tipo) já é o que dailyWeights espera de
@@ -568,8 +821,22 @@ async function gerarEArmazenarPlano(db, { perfil, insumos }) {
     // gerava plano nenhum. O parse roda 2× (aqui e na linha de baixo) — é
     // função pura sobre ~5 KB, e manter o retorno da cascata como texto evita
     // mudar o contrato que a Análise de Performance e o relatório mensal usam.
-    const { texto, provider, model, tentativasFalhas } = await gerarAnalise(montarPrompt({ perfil, insumos }), parseRespostaIA);
-    const { objetivo, dias: diasSemData } = parseRespostaIA(texto);
+    //
+    // O closure é o que leva o `perfil` até o validador: é dele que saem as
+    // checagens de agenda (dia indisponível, dia do longão), e sem elas o
+    // validador só olhava a FORMA da resposta, nunca se o plano servia a este
+    // atleta.
+    //
+    // `{ json: true }` pede saída estruturada aos dois provedores. Esta é a
+    // única chamada do app que a usa: a Análise de Performance e a análise
+    // mensal dependem de tolerar texto livre (caem para o bruto) e quebrariam
+    // se herdassem o modo JSON. O regex de extração e o normalizarDiaSemana
+    // continuam como cinto-e-suspensório — deixam é de ser a única garantia,
+    // que é o que tornou a #159 possível.
+    const validar = (t) => parseRespostaIA(t, perfil);
+    const { texto, provider, model, tentativasFalhas } = await gerarAnalise(
+      montarPrompt({ perfil, insumos }), validar, { json: true });
+    const { objetivo, dias: diasSemData } = parseRespostaIA(texto, perfil);
     const dias = atribuirDatas(diasSemData);
     const payload = JSON.stringify({ objetivo, dias, perfil, insumos, provider, model });
 

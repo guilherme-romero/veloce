@@ -146,13 +146,18 @@ Treino Semanal, com layout de grid de 7 colunas + painel de detalhe do dia selec
 No mobile, não tem tab própria: vive dentro do mesmo seletor segmentado que já abriga Insights
 dentro da tab Desempenho ("Desempenho | Insights | Treino IA" — ver `js/mobile/shell.js`
 `MShell.segment`), com faixa compacta de dias + card de detalhe com swipe, em vez do grid. Intake de
-preferências (objetivos priorizados, dias disponíveis, duração de sessão, dia do longão, nível de
-experiência) é capturado no modal de Perfil do desktop — não tem formulário próprio no mobile.
+preferências (objetivos priorizados, dias disponíveis, duração **preferida** de sessão, dia do
+longão, nível de experiência) é capturado no modal de Perfil do desktop — não tem formulário próprio
+no mobile.
 
 **Plano de Treino Semanal**:
 Uma única semana-padrão recorrente (7 dias, sem periodização nem progressão de carga entre
-semanas) gerada pela seção Treino IA, sob demanda (botão "Gerar novo plano" — diferente da Análise
-de Performance, não há job automático às 6h). Cada dia tem um **perfil de esforço**: lista de
+semanas), **adaptativa no formato desde 16/12/2026** (#287), gerada pela seção Treino IA por
+**dois** gatilhos: o botão "Gerar novo plano" e o job
+automático **diário das 6h** (#136, desde a v2.12.7; passou de semanal a diário na #160). Esta
+entrada afirmou "não há job automático às 6h" até 15/12/2026 — era a descrição da v1, de 2026-10-07.
+O job para assim que a semana está coberta (`planoCobreSemanaAtual`), então "tentar todo dia" custa
+zero quando não há o que fazer. Cada dia tem um **perfil de esforço**: lista de
 blocos `{min, zona, intensidade, rotulo}` (ex.: aquecimento/bloco principal/desaquecimento), onde
 `zona` usa os mesmos ids/cores de `window.FC_ZONES` (`z1`..`z6`, `js/utils.js`) — granularidade fina,
 para mostrar a estrutura real de cada treino. O resumo semanal (volume, nº de treinos/descanso, %
@@ -166,6 +171,23 @@ calcula nem número nem aritmética de calendário). Persistido em `weekly_train
 anterior (`ativo`) mas preserva histórico, e **sem expiração por tempo** — o plano vale até o
 usuário gerar outro manualmente. Se a geração falhar, mostra o último plano ativo (sem apagar),
 igual ao comportamento já estabelecido pela Análise de Performance.
+⚠️ **"Adaptativa" quer dizer que o VOLUME deixou de ser imposto pelo intake.** Até a #287,
+`diasDisponiveis × duracaoSessaoMin` fixava o total e a regra mandava os demais dias serem descanso
+— a IA só escolhia a ordem dos tipos, e o plano saía com volume idêntico toda semana. Medido em
+produção: o formato prescrito (muitas sessões curtas) divergia sistematicamente do executado
+(poucas sessões longas), semana após semana, e nada percebia. Hoje `duracaoSessaoMin` é
+**preferência**, a IA decide quantos dos dias disponíveis viram treino e quanto dura cada um, e
+recebe como insumo o **formato real** que o atleta sustenta
+(`ActivityStats.executionShape` — sessões/semana e duração mediana das últimas 8 semanas,
+calculado aqui, nunca pela IA). O teto é `duracaoSessaoMin × 2` por dia, escrito no prompt **e**
+exigido no validador. Desde a **#288** o prompt recebe também o **contexto** que o app
+já coletava e nunca usava: aderência ao plano anterior (4 semanas), prontidão agregada da Garmin
+(média e dias baixos em 7 dias) e o estado de treino (`status_label`). Todos vêm **agregados e
+calculados aqui** — `Fatigue.readinessWindow`, `Fatigue.trainingStatusWindow`,
+`WeightStats.adherenceDisplay` —, e o prompt diz **o que fazer** com cada um, porque dado sem
+instrução é decoração. ⚠️ `load_ratio` (ACWR), VO₂máx e hill score **não** entram: existem na
+tabela e o sync nunca os preenche. _Avoid_: ler a duração do Perfil como promessa — ela é referência.
+
 _Avoid_: confundir com Sugestão de Treino — são opostos em quase todo eixo: Sugestão de Treino é
 diária, reativa, 100% local/determinística (sem IA) e nunca persistida; o Plano de Treino Semanal é
 semanal, sob demanda, usa IA para a prescrição e é persistido com histórico.

@@ -554,7 +554,7 @@ CREATE TABLE IF NOT EXISTS performance_analysis_cache (
 CREATE TABLE IF NOT EXISTS weekly_training_plans (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,
   ativo     INTEGER NOT NULL DEFAULT 1,  -- 0|1 — só 1 linha com ativo=1 por vez
-  payload   TEXT NOT NULL,               -- JSON: { plano, observacaoGeral, perfil, insumos, provider, model }
+  payload   TEXT NOT NULL,               -- JSON: { objetivo, dias, perfil, insumos, provider, model }
   gerado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   favorito  INTEGER NOT NULL DEFAULT 0   -- #137: protegido de exclusão e do teto de 30
 );

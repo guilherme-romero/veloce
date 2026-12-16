@@ -43,14 +43,21 @@ Cadastro de bicicletas com rastreamento automático de desgaste de componentes:
 - **Página de detalhe do componente** + gerações anteriores + histórico completo de manutenções e revisões
 
 ### 🧠 Treino (plano semanal via IA)
-Um plano de treino da semana inteira gerado por IA a partir do seu perfil e dos seus dados reais (CTL/ATL/TSB, tendência de peso, dias disponíveis, nível e dia de longão):
+Um plano de treino da semana inteira gerado por IA a partir do seu perfil e dos seus dados reais (CTL/ATL/TSB, tendência de peso, limiares calibrados pelo seu próprio histórico, dias disponíveis, nível e dia de longão):
 - **Sete dias** com tipo (resistência, intervalado, longão, descanso), duração, RPE e blocos por zona de FC
+- **Formato adaptativo** — a duração que você informa é **preferência, não contrato**: o plano decide quantos dos seus dias disponíveis viram treino e quanto dura cada um, aproximando-se do que você de fato sustenta (sessões por semana e duração mediana das últimas 8 semanas). Um plano menor que você cumpra vale mais que um grande que você não cumpra
+- **Lê o seu contexto, não só o seu perfil** — aderência ao plano da quinzena anterior, prontidão da Garmin dos últimos 7 dias e o estado de treino (Productive, Overreaching, Recovery…) entram na decisão. Aderência baixa faz o plano prescrever **menos**, não mais; prontidão baixa ou sobrecarga pedem semana leve
+- **A IA não calcula número nenhum** — carga, forma, tendência de peso, limiares, o formato real, a aderência e até a data de cada dia são computados aqui e entram prontos no prompt; ela só prescreve. Um número errado com cara de autoritativo é pior que número nenhum
+- O que ela devolve é **validado contra o que foi pedido**: plano com treino num dia indisponível, ou com o longão no dia errado, é recusado e outro modelo é tentado
 - **Geração automática** — o job roda todo dia às 6h e gera só quando a semana ainda não tem plano; o resto do tempo não faz nada
 - **Histórico** paginado com objetivo de cada plano, **favoritos** (protegidos de exclusão) e teto de 30 planos não-favoritados
 - No celular, o histórico abre em **bottom sheet** com as mesmas ações do desktop
 
 ### 📈 Desempenho
 - **Sugestão do dia** — o que treinar hoje, a partir da carga e da forma recentes
+- **Duas aderências lado a lado**, porque medem coisas diferentes:
+  - **ao descanso · 90 dias** — quantas vezes você de fato respeitou a recuperação que foi sugerida
+  - **ao plano · 4 semanas** — minutos pedalados ÷ minutos prescritos pelo plano da semana. Passa de 100% com frequência (poucas sessões, porém longas): o anel enche em 100% e o número verdadeiro fica no texto, porque "cumpriu em cheio" e "fez 30% a mais, em outro formato" não são a mesma coisa
 - **Análise de Performance** — comentário gerado por IA comparando a última atividade com um grupo de rides semelhantes; roda sozinha às 6h e só gasta IA quando a atividade de referência muda
 - **Comparativo de Desempenho** — evolução entre períodos
 
@@ -135,13 +142,16 @@ Push de verdade no celular, via Web Push/VAPID (opcional — exige chaves VAPID 
 Não há build step: o frontend é servido como arquivos estáticos e o backend Fastify expõe `/api/*`.
 
 1. **Backend** — em `server/`: `cp .env.example .env` e preencha os segredos (JWT, credenciais Strava/Garmin), depois `npm install`. Rode na porta 3000 (em produção via systemd — ver `server/scripts/README-systemd.md`).
+   - **Opcionais, por feature:** `GEMINI_API_KEY` e `GROQ_API_KEY` (plano de treino e análises por IA — sem pelo menos uma, essas seções só mostram o que já estiver em cache), `TELEGRAM_*` (fechamento mensal), chaves VAPID (push) e a credencial do Google Calendar. Cada um é opt-in: ausente, o job correspondente simplesmente não roda.
 2. **Frontend** — sirva a raiz do repositório com nginx (ou qualquer servidor estático) e proxie `/api/*` para `127.0.0.1:3000`.
 3. **HTTPS/domínio** — aponte seu domínio para o servidor através de um proxy reverso / CDN à sua escolha. O PWA exige HTTPS para instalar e funcionar offline.
 
 > ⚠️ O relatório em PDF usa Chromium headless: depois do `npm install`, rode
 > `npx playwright install --with-deps chromium` no servidor (~190 MB) antes de subir o serviço.
 
-O fluxo de versão exige incrementar `js/version.js`, `service-worker.js`, `server/package.json` e os `?v=` nos **três** HTML — `index.html`, `login.html` e `mobile.html`. Esquecer o `mobile.html` serve assets antigos justamente para a superfície mais usada.
+O fluxo de versão exige incrementar `js/version.js`, `service-worker.js`, `server/package.json`, **`server/package-lock.json`** e os `?v=` nos **três** HTML — `index.html`, `login.html` e `mobile.html`.
+
+São cinco arquivos mas **seis pontos**: o `package-lock.json` traz a versão **duas vezes** (a raiz e o bloco `packages[""]`), e o `npm ci` não reclama da divergência — esse ponto específico derivou três vezes antes de ganhar teste. Esquecer o `mobile.html` serve assets antigos justamente para a superfície mais usada. Confira com `grep -rn '<versão-anterior>'` nos sete arquivos antes de publicar.
 
 Arquivo novo em `js/`, `css/` ou na raiz também precisa entrar no array `SHELL` do `service-worker.js`: o `cache.addAll` é atômico e uma entrada que não responda 200 derruba o pré-cache inteiro.
 
@@ -155,7 +165,7 @@ Arquivo novo em `js/`, `css/` ou na raiz também precisa entrar no array `SHELL`
 - **Strava:** OAuth simplificado single-user
 - **IA:** cascata Gemini → Groq, com os nomes de modelo **descobertos em runtime** pelo endpoint de listagem de cada provedor — nomes saem de circulação em poucos meses, então nada é fixado no código
 - **Gráficos:** Chart.js 4.4 · **Mapas:** Leaflet 1.9 · **Clima:** Open-Meteo — os dois primeiros auto-hospedados em `js/lib/`
-- **Testes:** 210 testes `node:test` (sem browser, rodam na CI) mais suítes locais que dirigem Chromium por CDP contra o app real
+- **Testes:** **869** testes `node:test` em 66 arquivos (sem browser, rodam na CI) mais suítes locais que dirigem Chromium por CDP contra o app real. ⚠️ Número escrito em doc envelhece — confira com `node --test tests/*.test.js`
 
 A ordem de carregamento dos módulos JS, o esquema do banco e as responsabilidades de cada arquivo estão documentados em comentários no próprio código.
 
@@ -163,7 +173,11 @@ A ordem de carregamento dos módulos JS, o esquema do banco e as responsabilidad
 
 ## 📦 Privacidade
 
-Por ser self-hosted, todos os dados ficam no servidor onde você implantar a aplicação — nada é enviado a terceiros. As credenciais de Strava e Garmin vivem apenas no `.env` do servidor, que **não é versionado** (está no `.gitignore`); portanto, nenhum token ou dado pessoal é exposto neste repositório público.
+Por ser self-hosted, todos os dados ficam no servidor onde você implantar a aplicação — nada é enviado a terceiros, com uma exceção declarada: quando você configura as chaves de IA, o **prompt** do plano de treino e das análises vai para o provedor (Gemini/Groq). Ele leva números agregados (carga, forma, tendência de peso) e as suas preferências de treino — não leva nome, e-mail, atividades individuais nem localização.
+
+As credenciais de Strava e Garmin vivem apenas no `.env` do servidor, que **não é versionado** (está no `.gitignore`).
+
+⚠️ **Se você servir o repositório com nginx, o webroot é a raiz do projeto** — qualquer pasta nova nasce acessível pela internet, inclusive as que uma ferramenta cria sem você pedir. O `.gitignore` não protege nada disso: ele decide o que vai para o commit, não o que o servidor entrega. Garanta blocos `deny` para tudo que não for do app (`/data`, `/tests`, `/server`, dotfiles) e confira **pedindo os caminhos**, não lendo a configuração.
 
 ---
 
