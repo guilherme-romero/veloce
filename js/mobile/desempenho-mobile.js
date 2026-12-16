@@ -216,10 +216,13 @@
     const plano = await window.Api.get('/weekly-training-plan').catch(() => null);
     if (meuRender && !meuRender.valido(ring)) return;   // saiu da tela no meio
 
-    const corte = window.Utils.dataLocalISO(new Date(Date.now() - 28 * 86400000));
+    // Janela compartilhada com o anel de descanso — ver JANELA_ADERENCIA em
+    // js/core/weight-stats.js. Gêmeo de js/proximo-treino.js.
+    const janelaCfg = window.WeightStats.JANELA_ADERENCIA;
+    const corte = window.Utils.dataLocalISO(new Date(Date.now() - janelaCfg.dias * 86400000));
     const janela = (todasAtividades || []).filter((a) => (a.data || '') >= corte);
     const d = (plano && plano.ok)
-      ? window.WeightStats.adherenceDisplay(plano.payload, janela, 4)
+      ? window.WeightStats.adherenceDisplay(plano.payload, janela, janelaCfg.semanas)
       : { ok: false };
 
     if (!d.ok) {
@@ -310,7 +313,9 @@
         if (subEl) subEl.textContent = subtitulo;
 
         const limiarTss = calibracao ? calibracao.tssRecuperacaoIgnorada : undefined;
-        const hist = window.SuggestionHistory.analyze({ activities, health: healthArr, fcMax, days: 90, limiarTss });
+        // MESMA janela do anel de aderência ao plano (JANELA_ADERENCIA).
+        const janelaCfg = window.WeightStats.JANELA_ADERENCIA;
+        const hist = window.SuggestionHistory.analyze({ activities, health: healthArr, fcMax, days: janelaCfg.dias, limiarTss });
         const ring  = document.getElementById('mdesemp-adherence-ring');
         const texto = document.getElementById('mdesemp-adherence-text');
         const vazio = document.getElementById('mdesemp-adherence-empty');
@@ -328,7 +333,9 @@
             const strong = document.createElement('strong');
             strong.style.color = 'var(--text)';
             strong.textContent = `${hist.seguiu} de ${hist.total}`;
-            texto.append(strong, ` ocasiões nos últimos ${hist.janelaDias} dias.`);
+            // Em SEMANAS, mesma unidade do card vizinho — ver o gêmeo em
+            // js/proximo-treino.js.
+            texto.append(strong, ` ocasiões nas últimas ${janelaCfg.semanas} semanas.`);
           }
           if (vazio) vazio.hidden = true;
         } else {

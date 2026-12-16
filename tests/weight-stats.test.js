@@ -202,8 +202,9 @@ test('⚠️ acima de 100%: o ANEL grampeia e o NÚMERO continua verdadeiro', ()
 });
 
 test('adherenceDisplay: a JANELA entra na frase, não no rótulo de cada tela', () => {
-  // Os dois anéis vizinhos têm janelas diferentes (90 dias × 4 semanas).
-  // Dizendo a janela só no rótulo, as duas superfícies divergiriam.
+  // Os dois anéis vizinhos hoje leem a MESMA janela (JANELA_ADERENCIA), mas a
+  // frase continua declarando o período: o rótulo é markup duplicado entre
+  // desktop e mobile, e dito só lá as duas telas divergiriam.
   const d = WeightStats.adherenceDisplay(PLANO, [{ tempoMovS: 3600 }], 4);
   assert.match(d.texto, /^4 semanas: /);
   const d2 = WeightStats.adherenceDisplay(PLANO, [{ tempoMovS: 3600 }], 2);
@@ -225,4 +226,43 @@ test('adherenceDisplay: zero realizado é 0%, e NÃO ok:false', () => {
   assert.equal(d.ok, true);
   assert.equal(d.pct, 0);
   assert.equal(d.sessoes, 0);
+});
+
+// ── JANELA_ADERENCIA ────────────────────────────────────────────────
+// As duas aderências da seção Desempenho (descanso e plano) ficam lado a lado
+// e liam janelas diferentes: 90 dias uma, 28 a outra. Estes testes prendem o
+// que a correção comprou — um ponto único, de onde as duas leem.
+
+test('JANELA_ADERENCIA: dias e semanas não podem divergir', () => {
+  const j = WeightStats.JANELA_ADERENCIA;
+  assert.ok(j, 'a constante é exportada — as superfícies dependem dela');
+  assert.equal(j.dias, j.semanas * 7,
+    'dias é derivado de semanas; se alguém cravar os dois à mão, volta a divergir');
+  assert.ok(Number.isInteger(j.semanas) && j.semanas > 0, 'semanas inteiro e positivo');
+});
+
+test('JANELA_ADERENCIA: descreve o mesmo período para os dois consumidores', () => {
+  // O anel de descanso recebe DIAS (SuggestionHistory.analyze) e o do plano
+  // recebe SEMANAS (adherenceDisplay). O teste é que os dois números, nas
+  // unidades de cada um, sejam o mesmo pedaço de calendário.
+  const j = WeightStats.JANELA_ADERENCIA;
+  const diasDoPlano = j.semanas * 7;
+  assert.equal(diasDoPlano, j.dias,
+    'a janela do plano, convertida em dias, tem de bater com a do descanso');
+
+  // E o denominador do plano acompanha a constante, em vez de um 4 cravado.
+  const d = WeightStats.adherenceDisplay(PLANO, [], j.semanas);
+  assert.equal(d.planejado, WeightStats.plannedWeeklyMin(PLANO) * j.semanas);
+  assert.match(d.texto, new RegExp(`^${j.semanas} semanas: `));
+});
+
+test('JANELA_ADERENCIA: subir a janela exige cobertura de planos (lembrete)', () => {
+  // Tripwire deliberado. Subir para 13 semanas (90 dias) só é honesto quando
+  // os planos armazenados cobrirem a janela inteira — fora da cobertura,
+  // adherenceDisplay conta `porSemana × weeks` para semanas que não tiveram
+  // plano nenhum e a aderência despenca por artefato de cálculo.
+  // Se este assert cair, é porque alguém mudou a janela: confirme
+  // MIN(gerado_em) de weekly_training_plans antes de só atualizar o número.
+  assert.equal(WeightStats.JANELA_ADERENCIA.semanas, 4,
+    'janela mudou — confira a cobertura dos planos armazenados antes de aceitar');
 });
