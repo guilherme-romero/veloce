@@ -29,6 +29,15 @@ const CALL_TIMEOUT_MS   = 20_000;
 // uma alavanca de operação sem deploy, caso um provedor fique lento.
 const CASCATA_BUDGET_MS = Number(process.env.AI_CASCATA_BUDGET_MS) || 75_000;
 const MODEL_LIST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// #290 — cache NEGATIVO da listagem. Sem ele, listagem que falha é refeita a
+// cada chamada e paga o timeout inteiro de novo, queimando o orçamento da
+// cascata antes de qualquer tentativa de geração.
+//
+// ⚠️ Curto de propósito, 60s. É a mesma classe de risco do cache de
+// calibração da #289: cache de escopo de módulo que não se invalida envenena
+// o que vem depois — aqui, uma falha transitória que travasse o provedor por
+// 7 dias seria pior que o problema. 60s some sozinho.
+const MODEL_LIST_ERRO_TTL_MS = 60_000;
 // Orçamento de tokens de SAÍDA, um dono só para os dois provedores. Generoso
 // porque o Treino IA pede um JSON de 7 dias — bem maior que a resposta curta
 // da Análise de Performance. Nasceu embutido no Gemini e foi extraído na #159,
@@ -43,6 +52,20 @@ const MAX_TOKENS_SAIDA  = 8192;
 // orpheus-v1-english" (text-to-speech) como candidatos Groq. Excluir sempre,
 // pros dois provedores, antes de aplicar qualquer padrão de preferência.
 const EXCLUDE_NAO_TEXTO = /tts|image|vision|whisper|transcribe|audio|embed|moderation|guard|safety|safeguard|clip|lyria|robotics|computer-use|antigravity|deep-research|orpheus/i;
+
+// #290 — modelo que o PRÓPRIO provedor marca como aposentado nunca entra na
+// fila. Até aqui ele entrava: o último laço de candidatosParaProvider
+// acrescentava todos os restantes, e como o último padrão preferido já aceita
+// tudo que não é preview/exp/deprecated, esse rabo era exatamente o conjunto
+// `preview + exp + deprecated`.
+//
+// `preview` e `exp` FICAM, de propósito: são a rede que a #163 criou, e foi
+// ela que salvou o Gemini no dia em que as cinco primeiras posições estavam
+// mortas. O que sai é só o que aquela mesma medição mostrou ser morte
+// garantida — dois 404 "no longer available". Um candidato que não tem como
+// responder gasta orçamento sem chance de sucesso, e o orçamento é o que
+// limita a cascata desde a #163.
+const EXCLUDE_APOSENTADO = /deprecated/i;
 
 // Ordem = prioridade; primeiro padrão que bater em algum modelo (já filtrado
 // por EXCLUDE_NAO_TEXTO) vence. Mesmo array serve pros dois provedores —
@@ -64,9 +87,50 @@ const PADROES_PREFERIDOS = [
 let _modelListCache = { gemini: null, groq: null }; // { modelos: string[], ts } | null
 let _ultimoSucesso = null; // { provider: 'gemini'|'groq', model: string } | null
 
-async function listarModelosGemini(apiKey) {
+// Teto de UMA chamada: nunca mais que CALL_TIMEOUT_MS, nunca mais que o que
+// resta do orçamento da cascata, nunca zero (AbortSignal.timeout(0) aborta na
+// hora). Era aplicado à mão só em chamarGemini/chamarGroq; as listagens usavam
+// CALL_TIMEOUT_MS fixo e por isso podiam gastar 40s dos 75s sem nenhuma
+// tentativa de geração (#290).
+function prazoDaChamada(orcamentoMs) {
+  return Math.max(1, Math.min(CALL_TIMEOUT_MS, orcamentoMs));
+}
+
+/**
+ * #290 — contabilidade de tokens. Os dois provedores mandam o consumo em cada
+ * resposta (`usageMetadata` no Gemini, `usage` no Groq) e até aqui ele era
+ * jogado fora: não havia como saber quanto a feature consome, nem perceber um
+ * prompt que cresceu — e o do Treino IA cresceu com a #288.
+ *
+ * Normaliza os dois formatos num só. Devolve `null` quando o provedor não
+ * manda nada: campo ausente não pode virar zero, senão um provedor silencioso
+ * passaria por "de graça" numa soma.
+ */
+function normalizarUso(entrada, saida, total) {
+  const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
+  const e = num(entrada);
+  const s = num(saida);
+  let t = num(total);
+  if (t === null && e !== null && s !== null) t = e + s;
+  if (e === null && s === null && t === null) return null;
+  return { entrada: e, saida: s, total: t };
+}
+
+// Soma acumuladora para os candidatos DESCARTADOS: eles responderam, logo
+// custaram tokens, mesmo o corpo tendo sido rejeitado pelo validador.
+function somarUso(acc, uso) {
+  if (!uso) return acc;
+  if (!acc) return { entrada: uso.entrada || 0, saida: uso.saida || 0, total: uso.total || 0 };
+  return {
+    entrada: acc.entrada + (uso.entrada || 0),
+    saida: acc.saida + (uso.saida || 0),
+    total: acc.total + (uso.total || 0),
+  };
+}
+
+async function listarModelosGemini(apiKey, orcamentoMs = CALL_TIMEOUT_MS) {
   const resp = await fetch(`${GEMINI_MODELS_URL}?key=${apiKey}`, {
-    signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+    signal: AbortSignal.timeout(prazoDaChamada(orcamentoMs)),
   });
   if (!resp.ok) {
     const err = new Error(`Gemini ListModels respondeu ${resp.status}`);
@@ -81,10 +145,10 @@ async function listarModelosGemini(apiKey) {
     .filter((m) => !EXCLUDE_NAO_TEXTO.test(m));
 }
 
-async function listarModelosGroq(apiKey) {
+async function listarModelosGroq(apiKey, orcamentoMs = CALL_TIMEOUT_MS) {
   const resp = await fetch(GROQ_MODELS_URL, {
     headers: { Authorization: `Bearer ${apiKey}` },
-    signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+    signal: AbortSignal.timeout(prazoDaChamada(orcamentoMs)),
   });
   if (!resp.ok) {
     const err = new Error(`Groq ListModels respondeu ${resp.status}`);
@@ -98,12 +162,48 @@ async function listarModelosGroq(apiKey) {
     .filter((m) => !EXCLUDE_NAO_TEXTO.test(m));
 }
 
-async function obterModelosComCache(provider, fetcher, apiKey) {
+/**
+ * Lista de modelos do provedor, com cache positivo (7 dias) e negativo (60s).
+ *
+ * #290 — três comportamentos que valem explicitar:
+ *
+ * 1. `orcamentoMs` é repassado ao fetcher. Antes a listagem usava os 20s
+ *    fixos de CALL_TIMEOUT_MS mesmo quando o orçamento da cascata já estava
+ *    quase no fim.
+ * 2. Falha SEM lista anterior vira cache negativo curto: a próxima chamada
+ *    dentro de 60s desiste na hora e sobra orçamento para o outro provedor.
+ * 3. Falha COM lista anterior (mesmo vencida) devolve a lista velha em vez de
+ *    derrubar o provedor. A cascata já convive com modelo morto — é o que ela
+ *    faz o dia inteiro, e um 404 custa ~0,3s. Perder a lista inteira custa o
+ *    provedor. `ultimaFalha` evita que essa resiliência vire o problema do
+ *    item 2: enquanto ela estiver fresca, nem se tenta a listagem de novo.
+ */
+async function obterModelosComCache(provider, fetcher, apiKey, orcamentoMs = CALL_TIMEOUT_MS) {
   const cache = _modelListCache[provider];
-  if (cache && (Date.now() - cache.ts) < MODEL_LIST_TTL_MS) return cache.modelos;
-  const modelos = await fetcher(apiKey);
-  _modelListCache[provider] = { modelos, ts: Date.now() };
-  return modelos;
+  const agora = Date.now();
+
+  if (cache && cache.modelos && (agora - cache.ts) < MODEL_LIST_TTL_MS) return cache.modelos;
+  if (cache && cache.ultimaFalha && (agora - cache.ultimaFalha) < MODEL_LIST_ERRO_TTL_MS) {
+    if (cache.modelos) return cache.modelos;
+    const err = new Error(cache.erro);
+    err.listagemEmCache = true;
+    throw err;
+  }
+
+  try {
+    const modelos = await fetcher(apiKey, orcamentoMs);
+    _modelListCache[provider] = { modelos, ts: Date.now(), ultimaFalha: null, erro: null };
+    return modelos;
+  } catch (err) {
+    _modelListCache[provider] = {
+      modelos: (cache && cache.modelos) || null,
+      ts: (cache && cache.ts) || 0,
+      ultimaFalha: Date.now(),
+      erro: err.message,
+    };
+    if (cache && cache.modelos) return cache.modelos;
+    throw err;
+  }
 }
 
 /**
@@ -125,18 +225,22 @@ async function obterModelosComCache(provider, fetcher, apiKey) {
  * "3.8" vs "3.10" não ordena como string).
  */
 function candidatosParaProvider(provider, modelosAoVivo) {
+  // #290 — o corte de aposentados é aplicado na ENTRADA, não só no rabo: um
+  // modelo que virou `deprecated` desde a última geração também não deve ser
+  // tentado primeiro por ser o `_ultimoSucesso`.
+  const elegiveis = modelosAoVivo.filter((m) => !EXCLUDE_APOSENTADO.test(m));
   const candidatos = [];
-  if (_ultimoSucesso && _ultimoSucesso.provider === provider && modelosAoVivo.includes(_ultimoSucesso.model)) {
+  if (_ultimoSucesso && _ultimoSucesso.provider === provider && elegiveis.includes(_ultimoSucesso.model)) {
     candidatos.push(_ultimoSucesso.model);
   }
   for (const padrao of PADROES_PREFERIDOS) {
-    for (const m of modelosAoVivo) {
+    for (const m of elegiveis) {
       if (padrao(m) && !candidatos.includes(m)) candidatos.push(m);
     }
   }
-  // O último padrão aceita qualquer nome sem "preview/exp/deprecated", então
-  // sobra pouco; o resto entra no fim para não deixar modelo elegível de fora.
-  for (const m of modelosAoVivo) if (!candidatos.includes(m)) candidatos.push(m);
+  // O último padrão aceita qualquer nome sem "preview/exp/deprecated", então o
+  // que sobra aqui é preview e exp — último recurso, nunca primeira escolha.
+  for (const m of elegiveis) if (!candidatos.includes(m)) candidatos.push(m);
   return candidatos;
 }
 
@@ -175,7 +279,11 @@ async function chamarGemini(apiKey, model, prompt, orcamentoMs = CALL_TIMEOUT_MS
     const finishReason = json?.candidates?.[0]?.finishReason;
     throw new Error('Gemini não devolveu texto' + (finishReason ? ` (finishReason: ${finishReason})` : ''));
   }
-  return texto.trim();
+  const u = json?.usageMetadata;
+  return {
+    texto: texto.trim(),
+    uso: normalizarUso(u?.promptTokenCount, u?.candidatesTokenCount, u?.totalTokenCount),
+  };
 }
 
 async function chamarGroq(apiKey, model, prompt, orcamentoMs = CALL_TIMEOUT_MS, pedirJson = false) {
@@ -228,7 +336,11 @@ async function chamarGroq(apiKey, model, prompt, orcamentoMs = CALL_TIMEOUT_MS, 
   if (!texto) {
     throw new Error('Groq não devolveu texto' + (escolha?.finish_reason ? ` (finish_reason: ${escolha.finish_reason})` : ''));
   }
-  return texto.trim();
+  const u = json?.usage;
+  return {
+    texto: texto.trim(),
+    uso: normalizarUso(u?.prompt_tokens, u?.completion_tokens, u?.total_tokens),
+  };
 }
 
 /**
@@ -263,7 +375,12 @@ async function chamarGroq(apiKey, model, prompt, orcamentoMs = CALL_TIMEOUT_MS, 
  * @param {(texto: string) => unknown} [validar] lança para rejeitar o candidato
  * @param {{ json?: boolean }} [opcoes]
  * @return {{ texto: string, provider: 'gemini'|'groq', model: string,
- *   tentativasFalhas: Array }}
+ *   tentativasFalhas: Array, uso: ?{entrada:?number,saida:?number,total:?number},
+ *   usoDescartado: ?object, posicaoNaFila: number, filaTamanho: number }}
+ *   `uso` é o consumo de tokens do candidato que VENCEU; `usoDescartado`, a
+ *   soma dos que responderam e foram rejeitados pelo validador (custaram
+ *   igual). Ambos `null` quando o provedor não manda contabilidade — ausência
+ *   não pode virar zero, senão some numa soma (#290).
  * @throws {Error} com .cascata = [{ provider, model?, motivo, ... }] quando
  *   todos os provedores falharem (inclusive por falta de chave ou por nenhuma
  *   resposta ter passado em `validar`).
@@ -275,6 +392,7 @@ async function gerarAnalise(prompt, validar, opcoes = {}) {
     { nome: 'groq', apiKey: config.GROQ_API_KEY, listar: listarModelosGroq, chamar: chamarGroq },
   ];
   const erros = [];
+  let usoDescartado = null;
   // #163 — prazo da cascata inteira. É o que permite a fila de candidatos ser
   // completa em vez de cortada em 2: falha barata não gasta o que um timeout
   // gastaria, e o pior caso continua limitado.
@@ -287,31 +405,42 @@ async function gerarAnalise(prompt, validar, opcoes = {}) {
     }
     let modelos;
     try {
-      modelos = await obterModelosComCache(p.nome, p.listar, p.apiKey);
+      // #290 — a listagem passa a caber no orçamento como qualquer outra
+      // chamada. Antes ela usava os 20s fixos, e duas listagens lentas
+      // queimavam 40s dos 75s sem nenhuma tentativa de geração.
+      modelos = await obterModelosComCache(p.nome, p.listar, p.apiKey, restante());
     } catch (err) {
-      erros.push({ provider: p.nome, motivo: 'listagem_falhou', detalhe: err.message });
+      erros.push({
+        provider: p.nome, motivo: 'listagem_falhou', detalhe: err.message,
+        emCache: !!err.listagemEmCache,
+      });
       continue;
     }
     if (!modelos.length) {
       erros.push({ provider: p.nome, motivo: 'lista_vazia' });
       continue;
     }
-    for (const model of candidatosParaProvider(p.nome, modelos)) {
+    const fila = candidatosParaProvider(p.nome, modelos);
+    for (let i = 0; i < fila.length; i++) {
+      const model = fila[i];
       if (restante() <= 0) {
         erros.push({ provider: p.nome, motivo: 'orcamento_esgotado' });
         break;   // passa ao próximo PROVEDOR: a chave dele pode estar sadia
       }
       try {
-        const texto = await p.chamar(p.apiKey, model, prompt, restante(), pedirJson);
+        const { texto, uso } = await p.chamar(p.apiKey, model, prompt, restante(), pedirJson);
         if (validar) {
           try {
             validar(texto);
           } catch (errVal) {
             // Falha de FORMATO, não de transporte: o modelo respondeu, mas o
-            // corpo não serve. Conta como falha deste candidato e segue.
+            // corpo não serve. Conta como falha deste candidato e segue — e os
+            // tokens dele contam, porque foram gastos de verdade.
+            usoDescartado = somarUso(usoDescartado, uso);
             erros.push({
               provider: p.nome, model, motivo: 'resposta_invalida',
               detalhe: errVal.message, bruto: String(texto).slice(0, 500),
+              tokens: uso ? uso.total : null,
             });
             continue;
           }
@@ -324,7 +453,13 @@ async function gerarAnalise(prompt, validar, opcoes = {}) {
         // apareciam em err.cascata quando TODOS falhavam, e num caminho de
         // sucesso eram descartadas em silêncio: foi por isso que o Gemini
         // ficou 100% indisponível por dias sem ninguém notar. Quem chama loga.
-        return { texto, provider: p.nome, model, tentativasFalhas: erros };
+        // #290 — `posicaoNaFila` é 1 quando o primeiro candidato acertou. É o
+        // número que responde empiricamente se os padrões preferidos estão
+        // funcionando e se o rabo da fila (preview/exp) chega a ser usado.
+        return {
+          texto, provider: p.nome, model, tentativasFalhas: erros,
+          uso, usoDescartado, posicaoNaFila: i + 1, filaTamanho: fila.length,
+        };
       } catch (err) {
         erros.push({ provider: p.nome, model, motivo: 'chamada_falhou', status: err.upstreamStatus, detalhe: err.message });
       }
@@ -332,6 +467,10 @@ async function gerarAnalise(prompt, validar, opcoes = {}) {
   }
   const err = new Error('Todos os provedores de IA falharam');
   err.cascata = erros;
+  // Fracasso também custa: quando a cascata inteira falha por resposta
+  // inválida, estes são os tokens pagos sem nada no fim. É o caso que mais
+  // interessa medir.
+  err.usoDescartado = usoDescartado;
   throw err;
 }
 

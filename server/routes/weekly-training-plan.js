@@ -167,6 +167,11 @@ async function routes(fastify) {
       req.log.warn({ tentativasFalhas: row.tentativasFalhas },
         'weekly-training-plan: a cascata de IA só acertou DEPOIS de falhas — verificar provedor');
     }
+    // #290 — par do log do scheduler: o caminho manual também precisa deixar
+    // rastro do consumo, senão metade das gerações fica fora da contabilidade.
+    if (row.custoIA) {
+      req.log.info({ custoIA: row.custoIA }, 'weekly-training-plan: custo da geração');
+    }
 
     return { ok: true, payload: JSON.parse(row.payload), geradoEm: row.gerado_em };
   });

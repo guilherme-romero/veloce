@@ -439,9 +439,11 @@ async function runAnalisePerformance(db, log) {
   try {
     const row = await gerarEArmazenarAnalise(db, { referenciaId: resultado.referenciaId, deltas: resultado.deltas, grupoResumo });
     const payload = JSON.parse(row.payload);
-    log.info({ provider: payload.provider, model: payload.model }, '[scheduler] análise de performance gerada');
+    log.info({ provider: payload.provider, model: payload.model, custoIA: row.custoIA },
+      '[scheduler] análise de performance gerada');
   } catch (e) {
-    log.warn({ err: e.message, cascata: e.cascata }, '[scheduler] análise de performance: todos os provedores de IA falharam — tenta de novo amanhã');
+    log.warn({ err: e.message, cascata: e.cascata, usoDescartado: e.usoDescartado },
+      '[scheduler] análise de performance: todos os provedores de IA falharam — tenta de novo amanhã');
   }
 }
 
@@ -516,7 +518,12 @@ async function runTreinoIa(db, log) {
     const insumos = treinoIa.montarInsumos(db);
     const row = await treinoIa.gerarEArmazenarPlano(db, { perfil, insumos });
     const payload = JSON.parse(row.payload);
-    log.info({ provider: payload.provider, model: payload.model },
+    // #290 — o custo entra no MESMO log de sucesso, e não num warn: consumo
+    // normal não é anomalia, é a série que falta para a #254 (quantos tokens
+    // por dia, por provedor, por modelo) e para perceber um prompt que
+    // cresceu. `posicaoNaFila` diz se os padrões preferidos estão acertando
+    // de primeira ou se a cascata está vivendo do rabo da fila.
+    log.info({ provider: payload.provider, model: payload.model, custoIA: row.custoIA },
       '[scheduler] plano semanal de Treino IA gerado');
     // #163 — sucesso que precisou atravessar falhas é sinal de provedor
     // doente, e antes dessa linha isso não aparecia em lugar nenhum: o Gemini
