@@ -834,8 +834,8 @@ async function gerarEArmazenarPlano(db, { perfil, insumos }) {
     // continuam como cinto-e-suspensório — deixam é de ser a única garantia,
     // que é o que tornou a #159 possível.
     const validar = (t) => parseRespostaIA(t, perfil);
-    const { texto, provider, model, tentativasFalhas } = await gerarAnalise(
-      montarPrompt({ perfil, insumos }), validar, { json: true });
+    const { texto, provider, model, tentativasFalhas, uso, usoDescartado, posicaoNaFila, filaTamanho } =
+      await gerarAnalise(montarPrompt({ perfil, insumos }), validar, { json: true });
     const { objetivo, dias: diasSemData } = parseRespostaIA(texto, perfil);
     const dias = atribuirDatas(diasSemData);
     const payload = JSON.stringify({ objetivo, dias, perfil, insumos, provider, model });
@@ -853,6 +853,11 @@ async function gerarEArmazenarPlano(db, { perfil, insumos }) {
     // tem logger, o service não). Sem isto, um provedor morto fica invisível
     // enquanto o fallback segura a feature.
     if (row && tentativasFalhas && tentativasFalhas.length) row.tentativasFalhas = tentativasFalhas;
+    // #290 — mesma carona das tentativas falhas, e pelo mesmo motivo: não vai
+    // para o banco, é só para o chamador logar. Sem isto não há como saber
+    // quanto a feature consome, nem perceber um prompt que cresceu — e este
+    // prompt cresceu com a #288.
+    if (row) row.custoIA = { uso, usoDescartado, posicaoNaFila, filaTamanho };
     return row;
   })();
 

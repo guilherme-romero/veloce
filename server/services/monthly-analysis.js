@@ -71,7 +71,8 @@ async function gerarEArmazenarMensal(db, { mes, dados }) {
   if (emVoo) return emVoo;
 
   emVoo = (async () => {
-    const { texto, provider, model } = await gerarAnalise(montarPromptMensal({ mes, dados }));
+    const { texto, provider, model, uso, usoDescartado, posicaoNaFila, filaTamanho } =
+      await gerarAnalise(montarPromptMensal({ mes, dados }));
 
     let observacao = texto;
     let foco = null;
@@ -90,7 +91,13 @@ async function gerarEArmazenarMensal(db, { mes, dados }) {
       .run(String(mes), payload);
 
     const row = lerCacheMensal(db, mes);
-    return { ...JSON.parse(row.payload), geradoEm: row.gerado_em };
+    // #290 — custoIA fica FORA do payload persistido de propósito: o payload
+    // é lido pelo relatório e já tem forma; isto é telemetria de uma geração,
+    // não conteúdo da análise.
+    return {
+      ...JSON.parse(row.payload), geradoEm: row.gerado_em,
+      custoIA: { uso, usoDescartado, posicaoNaFila, filaTamanho },
+    };
   })();
 
   try {

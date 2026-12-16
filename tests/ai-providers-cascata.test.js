@@ -348,3 +348,202 @@ test('#163: o orçamento de tempo limita a fila — não é ilimitada', async ()
     return true;
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════
+// #290 — fila sem aposentados, listagem dentro do orçamento, tokens medidos
+// ═══════════════════════════════════════════════════════════════════════
+
+test('#290 fila: modelo `deprecated` NUNCA entra, nem no fim', async () => {
+  chamadas = [];
+  const { gerarAnalise } = moduloLimpo();
+  handler = (u) => {
+    // Único "elegível" pelos padrões é o deprecated; o preview fica de rabo.
+    if (u.startsWith(GEMINI_MODELS + '?')) return listaGemini('gemini-1.0-deprecated', 'gemini-2.5-preview');
+    const model = modeloDaUrlGemini(u);
+    if (model) return respGemini('resposta de ' + model);
+    throw new Error('url inesperada: ' + u);
+  };
+
+  const r = await gerarAnalise('prompt');
+  assert.equal(r.model, 'gemini-2.5-preview',
+    'o preview é último recurso e DEVE ser tentado; o deprecated não pode nem entrar na fila');
+
+  const tentados = chamadas.map((c) => modeloDaUrlGemini(c.url)).filter(Boolean);
+  assert.ok(!tentados.includes('gemini-1.0-deprecated'),
+    'um modelo que o provedor marca como aposentado gasta orçamento sem chance de sucesso');
+});
+
+test('#290 fila: o rabo é ÚLTIMO recurso — modelo estável vem antes do preview', async () => {
+  chamadas = [];
+  const { gerarAnalise } = moduloLimpo();
+  handler = (u) => {
+    if (u.startsWith(GEMINI_MODELS + '?')) return listaGemini('gemini-2.5-preview', 'gemini-2.5-flash');
+    const model = modeloDaUrlGemini(u);
+    if (model) return respGemini('resposta de ' + model);
+    throw new Error('url inesperada: ' + u);
+  };
+
+  const r = await gerarAnalise('prompt');
+  assert.equal(r.model, 'gemini-2.5-flash', 'o preview só entra depois do que não é preview');
+  assert.equal(r.posicaoNaFila, 1);
+});
+
+test('#290 listagem: cache NEGATIVO evita refazer a listagem que falhou', async () => {
+  chamadas = [];
+  const ai = moduloLimpo();
+  let listagensGemini = 0;
+  handler = (u) => {
+    if (u.startsWith(GEMINI_MODELS + '?')) { listagensGemini++; return resp({ error: 'kaput' }, 500); }
+    if (u === GROQ_MODELS) return listaGroq('openai/gpt-oss-120b');
+    if (u === GROQ_CHAT) return respGroq('ok');
+    throw new Error('url inesperada: ' + u);
+  };
+
+  const r1 = await ai.gerarAnalise('prompt');
+  const r2 = await ai.gerarAnalise('prompt');
+  assert.equal(r1.provider, 'groq');
+  assert.equal(r2.provider, 'groq');
+  assert.equal(listagensGemini, 1,
+    'a 2ª chamada não pode pagar de novo o timeout de uma listagem que acabou de falhar');
+
+  const falha = r2.tentativasFalhas.find((e) => e.motivo === 'listagem_falhou');
+  assert.ok(falha, 'a falha continua VISÍVEL no relato, mesmo servida do cache');
+  assert.equal(falha.emCache, true, 'e marcada como vinda do cache, para não parecer falha nova');
+});
+
+test('#290 listagem: lista VELHA vale mais que nenhuma quando a listagem falha', async () => {
+  chamadas = [];
+  const ai = moduloLimpo();
+  let modo = 'ok';
+  handler = (u) => {
+    if (u.startsWith(GEMINI_MODELS + '?')) {
+      if (modo === 'falha') return resp({ error: 'kaput' }, 500);
+      return listaGemini('gemini-flash-latest');
+    }
+    if (modo === 'falha' && modeloDaUrlGemini(u)) return respGemini('segunda');
+    if (modeloDaUrlGemini(u)) return respGemini('primeira');
+    throw new Error('url inesperada: ' + u);
+  };
+
+  const r1 = await ai.gerarAnalise('prompt');
+  assert.equal(r1.provider, 'gemini');
+
+  // A lista positiva está em cache (TTL de 7 dias), então a 2ª chamada nem
+  // tenta listar. O que este caso prende é o PRINCÍPIO: o provedor não cai
+  // por causa da listagem quando já se sabe quais modelos ele tem.
+  modo = 'falha';
+  const r2 = await ai.gerarAnalise('prompt');
+  assert.equal(r2.provider, 'gemini', 'o provedor não pode cair por causa da listagem');
+  assert.equal(r2.model, 'gemini-flash-latest');
+});
+
+test('#290 tokens: `uso` normaliza os dois formatos de provedor', async () => {
+  chamadas = [];
+  const { gerarAnalise } = moduloLimpo();
+  handler = (u) => {
+    if (u.startsWith(GEMINI_MODELS + '?')) return listaGemini('gemini-flash-latest');
+    if (modeloDaUrlGemini(u)) {
+      return resp({
+        candidates: [{ content: { parts: [{ text: 'ok' }] } }],
+        usageMetadata: { promptTokenCount: 1200, candidatesTokenCount: 800, totalTokenCount: 2000 },
+      });
+    }
+    throw new Error('url inesperada: ' + u);
+  };
+
+  const r = await gerarAnalise('prompt');
+  assert.deepEqual(r.uso, { entrada: 1200, saida: 800, total: 2000 });
+  assert.equal(r.posicaoNaFila, 1);
+  assert.equal(r.filaTamanho, 1);
+});
+
+test('#290 tokens: formato do Groq cai no MESMO shape', async () => {
+  chamadas = [];
+  const { gerarAnalise } = moduloLimpo();
+  handler = (u) => {
+    if (u.startsWith(GEMINI_MODELS + '?')) return listaGemini();
+    if (u === GROQ_MODELS) return listaGroq('openai/gpt-oss-120b');
+    if (u === GROQ_CHAT) {
+      return resp({
+        choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 300, completion_tokens: 120, total_tokens: 420 },
+      });
+    }
+    throw new Error('url inesperada: ' + u);
+  };
+
+  const r = await gerarAnalise('prompt');
+  assert.deepEqual(r.uso, { entrada: 300, saida: 120, total: 420 },
+    'os dois provedores precisam sair no mesmo shape, senão não dá para somar');
+});
+
+test('#290 tokens: provedor SEM contabilidade devolve null, não zero', async () => {
+  chamadas = [];
+  const { gerarAnalise } = moduloLimpo();
+  handler = (u) => {
+    if (u.startsWith(GEMINI_MODELS + '?')) return listaGemini('gemini-flash-latest');
+    if (modeloDaUrlGemini(u)) return respGemini('ok');   // sem usageMetadata
+    throw new Error('url inesperada: ' + u);
+  };
+
+  const r = await gerarAnalise('prompt');
+  assert.equal(r.uso, null,
+    'ausência não pode virar zero: numa soma, um provedor silencioso passaria por "de graça"');
+});
+
+test('#290 tokens: candidato DESCARTADO pelo validador soma em usoDescartado', async () => {
+  chamadas = [];
+  const { gerarAnalise } = moduloLimpo();
+  handler = (u) => {
+    if (u.startsWith(GEMINI_MODELS + '?')) return listaGemini('gemini-flash-latest', 'gemini-2.5-flash');
+    const model = modeloDaUrlGemini(u);
+    if (model === 'gemini-flash-latest') {
+      return resp({
+        candidates: [{ content: { parts: [{ text: LIXO }] } }],
+        usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 500, totalTokenCount: 1500 },
+      });
+    }
+    if (model === 'gemini-2.5-flash') {
+      return resp({
+        candidates: [{ content: { parts: [{ text: PLANO_OK }] } }],
+        usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 200, totalTokenCount: 1200 },
+      });
+    }
+    throw new Error('url inesperada: ' + u);
+  };
+
+  const r = await gerarAnalise('prompt', validarPlano);
+  assert.equal(r.model, 'gemini-2.5-flash');
+  assert.deepEqual(r.uso, { entrada: 1000, saida: 200, total: 1200 }, 'uso é só do VENCEDOR');
+  assert.deepEqual(r.usoDescartado, { entrada: 1000, saida: 500, total: 1500 },
+    'o candidato rejeitado custou tokens de verdade e precisa aparecer separado');
+  assert.equal(r.posicaoNaFila, 2, 'venceu o 2º da fila');
+
+  const invalido = r.tentativasFalhas.find((e) => e.motivo === 'resposta_invalida');
+  assert.equal(invalido.tokens, 1500, 'e por candidato, para saber QUAL queimou mais');
+});
+
+test('#290 tokens: cascata que falha inteira ainda relata o que custou', async () => {
+  chamadas = [];
+  const { gerarAnalise } = moduloLimpo();
+  handler = (u) => {
+    if (u.startsWith(GEMINI_MODELS + '?')) return listaGemini('gemini-flash-latest');
+    if (u === GROQ_MODELS) return listaGroq();
+    if (modeloDaUrlGemini(u)) {
+      return resp({
+        candidates: [{ content: { parts: [{ text: LIXO }] } }],
+        usageMetadata: { promptTokenCount: 700, candidatesTokenCount: 300, totalTokenCount: 1000 },
+      });
+    }
+    throw new Error('url inesperada: ' + u);
+  };
+
+  await assert.rejects(
+    () => gerarAnalise('prompt', validarPlano),
+    (err) => {
+      assert.deepEqual(err.usoDescartado, { entrada: 700, saida: 300, total: 1000 },
+        'fracasso também custa, e é o caso que mais interessa medir');
+      return true;
+    },
+  );
+});

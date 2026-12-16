@@ -148,7 +148,7 @@ async function gerarEArmazenarAnalise(db, { referenciaId, deltas, grupoResumo })
 
   emVoo = (async () => {
     const resultado = await gerarAnalise(montarPrompt({ deltas, grupoResumo }));
-    const { texto, provider, model } = resultado;
+    const { texto, provider, model, uso, usoDescartado, posicaoNaFila, filaTamanho } = resultado;
 
     let observacao = texto;
     let foco = null;
@@ -169,7 +169,12 @@ async function gerarEArmazenarAnalise(db, { referenciaId, deltas, grupoResumo })
                   gerado_em = excluded.gerado_em`)
       .run(String(referenciaId), payload);
 
-    return lerCache(db);
+    const row = lerCache(db);
+    // #290 — mesma carona do Treino IA: fora do banco, só para quem chama
+    // logar. Esta análise usa prompt menor, mas roda todo dia às 6h e sem ela
+    // a contabilidade cobriria só uma das três features que gastam IA.
+    if (row) row.custoIA = { uso, usoDescartado, posicaoNaFila, filaTamanho };
+    return row;
   })();
 
   try {
