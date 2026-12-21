@@ -438,16 +438,18 @@ main {
    do modelo ficam como estão (vermelho por fora, dourado no núcleo), então
    no estágio final o selo é exatamente a chama do modelo.
 
-   O tamanho subiu 50% na #310 — a 30px o degrau de 2 para 4 ocupava área
-   pequena demais e lia como "a chama clareou", não como estágio novo.
+   O tamanho subiu 50% duas vezes: na #310 (30px → 45px), porque a 30px o
+   degrau de 2 para 4 ocupava área pequena demais, e na #316 (45px → 68px).
+   Medidas derivadas desta: as três larguras, os recuos que centram as
+   camadas, os halos e os dois tipos. Mexer numa só desalinha o conjunto.
 
    `margin-left: auto` posiciona à direita na LINHA do cabeçalho; `align-self:
    flex-end` faz o mesmo na COLUNA da ordenação alternativa (#302). Os dois
    juntos dispensam seletor condicional por aba. */
 .hist-streak {
-  display: flex; align-items: center; gap: 13px;
+  display: flex; align-items: center; gap: 20px;
   margin-left: auto; align-self: flex-end;
-  padding: 9px 18px 9px 12px;
+  padding: 14px 27px 14px 18px;
   background: var(--surface2); border: 1px solid var(--border);
   border-radius: 999px;
 }
@@ -456,7 +458,7 @@ main {
 
 .hist-streak-flame {
   position: relative; display: block;
-  width: 45px; height: 45px; flex: 0 0 45px;
+  width: 68px; height: 68px; flex: 0 0 68px;
 }
 .hs-camada {
   position: absolute; display: block;
@@ -470,9 +472,9 @@ main {
    de 45px. O deslocamento vertical é o que põe o núcleo na BASE da chama —
    o efeito que as âncoras produziam de lado. */
 .hs-camada { left: 50%; top: 50%; }
-.hs-c1 { width: 45px; height: 45px; margin: -22px 0 0 -22px; }
-.hs-c2 { width: 35px; height: 35px; margin: -14px 0 0 -17px; }
-.hs-c3 { width: 24px; height: 24px; margin:  -7px 0 0 -12px; }
+.hs-c1 { width: 68px; height: 68px; margin: -34px 0 0 -34px; }
+.hs-c2 { width: 53px; height: 53px; margin: -21px 0 0 -26px; }
+.hs-c3 { width: 36px; height: 36px; margin: -11px 0 0 -18px; }
 
 /* Apagada (0–1 semana) é CINZA, nunca ausente: selo que some na maior parte do
    tempo não chega a ser descoberto, e some justamente quando o incentivo
@@ -487,26 +489,26 @@ main {
    halo. Por isso cada uma traz o seu. */
 .hist-streak[data-fase="3"] .hs-c1 {
   background: linear-gradient(135deg, #ff5e00 0%, #d91e00 100%);
-  box-shadow: 0 0 15px rgba(255, 80, 0, 0.5);
+  box-shadow: 0 0 22px rgba(255, 80, 0, 0.5);
 }
 .hist-streak[data-fase="2"] .hs-c2,
 .hist-streak[data-fase="3"] .hs-c2 {
   background: linear-gradient(135deg, #ff9d00 0%, #ff4d00 100%);
 }
-.hist-streak[data-fase="2"] .hs-c2 { box-shadow: 0 0 14px rgba(255, 120, 0, 0.5); }
+.hist-streak[data-fase="2"] .hs-c2 { box-shadow: 0 0 21px rgba(255, 120, 0, 0.5); }
 .hist-streak:not([data-fase="0"]) .hs-c3 {
   background: linear-gradient(135deg, #ffe600 0%, #ffae00 100%);
 }
-.hist-streak[data-fase="1"] .hs-c3 { box-shadow: 0 0 12px rgba(255, 230, 0, 0.5); }
+.hist-streak[data-fase="1"] .hs-c3 { box-shadow: 0 0 18px rgba(255, 230, 0, 0.5); }
 
 .hist-streak-info { display: flex; flex-direction: column; line-height: 1.05; }
 .hist-streak-num {
-  font-family: 'Bebas Neue', sans-serif; font-size: 30px;
+  font-family: 'Bebas Neue', sans-serif; font-size: 45px;
   color: var(--muted2); letter-spacing: 0.02em;
 }
 .hist-streak:not([data-fase="0"]) .hist-streak-num { color: var(--text); }
 .hist-streak-cap {
-  font-size: 13px; font-weight: 700; letter-spacing: 0.06em;
+  font-size: 19px; font-weight: 700; letter-spacing: 0.06em;
   text-transform: uppercase; color: var(--muted2);
 }
 
