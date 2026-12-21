@@ -423,15 +423,22 @@ main {
    A chama são três camadas aninhadas, herdadas do modelo em
    treino_bike_docs/Melhorias/ofensiva_dias.txt: cada uma é um quadrado com
    três cantos arredondados, girado 45°. Elas acendem EMPILHANDO — 2 semanas
-   acende o contorno, 4 acrescenta o laranja, 5+ acrescenta o núcleo dourado.
+   acende o contorno, 4 acrescenta a camada do meio, 5+ acrescenta o núcleo.
+
+   A escala de cor é INVERTIDA em relação ao modelo (#310): dourado por fora,
+   vermelho no núcleo. No modelo o vermelho era o contorno e o dourado o
+   miolo; aqui o vermelho é o estágio que se CONQUISTA, então ele fica por
+   último. O tamanho subiu 50% no mesmo passo — a 30px a camada do meio
+   ocupava área pequena demais e o degrau de 2 para 4 lia como "a chama
+   clareou", não como estágio novo.
 
    `margin-left: auto` posiciona à direita na LINHA do cabeçalho; `align-self:
    flex-end` faz o mesmo na COLUNA da ordenação alternativa (#302). Os dois
    juntos dispensam seletor condicional por aba. */
 .hist-streak {
-  display: flex; align-items: center; gap: 9px;
+  display: flex; align-items: center; gap: 13px;
   margin-left: auto; align-self: flex-end;
-  padding: 6px 12px 6px 8px;
+  padding: 9px 18px 9px 12px;
   background: var(--surface2); border: 1px solid var(--border);
   border-radius: 999px;
 }
@@ -440,7 +447,7 @@ main {
 
 .hist-streak-flame {
   position: relative; display: block;
-  width: 30px; height: 30px; flex: 0 0 30px;
+  width: 45px; height: 45px; flex: 0 0 45px;
 }
 .hs-camada {
   position: absolute; display: block;
@@ -449,8 +456,8 @@ main {
   background: var(--border);
 }
 .hs-c1 { inset: 0; }
-.hs-c2 { width: 23px; height: 23px; bottom: 2px; right: 2px; }
-.hs-c3 { width: 16px; height: 16px; bottom: 4px; right: 4px; }
+.hs-c2 { width: 35px; height: 35px; bottom: 3px; right: 3px; }
+.hs-c3 { width: 24px; height: 24px; bottom: 6px; right: 6px; }
 
 /* Apagada (0–1 semana) é CINZA, nunca ausente: selo que some na maior parte do
    tempo não chega a ser descoberto, e some justamente quando o incentivo
@@ -462,26 +469,26 @@ main {
 .hist-streak[data-fase="2"] .hs-c3 { display: none; }
 
 .hist-streak:not([data-fase="0"]) .hs-c1 {
-  background: linear-gradient(135deg, #ff5e00 0%, #d91e00 100%);
-  box-shadow: 0 0 10px rgba(255, 80, 0, 0.45);
+  background: linear-gradient(135deg, #ffe600 0%, #ffae00 100%);
+  box-shadow: 0 0 15px rgba(255, 230, 0, 0.45);
 }
 .hist-streak[data-fase="2"] .hs-c2,
 .hist-streak[data-fase="3"] .hs-c2 {
   background: linear-gradient(135deg, #ff9d00 0%, #ff4d00 100%);
 }
 .hist-streak[data-fase="3"] .hs-c3 {
-  background: linear-gradient(135deg, #ffe600 0%, #ffae00 100%);
-  box-shadow: 0 0 8px rgba(255, 230, 0, 0.45);
+  background: linear-gradient(135deg, #ff5e00 0%, #d91e00 100%);
+  box-shadow: 0 0 12px rgba(255, 80, 0, 0.5);
 }
 
 .hist-streak-info { display: flex; flex-direction: column; line-height: 1.05; }
 .hist-streak-num {
-  font-family: 'Bebas Neue', sans-serif; font-size: 20px;
+  font-family: 'Bebas Neue', sans-serif; font-size: 30px;
   color: var(--muted2); letter-spacing: 0.02em;
 }
 .hist-streak:not([data-fase="0"]) .hist-streak-num { color: var(--text); }
 .hist-streak-cap {
-  font-size: 9px; font-weight: 700; letter-spacing: 0.06em;
+  font-size: 13px; font-weight: 700; letter-spacing: 0.06em;
   text-transform: uppercase; color: var(--muted2);
 }
 
