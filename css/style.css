@@ -415,6 +415,91 @@ main {
    vira visual — mês só existe com ano escolhido (#245). */
 .ord-teste #hist-year-filters  { margin-top: 8px; }
 .ord-teste #hist-month-filters { margin-top: -10px; }
+/* ── Histórico: selo de ofensiva (#304) ─────────────────────────────
+   Sequência em SEMANAS (Utils.calcTrainingStreak), não em dias: é a métrica
+   que o heatmap e o Início já mostram, e inventar uma segunda unidade para o
+   mesmo conceito é o defeito que js/utils.js existe para evitar.
+
+   A chama são três camadas aninhadas, herdadas do modelo em
+   treino_bike_docs/Melhorias/ofensiva_dias.txt: cada uma é um quadrado com
+   três cantos arredondados, girado 45°. Elas acendem EMPILHANDO — 2 semanas
+   acende o contorno, 4 acrescenta o laranja, 5+ acrescenta o núcleo dourado.
+
+   `margin-left: auto` posiciona à direita na LINHA do cabeçalho; `align-self:
+   flex-end` faz o mesmo na COLUNA da ordenação alternativa (#302). Os dois
+   juntos dispensam seletor condicional por aba. */
+.hist-streak {
+  display: flex; align-items: center; gap: 9px;
+  margin-left: auto; align-self: flex-end;
+  padding: 6px 12px 6px 8px;
+  background: var(--surface2); border: 1px solid var(--border);
+  border-radius: 999px;
+}
+/* O `[hidden]` do navegador tem especificidade zero e perde do display acima. */
+.hist-streak[hidden] { display: none; }
+
+.hist-streak-flame {
+  position: relative; display: block;
+  width: 30px; height: 30px; flex: 0 0 30px;
+}
+.hs-camada {
+  position: absolute; display: block;
+  border-radius: 0 50% 50% 50%;
+  transform: rotate(45deg);
+  background: var(--border);
+}
+.hs-c1 { inset: 0; }
+.hs-c2 { width: 23px; height: 23px; bottom: 2px; right: 2px; }
+.hs-c3 { width: 16px; height: 16px; bottom: 4px; right: 4px; }
+
+/* Apagada (0–1 semana) é CINZA, nunca ausente: selo que some na maior parte do
+   tempo não chega a ser descoberto, e some justamente quando o incentivo
+   serviria para alguma coisa. As camadas internas ficam ocultas até acender. */
+.hist-streak[data-fase="0"] .hs-c2,
+.hist-streak[data-fase="0"] .hs-c3,
+.hist-streak[data-fase="1"] .hs-c2,
+.hist-streak[data-fase="1"] .hs-c3,
+.hist-streak[data-fase="2"] .hs-c3 { display: none; }
+
+.hist-streak:not([data-fase="0"]) .hs-c1 {
+  background: linear-gradient(135deg, #ff5e00 0%, #d91e00 100%);
+  box-shadow: 0 0 10px rgba(255, 80, 0, 0.45);
+}
+.hist-streak[data-fase="2"] .hs-c2,
+.hist-streak[data-fase="3"] .hs-c2 {
+  background: linear-gradient(135deg, #ff9d00 0%, #ff4d00 100%);
+}
+.hist-streak[data-fase="3"] .hs-c3 {
+  background: linear-gradient(135deg, #ffe600 0%, #ffae00 100%);
+  box-shadow: 0 0 8px rgba(255, 230, 0, 0.45);
+}
+
+.hist-streak-info { display: flex; flex-direction: column; line-height: 1.05; }
+.hist-streak-num {
+  font-family: 'Bebas Neue', sans-serif; font-size: 20px;
+  color: var(--muted2); letter-spacing: 0.02em;
+}
+.hist-streak:not([data-fase="0"]) .hist-streak-num { color: var(--text); }
+.hist-streak-cap {
+  font-size: 9px; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--muted2);
+}
+
+/* Pulso só com a chama acesa — num selo de 30px no cabeçalho, movimento
+   constante vira ruído periférico na tela inteira. A fase 3 pulsa mais forte
+   porque é o único estado que se conquista mantendo a sequência. */
+@keyframes hs-pulso {
+  from { transform: rotate(45deg) scale(1); }
+  to   { transform: rotate(45deg) scale(1.06); }
+}
+.hist-streak:not([data-fase="0"]) .hs-camada {
+  animation: hs-pulso 2.2s infinite alternate ease-in-out;
+}
+.hist-streak[data-fase="3"] .hs-camada { animation-duration: 1.4s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hist-streak .hs-camada { animation: none; }
+}
 
 /* ── Insights — topo Hi-Vis ──────────────────────────────────────────── */
 .ins-banner {
