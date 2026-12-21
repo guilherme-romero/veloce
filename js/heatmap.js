@@ -50,6 +50,35 @@
     return window.Utils ? Utils.calcTrainingStreak(Object.keys(dayMap)) : { current: 0, record: 0 };
   }
 
+  /* Selo de ofensiva (#304) — mesma sequência que os totais do heatmap logo
+     abaixo mostram, em SEMANAS. A chama acende empilhando camadas: 2 semanas
+     o contorno, 4 o laranja, 5+ o núcleo dourado; abaixo de 2 ela fica cinza
+     em vez de sumir.
+
+     Mora aqui, e não num módulo próprio, porque `current` já está calculado
+     neste ponto: um segundo caminho que recalculasse a mesma coisa é como as
+     13 cópias de `dataLocalISO` nasceram. */
+  const FASES = [
+    { min: 5, fase: 3 },
+    { min: 4, fase: 2 },
+    { min: 2, fase: 1 },
+  ];
+
+  function renderSelo(current) {
+    const selo = document.getElementById('hist-streak');
+    const num  = document.getElementById('hist-streak-num');
+    if (!selo || !num) return;
+    const fase = (FASES.find(f => current >= f.min) || { fase: 0 }).fase;
+    selo.dataset.fase = String(fase);
+    num.textContent   = String(current);
+    const rotulo = `${current} semana${current === 1 ? '' : 's'} seguida${current === 1 ? '' : 's'}`;
+    // Sem clique de propósito: a regra inteira cabe no rótulo acessível, e o
+    // dado completo (sequência + recorde) já vive nos totais do heatmap.
+    selo.title = `Ofensiva: ${rotulo}. Uma semana entra na conta com 2 ou mais dias de treino.`;
+    selo.setAttribute('aria-label', selo.title);
+    selo.hidden = false;
+  }
+
   function render() {
     const card    = document.getElementById('heatmap-card');
     const grid    = document.getElementById('heatmap-grid');
@@ -72,6 +101,10 @@
     const ativos = days.filter(d => dayMap[d]).length;
     const pct    = Math.round((ativos / days.length) * 100);
     const { current, record } = calcStreaks(dayMap);
+
+    /* O selo é atualizado ANTES do corte por "nenhum dia ativo": o heatmap sem
+       dado não tem o que desenhar, mas o selo zerado tem — ele é o alvo. */
+    renderSelo(current);
 
     if (ativos === 0) { card.style.display = 'none'; return; }
     card.style.display = '';

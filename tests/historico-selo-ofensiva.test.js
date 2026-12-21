@@ -1,0 +1,88 @@
+'use strict';
+/* Selo de ofensiva do Histórico (#304).
+ *
+ * O risco desta feature não é visual — é a métrica DOBRAR. O modelo que a
+ * originou (treino_bike_docs/Melhorias/ofensiva_dias.txt) conta DIAS; o
+ * projeto conta SEMANAS, em `Utils.calcTrainingStreak`, e essa função é fonte
+ * única de heatmap.js, home.js, home-mobile.js e do relatório mensal. Um selo
+ * com contagem própria criaria dois números para o mesmo conceito na MESMA
+ * tela — exatamente a classe de defeito que js/utils.js existe para impedir
+ * (as 13 cópias de `dataLocalISO`, as 4 de formatação de data).
+ *
+ * O resto são os dois modos de falha de sempre em CSS alternado por atributo:
+ * o `[hidden]` sem par, e animação que ignora `prefers-reduced-motion`.
+ */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const RAIZ = path.join(__dirname, '..');
+const CSS  = fs.readFileSync(path.join(RAIZ, 'css', 'style.css'), 'utf8');
+const HTML = fs.readFileSync(path.join(RAIZ, 'index.html'), 'utf8');
+const HEAT = fs.readFileSync(path.join(RAIZ, 'js', 'heatmap.js'), 'utf8');
+
+test('o selo NÃO calcula sequência própria — reusa o current do heatmap', () => {
+  const corpo = HEAT.slice(HEAT.indexOf('function renderSelo'), HEAT.indexOf('function render()'));
+  assert.ok(corpo.length > 50, 'renderSelo sumiu de js/heatmap.js');
+  assert.doesNotMatch(corpo, /calcTrainingStreak|buildDayMap|new Date\(/,
+    'o selo tem de receber a sequência pronta, não recalculá-la');
+  assert.match(HEAT, /renderSelo\(current\)/, 'o selo precisa ler o mesmo `current` dos totais');
+});
+
+test('os limiares das 3 fases são 2, 4 e 5+', () => {
+  const m = /const FASES = \[([\s\S]*?)\];/.exec(HEAT);
+  assert.ok(m, 'a tabela de fases sumiu');
+  const mins = [...m[1].matchAll(/min:\s*(\d+)/g)].map((x) => Number(x[1]));
+  assert.deepEqual(mins, [5, 4, 2],
+    'a tabela é percorrida com `find`, então tem de estar em ordem decrescente');
+});
+
+test('a chama acende EMPILHANDO, não trocando de cor', () => {
+  // Fase 2 mostra c1+c2; fase 3 acrescenta c3. Se as camadas internas não
+  // forem escondidas nas fases baixas, a chama nasce cheia e a escada some.
+  assert.match(CSS, /\.hist-streak\[data-fase="1"\] \.hs-c2/,
+    'a fase 1 tem de esconder a 2ª camada');
+  assert.match(CSS, /\.hist-streak\[data-fase="2"\] \.hs-c3\s*\{\s*display:\s*none/,
+    'a fase 2 tem de esconder o núcleo');
+  for (const c of ['hs-c1', 'hs-c2', 'hs-c3']) {
+    assert.match(HTML, new RegExp(`class="hs-camada ${c}"`), `a camada ${c} sumiu do markup`);
+  }
+});
+
+test('a chama apagada fica CINZA e não some', () => {
+  // Some = ninguém descobre que existe, e some justamente quando o incentivo
+  // teria serventia.
+  assert.match(CSS, /\.hs-camada \{[^}]*background:\s*var\(--border\)/,
+    'a camada base precisa nascer cinza');
+  assert.match(CSS, /\.hist-streak:not\(\[data-fase="0"\]\) \.hs-c1/,
+    'a cor de fogo só pode valer fora da fase 0');
+  assert.doesNotMatch(CSS, /\.hist-streak\[data-fase="0"\]\s*\{[^}]*display:\s*none/,
+    'fase 0 não esconde o selo');
+});
+
+test('o display do selo tem o par [hidden]', () => {
+  assert.match(CSS, /\.hist-streak\[hidden\]\s*\{\s*display:\s*none/,
+    'sem o par, o selo aparece antes de haver dado — [hidden] tem especificidade zero');
+  assert.match(HTML, /id="hist-streak"[^>]*\bhidden\b/, 'o selo tem de nascer hidden');
+});
+
+test('a animação para em prefers-reduced-motion', () => {
+  /* A folha tem MAIS DE UM bloco de reduced-motion (o `.notif-pop` é anterior),
+     então casar o primeiro testaria outra regra. O alvo é o bloco que fala do
+     selo. */
+  const blocos = [...CSS.matchAll(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n?\}/g)]
+    .map((x) => x[1]);
+  assert.ok(blocos.length, 'o bloco de prefers-reduced-motion sumiu');
+  assert.ok(blocos.some((b) => /\.hist-streak \.hs-camada \{ animation: none/.test(b)),
+    'a chama pulsa em loop infinito — precisa desligar em reduced-motion');
+  // E o pulso só existe acesa.
+  assert.match(CSS, /\.hist-streak:not\(\[data-fase="0"\]\) \.hs-camada \{\s*animation: hs-pulso/,
+    'chama apagada não pulsa');
+});
+
+test('o selo é informativo: sem handler de clique, com rótulo acessível', () => {
+  assert.doesNotMatch(HEAT, /hist-streak[^\n]*addEventListener/, 'o selo não tem clique');
+  assert.match(HEAT, /setAttribute\('aria-label'/, 'o selo precisa de rótulo acessível');
+  assert.match(HEAT, /2 ou mais dias de treino/, 'o rótulo tem de explicar a regra da semana');
+});
