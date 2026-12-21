@@ -50,6 +50,20 @@ test('a chama acende EMPILHANDO, não trocando de cor', () => {
   }
 });
 
+test('a escala de cor é INVERTIDA em relação ao modelo (#310)', () => {
+  /* O arquivo-modelo (ofensiva_dias.txt) desenha vermelho por fora e dourado
+     no miolo. Aqui é o contrário, de propósito: o vermelho é o estágio que se
+     CONQUISTA (5+ semanas), então ele fica por último. Quem abrir o modelo
+     para conferir vai achar que isto é um erro — por isso a trava. */
+  const dourado = /#ffe600 0%, #ffae00 100%/;
+  const vermelho = /#ff5e00 0%, #d91e00 100%/;
+  const c1 = /\.hist-streak:not\(\[data-fase="0"\]\) \.hs-c1 \{([^}]*)\}/.exec(CSS);
+  const c3 = /\.hist-streak\[data-fase="3"\] \.hs-c3 \{([^}]*)\}/.exec(CSS);
+  assert.ok(c1 && c3, 'as camadas externa e interna sumiram');
+  assert.match(c1[1], dourado, 'a camada EXTERNA (2 semanas) é dourada');
+  assert.match(c3[1], vermelho, 'o NÚCLEO (5+ semanas) é vermelho');
+});
+
 test('a chama apagada fica CINZA e não some', () => {
   // Some = ninguém descobre que existe, e some justamente quando o incentivo
   // teria serventia.
