@@ -23,29 +23,36 @@ const CORPO = (() => {
   return JS.slice(i, JS.indexOf('\n  function ', i + 10));
 })();
 
-/** alfa do rgba() de cada helper de cor, no ramo aceso e no apagado. */
-function alfas(nomeHelper) {
-  const re = new RegExp(`const ${nomeHelper}\\s*=\\s*\\(i\\)\\s*=>[^;]+;`);
-  const m = re.exec(CORPO);
-  assert.ok(m, `helper ${nomeHelper} não encontrado em renderVolume`);
-  return [...m[0].matchAll(/rgba\([^)]*?,\s*\$?\{?([\d.]+|APAGADO)\}?\s*\)/g)].map((x) => x[1]);
-}
-
-test('as DUAS séries de barra nascem sólidas', () => {
-  for (const helper of ['corBarra', 'corCount']) {
-    const [acesa] = alfas(helper);
-    assert.ok(Number(acesa) >= 0.9,
-      `${helper} aceso em ${acesa}: barra cheia é o estado normal, não um tom médio`);
+test('os tons normais são os MESMOS do gráfico Volume de treino (#324)', () => {
+  /* Os dois gráficos de barra ficam na mesma tela, com a mesma legenda. Em
+     tons diferentes, leem como se medissem coisas diferentes — e foi assim
+     que a oscilação de opacidade deste arquivo começou. A referência está em
+     renderVolumeTraining, no mesmo js/activities.js. */
+  const treino = JS.slice(JS.indexOf('weeklyKmChart'));
+  for (const tom of ['rgba(198,241,53,0.5)', 'rgba(236,58,139,0.45)']) {
+    assert.ok(treino.includes(tom), `${tom} sumiu do Volume de treino — a referência mudou`);
+    assert.match(CORPO, new RegExp(`'${tom.replace(/[().]/g, '\\$&')}'`),
+      `o Volume mensal tem de usar o mesmo ${tom} do Volume de treino`);
   }
 });
 
-test('as DUAS séries esmaecem com um mês filtrado, pelo MESMO alfa', () => {
-  // Alfas diferentes fariam uma série parecer mais "desligada" que a outra no
-  // mesmo mês — o defeito que a magenta fixa produzia, em outra forma.
-  const apagados = ['corBarra', 'corCount'].map((h) => alfas(h)[1]);
-  assert.deepEqual(apagados, ['APAGADO', 'APAGADO'],
-    'as duas têm de ler a mesma constante de esmaecimento');
-  assert.match(CORPO, /const APAGADO = 0\.15;/, 'a constante de esmaecimento saiu do lugar');
+test('SEM mês selecionado nenhuma barra é sólida', () => {
+  /* O gráfico é o do ano: destaque sem seleção não significa nada, e foi o
+     que deixou o gráfico inteiro em 0.95 por uma release. */
+  const m = /const destacado = \(i\) =>([^;]+);/.exec(CORPO);
+  assert.ok(m, 'o predicado de destaque sumiu');
+  assert.match(m[1], /mesDestaque != null/,
+    'sem o teste de null, todas as barras entram como destacadas');
+  assert.match(m[1], /\(i \+ 1\) === mesDestaque/, 'o destaque é do mês selecionado');
+});
+
+test('só o mês selecionado fica sólido', () => {
+  for (const helper of ['corBarra', 'corCount']) {
+    const m = new RegExp(`const ${helper}\\s*=\\s*\\(i\\) =>([^;]+);`).exec(CORPO);
+    assert.ok(m, `helper ${helper} sumiu`);
+    assert.match(m[1], /destacado\(i\) \? 'rgba\([^)]*0\.95\)'/,
+      `${helper}: o destaque tem de ser sólido`);
+  }
 });
 
 test('a cor das barras é POR BARRA nas duas séries, nunca uma string só', () => {
