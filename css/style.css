@@ -416,7 +416,11 @@ main {
 #activities #volume-training-card    { order: 4; grid-column: 1 / -1; }
 #activities #hist-year-filters       { order: 5; grid-column: 1 / -1; }
 #activities #hist-month-filters      { order: 6; grid-column: 1 / -1; }
-#activities #hist-kpis               { order: 7; grid-column: 1 / -1; }
+/* ⚠️ O `margin-bottom: 0` NÃO é redundante: o `#hist-kpis` usa a classe
+   `.home-kpis`, compartilhada com o Início, e ela traz `margin-bottom: 24px`.
+   A margem chegava de FORA desta seção e somava ao `gap` — 44px onde se
+   esperava 20 (#328). Zerar aqui não afeta o Início: o seletor é por id. */
+#activities #hist-kpis               { order: 7; grid-column: 1 / -1; margin-bottom: 0; }
 #activities .volume-card             { order: 8; grid-column: 1 / -1; }
 #activities #last5-card              { order: 9; grid-column: 1 / -1; }
 #activities #review-card             { order: 10; grid-column: 1 / -1; }

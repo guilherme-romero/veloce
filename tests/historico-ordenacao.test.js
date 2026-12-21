@@ -132,6 +132,16 @@ test('quem separa os painéis é o gap, e NADA tem margem própria', () => {
   }
   assert.doesNotMatch(HTML, /class="card volume-card"[^>]*style="[^"]*margin/,
     '.volume-card voltou a ter margem inline');
+
+  /* ⚠️ Margem também chega de CLASSE COMPARTILHADA, e aí nenhuma varredura
+     deste arquivo a enxerga: o `#hist-kpis` usa `.home-kpis`, que o Início
+     também usa e que traz `margin-bottom: 24px`. Dava 44px onde se esperava
+     20 (#328) — a única defesa é zerar explicitamente, e exigir isso aqui. */
+  const kpis = regra('#activities #hist-kpis');
+  assert.match(kpis || '', /margin-bottom:\s*0/,
+    '#hist-kpis precisa zerar a margem que herda de .home-kpis');
+  assert.match(CSS, /\.home-kpis \{[^}]*margin-bottom:\s*24px/,
+    'se .home-kpis parar de trazer margem, a zeragem acima pode sair junto');
 });
 
 test('a aba de teste não deixou resíduo', () => {
