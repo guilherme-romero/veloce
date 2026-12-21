@@ -69,7 +69,7 @@ test('os blocos de display inline recebem SÓ order, nunca display', () => {
 
 test('a ordem é a da #302, sem posição repetida', () => {
   const esperada = [
-    ['.section-head > div', 0],   // título
+    ['.section-head > div:not(.hist-streak)', 0],   // título
     ['#heatmap-card', 2],         // 3 · atividades 90 dias
     ['.activities-grid', 3],      // 4 · última atividade
     ['#volume-training-card', 4], // 6 · volume treino
@@ -89,6 +89,31 @@ test('a ordem é a da #302, sem posição repetida', () => {
     assert.equal(Number(m[1]), pos, `${sel} fora da ordem pedida na #302`);
     assert.ok(!vistos.has(pos), `order ${pos} repetido — empate cai na ordem do DOM`);
     vistos.add(pos);
+  }
+});
+
+test('o selo divide a primeira linha com o título, à direita (#314)', () => {
+  /* ⚠️ `.section-head > div` casa o SELO também — ele é um `div`. Sem o
+     `:not()`, o selo herda a coluna 1 e estica na largura inteira; foi o que
+     aconteceu na primeira tentativa. */
+  const titulo = regra('.ord-teste .section-head > div:not(.hist-streak)');
+  assert.ok(titulo, 'a regra do título sumiu');
+  assert.match(titulo, /grid-column:\s*1\b/, 'o título ocupa a 1ª coluna');
+  const selo = regra('.ord-teste .hist-streak');
+  assert.ok(selo, 'a regra do selo na ordenação alternativa sumiu');
+  assert.match(selo, /grid-column:\s*2\b/, 'o selo ocupa a 2ª coluna, na MESMA linha');
+  assert.match(selo, /justify-self:\s*end/, 'sem isto o selo estica na coluna');
+  const container = regra('#activities.ord-teste');
+  assert.match(container, /grid-template-columns:\s*1fr auto/,
+    'a 2ª coluna tem de ser `auto` — `1fr` daria metade da largura ao selo');
+});
+
+test('todo bloco que não é título nem selo atravessa as duas colunas', () => {
+  // Esquecer um deixa o bloco espremido em metade da largura.
+  for (const sel of ['#heatmap-card', '.activities-grid', '#volume-training-card',
+                     '#hist-year-filters', '#hist-kpis', '.volume-card', '#last5-card']) {
+    const corpo = regra(`.ord-teste ${sel}`);
+    assert.match(corpo || '', /grid-column:\s*1 \/ -1/, `${sel} ficaria em metade da largura`);
   }
 });
 
