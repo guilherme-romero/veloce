@@ -403,25 +403,39 @@ main {
 .ord-teste .section-head > div:not(.hist-streak) { order: 0; margin-bottom: 0; grid-column: 1; }
 .ord-teste .hist-streak              { grid-column: 2; justify-self: end; align-self: end; margin-left: 0; }
 .ord-teste #activities-empty         { order: 1; grid-column: 1 / -1; }
-.ord-teste #heatmap-card             { order: 2; grid-column: 1 / -1; }
+.ord-teste #heatmap-card             { order: 2; grid-column: 1 / -1; margin-bottom: 0; }
 .ord-teste .activities-grid          { order: 3; grid-column: 1 / -1; }
 .ord-teste #volume-training-card     { order: 4; margin-top: 0; grid-column: 1 / -1; }
 .ord-teste #hist-year-filters        { order: 5; grid-column: 1 / -1; }
 .ord-teste #hist-month-filters       { order: 6; grid-column: 1 / -1; }
-.ord-teste #hist-kpis                { order: 7; grid-column: 1 / -1; }
+.ord-teste #hist-kpis                { order: 7; grid-column: 1 / -1; margin-bottom: 0; }
 .ord-teste .volume-card              { order: 8; margin-top: 0; grid-column: 1 / -1; }
 .ord-teste #last5-card               { order: 9; margin-top: 0; grid-column: 1 / -1; }
 .ord-teste #review-card              { order: 10; margin-top: 0; grid-column: 1 / -1; }
 
 /* O `margin-bottom` do `.section-head` morre junto com o `display: contents`,
-   e os `margin-top: 20px` inline dos cards viram espaçamento desigual no
-   fluxo novo — o `gap` da coluna é quem passa a separar tudo. */
+   e as margens próprias dos cards somariam ao `gap` — o `gap` do grid é quem
+   separa TUDO aqui, e por isso cada bloco zera a sua (#320). */
 #activities.ord-teste { gap: 20px; }
 
 /* Filtros fora do cabeçalho: faixa de duas linhas, ano em cima. A hierarquia
    vira visual — mês só existe com ano escolhido (#245). */
-.ord-teste #hist-year-filters  { margin-top: 8px; }
 .ord-teste #hist-month-filters { margin-top: -10px; }
+/* ── Histórico: espaçamento entre os painéis (#320) ──────────────────
+   Estas margens viviam INLINE no index.html, e inline vence folha: o
+   `margin-top: 0` da ordenação alternativa (#302) nunca valeu, e a aba de
+   teste ficou com 40px entre cards (20 de `gap` + 20 de margem) contra os
+   20px da aba original — e 64px depois dos volumes. Medido, não estimado.
+
+   Aqui os valores são os mesmos de antes, então a aba Histórico não muda um
+   pixel; o que muda é poderem ser sobrescritos. */
+#activities #hist-kpis    { margin-bottom: 24px; }
+#activities #heatmap-card { margin-bottom: 20px; }
+#activities .volume-card,
+#activities #volume-training-card,
+#activities #last5-card,
+#activities #review-card  { margin-top: 20px; }
+
 /* ── Histórico: selo de ofensiva (#304) ─────────────────────────────
    Sequência em SEMANAS (Utils.calcTrainingStreak), não em dias: é a métrica
    que o heatmap e o Início já mostram, e inventar uma segunda unidade para o
