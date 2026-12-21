@@ -350,13 +350,24 @@
     const canvas = $('volumeChart');
     if (!canvas || !window.Chart) return;
     window.ChartBase.destruirEm(canvas);   // #206
-    // Com um mês filtrado, as outras 11 barras esmaecem em vez de sumir: o
-    // gráfico continua sendo do ano (o filtro de mês não o reduz a uma barra),
-    // e o mês escolhido é que ganha contraste. Sem filtro, todas iguais.
-    const corBarra = (i) => (mesDestaque == null || (i + 1) === mesDestaque)
-      ? 'rgba(198,241,53,0.5)' : 'rgba(198,241,53,0.12)';
-    const corBorda = (i) => (mesDestaque == null || (i + 1) === mesDestaque)
-      ? window.ChartBase.cor('lime') : 'rgba(198,241,53,0.25)';
+    /* Com um mês filtrado, as outras 11 barras esmaecem em vez de sumir: o
+       gráfico continua sendo do ano (o filtro de mês não o reduz a uma barra),
+       e o mês escolhido é que ganha contraste. Sem filtro, todas iguais.
+
+       #303 — a barra CHEIA é o estado normal, e o filtro é que apaga as
+       outras. Até a v2.12.74 a lima nascia em 0.5 e caía para 0.12: o
+       esmaecer existia, mas partindo de um tom que nunca foi sólido, então o
+       gráfico sem filtro já parecia desbotado. A magenta era 0.45 fixa e NÃO
+       participava — selecionar um mês destacava metade do gráfico.
+
+       A linha de elevação fica de fora de propósito: é série contínua, e
+       cortá-la em trechos opacos quebra a leitura da curva. */
+    const aceso = (i) => mesDestaque == null || (i + 1) === mesDestaque;
+    const APAGADO = 0.15;
+    const corBarra  = (i) => aceso(i) ? 'rgba(198,241,53,0.95)' : `rgba(198,241,53,${APAGADO})`;
+    const corBorda  = (i) => aceso(i) ? window.ChartBase.cor('lime') : 'rgba(198,241,53,0.25)';
+    const corCount  = (i) => aceso(i) ? 'rgba(236,58,139,0.95)' : `rgba(236,58,139,${APAGADO})`;
+    const corCountB = (i) => aceso(i) ? window.ChartBase.cor('magenta') : 'rgba(236,58,139,0.25)';
     _volumeChart = new Chart(canvas, {
       data: {
         labels: buckets.map(b => b.label),
@@ -376,8 +387,8 @@
             type: 'bar',
             label: 'Atividades',
             data: buckets.map(b => b.count),
-            backgroundColor: 'rgba(236,58,139,0.45)',
-            borderColor: window.ChartBase.cor('magenta'),
+            backgroundColor: buckets.map((_, i) => corCount(i)),
+            borderColor: buckets.map((_, i) => corCountB(i)),
             borderWidth: 1,
             borderRadius: 4,
             yAxisID: 'yCount',
