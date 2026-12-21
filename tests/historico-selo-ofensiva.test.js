@@ -38,30 +38,42 @@ test('os limiares das 3 fases são 2, 4 e 5+', () => {
     'a tabela é percorrida com `find`, então tem de estar em ordem decrescente');
 });
 
-test('a chama acende EMPILHANDO, não trocando de cor', () => {
-  // Fase 2 mostra c1+c2; fase 3 acrescenta c3. Se as camadas internas não
-  // forem escondidas nas fases baixas, a chama nasce cheia e a escada some.
-  assert.match(CSS, /\.hist-streak\[data-fase="1"\] \.hs-c2/,
-    'a fase 1 tem de esconder a 2ª camada');
-  assert.match(CSS, /\.hist-streak\[data-fase="2"\] \.hs-c3\s*\{\s*display:\s*none/,
-    'a fase 2 tem de esconder o núcleo');
+test('a chama CRESCE: acende de dentro para fora (#312)', () => {
+  /* O erro que isto trava já aconteceu: a #304 acendia a camada EXTERNA
+     primeiro e ia acrescentando miolo, então a chama nascia no tamanho máximo
+     e só mudava de recheio — o oposto de uma escada. Agora a fase 1 mostra só
+     a menor, a 2 acrescenta a média, a 3 acrescenta a maior. */
+  const escondidas = /\.hist-streak\[data-fase="0"\] \.hs-c2,[\s\S]*?\{ display: none; \}/.exec(CSS);
+  assert.ok(escondidas, 'o bloco que decide quem acende sumiu');
+  assert.match(escondidas[0], /\[data-fase="1"\] \.hs-c1/, 'a fase 1 esconde a MAIOR');
+  assert.match(escondidas[0], /\[data-fase="1"\] \.hs-c2/, 'a fase 1 esconde a média');
+  assert.match(escondidas[0], /\[data-fase="2"\] \.hs-c1/, 'a fase 2 esconde a MAIOR');
+  assert.doesNotMatch(escondidas[0], /\[data-fase="[123]"\] \.hs-c3/,
+    'a menor acende em TODAS as fases acesas — é o primeiro degrau');
   for (const c of ['hs-c1', 'hs-c2', 'hs-c3']) {
     assert.match(HTML, new RegExp(`class="hs-camada ${c}"`), `a camada ${c} sumiu do markup`);
   }
 });
 
-test('a escala de cor é INVERTIDA em relação ao modelo (#310)', () => {
-  /* O arquivo-modelo (ofensiva_dias.txt) desenha vermelho por fora e dourado
-     no miolo. Aqui é o contrário, de propósito: o vermelho é o estágio que se
-     CONQUISTA (5+ semanas), então ele fica por último. Quem abrir o modelo
-     para conferir vai achar que isto é um erro — por isso a trava. */
-  const dourado = /#ffe600 0%, #ffae00 100%/;
-  const vermelho = /#ff5e00 0%, #d91e00 100%/;
-  const c1 = /\.hist-streak:not\(\[data-fase="0"\]\) \.hs-c1 \{([^}]*)\}/.exec(CSS);
-  const c3 = /\.hist-streak\[data-fase="3"\] \.hs-c3 \{([^}]*)\}/.exec(CSS);
-  assert.ok(c1 && c3, 'as camadas externa e interna sumiram');
-  assert.match(c1[1], dourado, 'a camada EXTERNA (2 semanas) é dourada');
-  assert.match(c3[1], vermelho, 'o NÚCLEO (5+ semanas) é vermelho');
+test('o tamanho cresce com a fase', () => {
+  const px = (sel) => {
+    const m = new RegExp(`\\.${sel} \\{ width: (\\d+)px`).exec(CSS);
+    assert.ok(m, `.${sel} sem largura`);
+    return Number(m[1]);
+  };
+  assert.ok(px('hs-c3') < px('hs-c2') && px('hs-c2') < px('hs-c1'),
+    'menor → média → maior: se a ordem inverter, a escada anda para trás');
+});
+
+test('a cor acompanha o tamanho: menor dourada, maior vermelha', () => {
+  /* As cores são as do arquivo-modelo e não mudaram; o que a #312 corrigiu
+     foi QUAL camada acende. Como a menor é a primeira a acender, o dourado é
+     o estágio inicial e o vermelho o conquistado — sem inverter cor nenhuma. */
+  const c3 = /\.hist-streak:not\(\[data-fase="0"\]\) \.hs-c3 \{([^}]*)\}/.exec(CSS);
+  const c1 = /\.hist-streak\[data-fase="3"\] \.hs-c1 \{([^}]*)\}/.exec(CSS);
+  assert.ok(c1 && c3, 'as camadas menor e maior sumiram');
+  assert.match(c3[1], /#ffe600 0%, #ffae00 100%/, 'a MENOR (2 semanas) é dourada');
+  assert.match(c1[1], /#ff5e00 0%, #d91e00 100%/, 'a MAIOR (5+ semanas) é vermelha');
 });
 
 test('a chama apagada fica CINZA e não some', () => {
@@ -69,7 +81,7 @@ test('a chama apagada fica CINZA e não some', () => {
   // teria serventia.
   assert.match(CSS, /\.hs-camada \{[^}]*background:\s*var\(--border\)/,
     'a camada base precisa nascer cinza');
-  assert.match(CSS, /\.hist-streak:not\(\[data-fase="0"\]\) \.hs-c1/,
+  assert.match(CSS, /\.hist-streak:not\(\[data-fase="0"\]\) \.hs-c3/,
     'a cor de fogo só pode valer fora da fase 0');
   assert.doesNotMatch(CSS, /\.hist-streak\[data-fase="0"\]\s*\{[^}]*display:\s*none/,
     'fase 0 não esconde o selo');
