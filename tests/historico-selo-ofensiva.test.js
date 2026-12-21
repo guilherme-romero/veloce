@@ -93,6 +93,19 @@ test('o display do selo tem o par [hidden]', () => {
   assert.match(HTML, /id="hist-streak"[^>]*\bhidden\b/, 'o selo tem de nascer hidden');
 });
 
+test('as camadas pulsam DEFASADAS, e a defasagem sobrevive à especificidade', () => {
+  /* A regra do pulso usa o ATALHO `animation`, que reescreve
+     `animation-delay` para zero. Escrita como `.hist-streak .hs-c2` (0,2,0),
+     a defasagem perdia para ela (0,3,0) e era descartada EM SILÊNCIO: as três
+     camadas pulsavam em bloco e a chama dava zoom em vez de tremular. Medido
+     no navegador — as três escalas vinham idênticas no mesmo instante. */
+  for (const [c, atraso] of [['hs-c2', '-0.5s'], ['hs-c3', '-1s']]) {
+    const re = new RegExp(`\\.hist-streak:not\\(\\[data-fase="0"\\]\\) \\.${c} \\{[^}]*animation-delay:\\s*${atraso}`);
+    assert.match(CSS, re,
+      `a defasagem de ${c} precisa repetir o :not([data-fase="0"]) para vencer o atalho`);
+  }
+});
+
 test('a animação para em prefers-reduced-motion', () => {
   /* A folha tem MAIS DE UM bloco de reduced-motion (o `.notif-pop` é anterior),
      então casar o primeiro testaria outra regra. O alvo é o bloco que fala do

@@ -438,18 +438,18 @@ main {
    do modelo ficam como estão (vermelho por fora, dourado no núcleo), então
    no estágio final o selo é exatamente a chama do modelo.
 
-   O tamanho subiu 50% duas vezes: na #310 (30px → 45px), porque a 30px o
-   degrau de 2 para 4 ocupava área pequena demais, e na #316 (45px → 68px).
-   Medidas derivadas desta: as três larguras, os recuos que centram as
-   camadas, os halos e os dois tipos. Mexer numa só desalinha o conjunto.
+   A chama mede 51px, calibrada em três passos contra a tela (30 → 45 → 68 →
+   51). Medidas DERIVADAS desta: as três larguras, os recuos que centram as
+   camadas, os halos e os dois tipos. Mexer numa só desalinha o conjunto —
+   as camadas são centradas por recuo negativo, não por `inset`.
 
    `margin-left: auto` posiciona à direita na LINHA do cabeçalho; `align-self:
    flex-end` faz o mesmo na COLUNA da ordenação alternativa (#302). Os dois
    juntos dispensam seletor condicional por aba. */
 .hist-streak {
-  display: flex; align-items: center; gap: 20px;
+  display: flex; align-items: center; gap: 15px;
   margin-left: auto; align-self: flex-end;
-  padding: 14px 27px 14px 18px;
+  padding: 10px 20px 10px 13px;
   background: var(--surface2); border: 1px solid var(--border);
   border-radius: 999px;
 }
@@ -458,7 +458,7 @@ main {
 
 .hist-streak-flame {
   position: relative; display: block;
-  width: 68px; height: 68px; flex: 0 0 68px;
+  width: 51px; height: 51px; flex: 0 0 51px;
 }
 .hs-camada {
   position: absolute; display: block;
@@ -472,9 +472,9 @@ main {
    de 45px. O deslocamento vertical é o que põe o núcleo na BASE da chama —
    o efeito que as âncoras produziam de lado. */
 .hs-camada { left: 50%; top: 50%; }
-.hs-c1 { width: 68px; height: 68px; margin: -34px 0 0 -34px; }
-.hs-c2 { width: 53px; height: 53px; margin: -21px 0 0 -26px; }
-.hs-c3 { width: 36px; height: 36px; margin: -11px 0 0 -18px; }
+.hs-c1 { width: 51px; height: 51px; margin: -25px 0 0 -25px; }
+.hs-c2 { width: 40px; height: 40px; margin: -16px 0 0 -20px; }
+.hs-c3 { width: 27px; height: 27px; margin:  -8px 0 0 -13px; }
 
 /* Apagada (0–1 semana) é CINZA, nunca ausente: selo que some na maior parte do
    tempo não chega a ser descoberto, e some justamente quando o incentivo
@@ -489,26 +489,26 @@ main {
    halo. Por isso cada uma traz o seu. */
 .hist-streak[data-fase="3"] .hs-c1 {
   background: linear-gradient(135deg, #ff5e00 0%, #d91e00 100%);
-  box-shadow: 0 0 22px rgba(255, 80, 0, 0.5);
+  box-shadow: 0 0 17px rgba(255, 80, 0, 0.5);
 }
 .hist-streak[data-fase="2"] .hs-c2,
 .hist-streak[data-fase="3"] .hs-c2 {
   background: linear-gradient(135deg, #ff9d00 0%, #ff4d00 100%);
 }
-.hist-streak[data-fase="2"] .hs-c2 { box-shadow: 0 0 21px rgba(255, 120, 0, 0.5); }
+.hist-streak[data-fase="2"] .hs-c2 { box-shadow: 0 0 16px rgba(255, 120, 0, 0.5); }
 .hist-streak:not([data-fase="0"]) .hs-c3 {
   background: linear-gradient(135deg, #ffe600 0%, #ffae00 100%);
 }
-.hist-streak[data-fase="1"] .hs-c3 { box-shadow: 0 0 18px rgba(255, 230, 0, 0.5); }
+.hist-streak[data-fase="1"] .hs-c3 { box-shadow: 0 0 14px rgba(255, 230, 0, 0.5); }
 
 .hist-streak-info { display: flex; flex-direction: column; line-height: 1.05; }
 .hist-streak-num {
-  font-family: 'Bebas Neue', sans-serif; font-size: 45px;
+  font-family: 'Bebas Neue', sans-serif; font-size: 34px;
   color: var(--muted2); letter-spacing: 0.02em;
 }
 .hist-streak:not([data-fase="0"]) .hist-streak-num { color: var(--text); }
 .hist-streak-cap {
-  font-size: 19px; font-weight: 700; letter-spacing: 0.06em;
+  font-size: 14px; font-weight: 700; letter-spacing: 0.06em;
   text-transform: uppercase; color: var(--muted2);
 }
 
@@ -516,13 +516,22 @@ main {
    constante vira ruído periférico na tela inteira. A fase 3 pulsa mais forte
    porque é o único estado que se conquista mantendo a sequência. */
 @keyframes hs-pulso {
-  from { transform: rotate(45deg) scale(1); }
-  to   { transform: rotate(45deg) scale(1.06); }
+  from { transform: rotate(45deg) scale(0.94); }
+  to   { transform: rotate(45deg) scale(1.1); }
 }
 .hist-streak:not([data-fase="0"]) .hs-camada {
-  animation: hs-pulso 2.2s infinite alternate ease-in-out;
+  animation: hs-pulso 1.5s infinite alternate ease-in-out;
 }
-.hist-streak[data-fase="3"] .hs-camada { animation-duration: 1.4s; }
+/* As camadas internas pulsam DEFASADAS da externa: em fase, o conjunto só
+   muda de escala e parece um zoom; defasadas, o miolo avança e recua dentro
+   da chama, que é o que lê como fogo. */
+/* ⚠️ Os seletores repetem o `:not([data-fase="0"])` por ESPECIFICIDADE: a
+   regra acima usa o atalho `animation`, que reescreve `animation-delay` para
+   zero. Com `.hist-streak .hs-c2` (0,2,0) contra (0,3,0) dela, a defasagem
+   era descartada em silêncio e as três camadas pulsavam em bloco. */
+.hist-streak:not([data-fase="0"]) .hs-c2 { animation-delay: -0.5s; }
+.hist-streak:not([data-fase="0"]) .hs-c3 { animation-delay: -1s; }
+.hist-streak[data-fase="3"] .hs-camada { animation-duration: 1.05s; }
 
 @media (prefers-reduced-motion: reduce) {
   .hist-streak .hs-camada { animation: none; }
