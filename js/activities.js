@@ -279,10 +279,16 @@
         `<div><span class="lv">${l5Kcal(act.calorias)}</span><span class="ll">calorias</span></div>` +
       '</div>';
 
+    /* Três estados, e o silêncio deixou de ser um deles (#299). Até a
+       v2.12.72 o mapa ausente era `display: none` — a única tela do app em
+       que a falha some sem deixar marca. "Sem GPS" e "não consegui buscar"
+       passam a ser frases diferentes, no molde do aviso de clima degradado
+       em rides.js. */
     const mapEl = $('last-activity-map');
     mapEl.innerHTML = '';
+    mapEl.classList.remove('no-map', 'map-erro');
+    if (act.mapaErro) { mapEl.classList.add('map-erro'); mapEl.innerHTML = AVISO_MAPA; return; }
     if (!window.L || !act.polyline) { mapEl.classList.add('no-map'); return; }
-    mapEl.classList.remove('no-map');
     const pts = decodePolyline(act.polyline);
     if (!pts.length) { mapEl.classList.add('no-map'); return; }
     if (_map) { _map.remove(); _map = null; }
@@ -428,16 +434,39 @@
      mapa compartilhado, o segundo caminho não repete o que o primeiro já trouxe. */
   const _detalhes = new Map();   // id (string) -> { polyline, zones }
 
+  /* Falha de BUSCA não entra no cache acima (#299). O cache vale a sessão
+     inteira porque polyline de atividade passada não muda — verdade para um
+     resultado, falso para um erro: guardar o item com `error` faria o filtro
+     `faltam` pular aquele id para sempre, e nem trocar de seção traria o
+     mapa. Este Set é o estado do ÚLTIMO pedido, e é o que deixa a tela dizer
+     "falhou" em vez de "sem mapa". */
+  const _falhasDetalhes = new Set();
+
   async function detalhesGarmin(ids) {
-    const faltam = [...new Set(ids.map(String))].filter((id) => !_detalhes.has(id));
+    const pedidos = [...new Set(ids.map(String))];
+    pedidos.forEach((id) => _falhasDetalhes.delete(id));
+    const faltam = pedidos.filter((id) => !_detalhes.has(id));
     if (!faltam.length) return;
     try {
       const r = await window.Api.get(`/garmin/activities/details?ids=${faltam.join(',')}`);
-      (r?.items || []).forEach((it) => _detalhes.set(String(it.id), it));
+      (r?.items || []).forEach((it) => {
+        // `not_found` é estável (a atividade não está no banco) e pode ser
+        // cacheado; `fetch_failed` é transitório e não pode.
+        if (it.error === 'fetch_failed') _falhasDetalhes.add(String(it.id));
+        else _detalhes.set(String(it.id), it);
+      });
     } catch (err) {
+      // O lote inteiro caiu (rede, 5xx, sessão). Sem marcar, `_detalhes.get`
+      // devolve undefined e os cinco quadros do card viram "sem mapa" — uma
+      // afirmação falsa sobre as cinco atividades.
       console.warn('[atividades] detalhes em lote falharam', err);
+      faltam.forEach((id) => _falhasDetalhes.add(id));
     }
   }
+
+  function mapaFalhou(id) { return _falhasDetalhes.has(String(id)); }
+
+  const AVISO_MAPA = '<span class="map-aviso"><i class="fa-solid fa-triangle-exclamation"></i> Garmin indisponível</span>';
 
   async function load() {
     const empty   = $('activities-empty');
@@ -472,11 +501,16 @@
         if (last.fonte === 'garmin') {
           await detalhesGarmin([last.id]);
           last.polyline = _detalhes.get(String(last.id))?.polyline;
+          last.mapaErro = mapaFalhou(last.id);
         } else {
           const detail = await window.Api.get(`/strava/activity/${last.id}`);
           last.polyline = detail?.polyline;
         }
-      } catch (_) {}
+      } catch (_) {
+        // Caminho da Strava: aqui a causa é comprovadamente falha de busca,
+        // e engolir isso era o que fazia o card mentir "sem mapa".
+        last.mapaErro = true;
+      }
 
       // Estes não filtram por ano (dados recentes): última atividade, semana
       // vs. semana passada e volume de treino das últimas 12 semanas.
@@ -943,10 +977,14 @@
     }).join('');
 
     /* Pinta o mini-mapa de uma das 5 a partir da polyline codificada. */
-    const pintarMapa = (a, i, enc) => {
+    const pintarMapa = (a, i, enc, erro) => {
       const mapEl = document.getElementById(`last5-map-${i}`);
-      if (!mapEl || !window.L) return;
+      if (!mapEl) return;
       if (!meuRender.valido(mapEl)) return;
+      // Sem Leaflet a função saía SEM marcar nada, deixando uma caixa de
+      // 130px vazia e muda — o mesmo silêncio da #299, em outro lugar.
+      if (!window.L) { mapEl.classList.add('no-map'); return; }
+      if (erro) { mapEl.classList.add('map-erro'); mapEl.innerHTML = AVISO_MAPA; return; }
       if (!enc) { mapEl.classList.add('no-map'); return; }
       const pts = decodePolyline(enc);
       if (!pts.length) { mapEl.classList.add('no-map'); return; }
@@ -976,7 +1014,7 @@
           const zEl = document.getElementById(`last5-zones-${i}`);
           if (zEl && zEl.isConnected) zEl.innerHTML = renderZonePie(det && det.zones);
         }
-        pintarMapa(a, i, det && det.polyline);
+        pintarMapa(a, i, det && det.polyline, mapaFalhou(a.id));
       });
     });
 
@@ -984,11 +1022,14 @@
     top5.forEach((a, i) => {
       if (a.fonte === 'garmin') return;
       window.Api.get(`/strava/activity/${a.id}`)
-        .then((res) => pintarMapa(a, i, res?.polyline))
+        .then((res) => pintarMapa(a, i, res?.polyline, false))
         .catch((err) => {
           if (!meuRender.valido()) return;
           console.warn('[last5] polyline Strava falhou', a.id, err);
-          document.getElementById(`last5-map-${i}`)?.classList.add('no-map');
+          // Aqui a causa é sabida: a busca falhou. Dizer "sem mapa" seria
+          // afirmar algo sobre a atividade que não se mediu.
+          const el = document.getElementById(`last5-map-${i}`);
+          if (el) { el.classList.add('map-erro'); el.innerHTML = AVISO_MAPA; }
         });
     });
 

@@ -89,6 +89,30 @@ test('id inexistente volta marcado, sem derrubar o lote inteiro', async () => {
   assert.deepEqual(porId.get(99999).zones, [], 'formato estável mesmo no erro');
 });
 
+test('falha na ida à Garmin devolve error: fetch_failed — não se confunde com "sem GPS"', async () => {
+  /* #299: até a v2.12.72 este item saía com `polyline: null` e mais nada —
+     o MESMO corpo de uma atividade que a Garmin respondeu não ter GPS. O
+     front não tinha como distinguir, então o mapa sumia calado tanto numa
+     pedalada de esteira quanto numa rota morta da Garmin (#298).
+
+     O harness não tem credenciais da Garmin, então a busca falha de
+     verdade: é o cenário exato que se quer travar. */
+  const r = await get('/api/garmin/activities/details?ids=102');
+  assert.equal(r.statusCode, 200, 'falha por item não derruba a requisição');
+  const [it] = r.json().items;
+  assert.equal(it.polyline, null);
+  assert.equal(it.error, 'fetch_failed', 'sem isto, o front afirma "sem GPS" sem ter medido');
+  assert.equal(it.cached, false);
+  assert.deepEqual(it.zones, [1, 2, 3, 4, 5], 'as zonas em cache vêm inteiras mesmo assim');
+});
+
+test('o que vem do cache NÃO carrega error — ausência de error é uma afirmação', async () => {
+  const r = await get('/api/garmin/activities/details?ids=101');
+  const [it] = r.json().items;
+  assert.equal(it.cached, true);
+  assert.equal(it.error, undefined);
+});
+
 test('zonas com JSON corrompido no banco não quebram a resposta', async () => {
   h.app.db.prepare('UPDATE garmin_activities SET hr_zones = ? WHERE id_garmin = ?').run('{nao-e-json', 101);
   const r = await get('/api/garmin/activities/details?ids=101');
