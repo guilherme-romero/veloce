@@ -111,6 +111,7 @@ for (const [status, causa] of INDISPONIVEIS) {
     assert.ok(err, 'deveria ter lançado');
     assert.equal(err.indisponivel, true);
     assert.equal(err.causa, causa);
+    assert.equal(err.status, status, 'o status viaja no erro — services/garmin.js decide com ele');
   });
 }
 
@@ -134,6 +135,20 @@ test('404 NÃO é indisponibilidade: é erro nosso de caminho', async () => {
     .then(() => null, (e) => e);
   assert.ok(err);
   assert.equal(err.indisponivel, false);
+  assert.equal(err.status, 404);
+});
+
+test('o status viaja em err.status e NUNCA em err.statusCode', async () => {
+  /* O Fastify lê `err.statusCode` de qualquer erro que escape de um handler
+     e responde com ele. Batizar o campo assim faria um 404 da Garmin virar
+     HTTP 404 da NOSSA rota de polyline, pulando o catch que devolve
+     { polyline: null, error: 'fetch_failed' } — a rota passaria a mentir
+     "atividade nao encontrada" para uma atividade que existe. */
+  const gp = moduloLimpo(); chamadas = [];
+  handler = comTokenOk({});
+  const err = await gp.get('/alvo-que-nao-existe').then(() => null, (e) => e);
+  assert.equal(err.status, 404);
+  assert.equal(err.statusCode, undefined, 'statusCode faria o Fastify responder 404 na nossa rota');
 });
 
 test('timeout e rede caída são indisponibilidade de transporte', async () => {

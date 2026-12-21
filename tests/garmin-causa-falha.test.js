@@ -101,10 +101,13 @@ function textoDaCausa(causa) {
   return linha || '';
 }
 
-test('as cinco causas que o backend classifica têm texto próprio na tela', () => {
+test('as seis causas que o backend classifica têm texto próprio na tela', () => {
   // Se o backend ganhar uma causa nova e a tela não, ela cai no padrão e a
   // mensagem volta a ser genérica — este teste é o que avisa.
-  for (const causa of ['auth', 'servidor', 'transporte', 'rate_limit', 'token']) {
+  //
+  // `rota_ausente` entrou na #298: a Garmin parou de expor o detalhe da
+  // atividade (404 em toda atividade) e o único sintoma era o mapa sumir.
+  for (const causa of ['auth', 'servidor', 'transporte', 'rate_limit', 'token', 'rota_ausente']) {
     assert.ok(textoDaCausa(causa), `falta texto para a causa "${causa}"`);
   }
 });

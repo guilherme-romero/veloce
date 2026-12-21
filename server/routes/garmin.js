@@ -303,7 +303,7 @@ async function routes(fastify) {
       const row = fastify.db.prepare('SELECT polyline FROM garmin_activities WHERE id_garmin = ?').get(id);
       if (!row) return reply.code(404).send({ error: 'atividade nao encontrada' });
       if (row.polyline) return { id, polyline: row.polyline, cached: true };
-      const polyline = await garmin.getActivityPolyline(id);
+      const polyline = await garmin.getActivityPolyline(id, { log: req.log });
       if (polyline) {
         fastify.db.prepare('UPDATE garmin_activities SET polyline = ? WHERE id_garmin = ?').run(polyline, id);
       }
@@ -361,7 +361,7 @@ async function routes(fastify) {
       // Uma atividade sem dado no banco custa até 2 chamadas à Garmin; as de
       // atividades diferentes correm em paralelo pelo Promise.all de fora.
       await Promise.all([
-        faltaPoly ? garmin.getActivityPolyline(id)
+        faltaPoly ? garmin.getActivityPolyline(id, { log: req.log })
           .then((p) => { if (p) { polyline = p; updPoly.run(p, id); } })
           .catch((err) => req.log.warn({ err, id }, 'garmin polyline em lote falhou')) : null,
         faltaZonas ? garmin.getActivityHrZones(id)

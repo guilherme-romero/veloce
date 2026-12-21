@@ -73,19 +73,27 @@ function erroIndisponivel(msg, causa) {
 }
 
 function classificar(status, corpo) {
+  /* O status viaja no erro, e o campo se chama `status` DE PROPÓSITO. O
+     Fastify lê `err.statusCode` de qualquer erro que escape de um handler e
+     responde com ele: batizar isto de `statusCode` faria um 404 da Garmin
+     virar HTTP 404 da NOSSA rota, pulando o catch que devolve
+     `{ polyline: null, error: 'fetch_failed' }`. */
+  const com = (err) => { err.status = status; return err; };
+
   // 401/403: chave revogada ou EXPIRADA. É o caminho pelo qual a morte da
   // chave se manifesta — não há como saber a validade dela por dentro, já
   // que o JWT carrega a validade do token de 24h, não a da chave.
   if (status === 401 || status === 403) {
-    return erroIndisponivel(`Personal API recusou a credencial (HTTP ${status}) — chave revogada ou expirada`, 'auth');
+    return com(erroIndisponivel(`Personal API recusou a credencial (HTTP ${status}) — chave revogada ou expirada`, 'auth'));
   }
-  if (status === 429) return erroIndisponivel('Personal API aplicou rate limit (HTTP 429)', 'rate_limit');
-  if (status >= 500)  return erroIndisponivel(`Personal API indisponível (HTTP ${status})`, 'servidor');
+  if (status === 429) return com(erroIndisponivel('Personal API aplicou rate limit (HTTP 429)', 'rate_limit'));
+  if (status >= 500)  return com(erroIndisponivel(`Personal API indisponível (HTTP ${status})`, 'servidor'));
   // 404 e outros 4xx: erro NOSSO (caminho errado, parâmetro inválido). Cair
-  // para o Python aqui mascararia um bug de código em vez de denunciá-lo.
+  // para o Python aqui mascararia um bug de código em vez de denunciá-lo —
+  // com UMA exceção medida, a da polyline, decidida em services/garmin.js.
   const err = new Error(`Personal API respondeu HTTP ${status}: ${String(corpo).slice(0, 200)}`);
   err.indisponivel = false;
-  return err;
+  return com(err);
 }
 
 async function _fetchComTimeout(url, opts) {
