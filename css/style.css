@@ -388,23 +388,30 @@ main {
    ⚠️ Nada de `display` em `#hist-kpis`, `#heatmap-card` e `#hist-month-filters`:
    esses três são alternados por `style="display:none"` INLINE, que vence
    qualquer regra daqui. Para eles só `order`, que convive com o inline. */
-#activities.ord-teste            { display: flex; flex-direction: column; }
+/* Grid de duas colunas, e não coluna simples, por causa de UMA linha: a
+   primeira, onde o título e o selo de ofensiva convivem (#314). Com flex em
+   coluna o selo só podia virar uma faixa própria abaixo do subtítulo. Todo o
+   resto atravessa as duas colunas e o efeito é o mesmo de uma coluna só. */
+#activities.ord-teste            { display: grid; grid-template-columns: 1fr auto; align-items: end; }
 #activities.ord-teste[hidden]    { display: none; }
 .ord-teste .section-head         { display: contents; }
 .ord-teste #activities-content   { display: contents; }
 .ord-teste #activities-content[hidden] { display: none; }
 
-.ord-teste .section-head > div       { order: 0; margin-bottom: 0; }
-.ord-teste #activities-empty         { order: 1; }
-.ord-teste #heatmap-card             { order: 2; }
-.ord-teste .activities-grid          { order: 3; }
-.ord-teste #volume-training-card     { order: 4; margin-top: 0; }
-.ord-teste #hist-year-filters        { order: 5; }
-.ord-teste #hist-month-filters       { order: 6; }
-.ord-teste #hist-kpis                { order: 7; }
-.ord-teste .volume-card              { order: 8; margin-top: 0; }
-.ord-teste #last5-card               { order: 9; margin-top: 0; }
-.ord-teste #review-card              { order: 10; margin-top: 0; }
+/* ⚠️ `.section-head > div` casa o SELO também — ele é um `div`. Sem o
+   `:not()`, o selo herda a coluna 1 e estica na largura inteira. */
+.ord-teste .section-head > div:not(.hist-streak) { order: 0; margin-bottom: 0; grid-column: 1; }
+.ord-teste .hist-streak              { grid-column: 2; justify-self: end; align-self: end; margin-left: 0; }
+.ord-teste #activities-empty         { order: 1; grid-column: 1 / -1; }
+.ord-teste #heatmap-card             { order: 2; grid-column: 1 / -1; }
+.ord-teste .activities-grid          { order: 3; grid-column: 1 / -1; }
+.ord-teste #volume-training-card     { order: 4; margin-top: 0; grid-column: 1 / -1; }
+.ord-teste #hist-year-filters        { order: 5; grid-column: 1 / -1; }
+.ord-teste #hist-month-filters       { order: 6; grid-column: 1 / -1; }
+.ord-teste #hist-kpis                { order: 7; grid-column: 1 / -1; }
+.ord-teste .volume-card              { order: 8; margin-top: 0; grid-column: 1 / -1; }
+.ord-teste #last5-card               { order: 9; margin-top: 0; grid-column: 1 / -1; }
+.ord-teste #review-card              { order: 10; margin-top: 0; grid-column: 1 / -1; }
 
 /* O `margin-bottom` do `.section-head` morre junto com o `display: contents`,
    e os `margin-top: 20px` inline dos cards viram espaçamento desigual no
