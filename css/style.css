@@ -368,6 +368,54 @@ main {
   background: var(--teal-dim); color: var(--teal);
 }
 
+/* ── Histórico: ordenação alternativa (#302) ──────────────────────────
+   Aba HISTORICO TESTE. É o MESMO DOM da aba Histórico — duplicar a seção
+   criaria ~40 IDs repetidos e `getElementById` devolveria sempre o primeiro,
+   fazendo a aba nova renderizar na velha, calada.
+
+   A ordem pedida atravessa TRÊS pais (o `.section-head`, os filhos diretos da
+   seção e o `#activities-content`), então `order:` sozinho não alcança: ele só
+   reordena irmãos. `display: contents` dissolve os dois contêineres
+   intermediários e promove os netos a itens do mesmo flex, o que torna a
+   reordenação inteira declarativa — nenhum nó se move, e por isso os canvas do
+   Chart.js e o mapa Leaflet atravessam a troca de aba sem repintar.
+
+   ⚠️ Os três `display` abaixo EXIGEM o par `[hidden]`: a regra do navegador
+   tem especificidade zero e perde para qualquer classe nossa — é a armadilha
+   da v2.12.14, e aqui ela morderia o `#activities-content` inteiro, que nasce
+   `hidden` e só abre quando há atividade.
+
+   ⚠️ Nada de `display` em `#hist-kpis`, `#heatmap-card` e `#hist-month-filters`:
+   esses três são alternados por `style="display:none"` INLINE, que vence
+   qualquer regra daqui. Para eles só `order`, que convive com o inline. */
+#activities.ord-teste            { display: flex; flex-direction: column; }
+#activities.ord-teste[hidden]    { display: none; }
+.ord-teste .section-head         { display: contents; }
+.ord-teste #activities-content   { display: contents; }
+.ord-teste #activities-content[hidden] { display: none; }
+
+.ord-teste .section-head > div       { order: 0; margin-bottom: 0; }
+.ord-teste #activities-empty         { order: 1; }
+.ord-teste #heatmap-card             { order: 2; }
+.ord-teste .activities-grid          { order: 3; }
+.ord-teste #volume-training-card     { order: 4; margin-top: 0; }
+.ord-teste #hist-year-filters        { order: 5; }
+.ord-teste #hist-month-filters       { order: 6; }
+.ord-teste #hist-kpis                { order: 7; }
+.ord-teste .volume-card              { order: 8; margin-top: 0; }
+.ord-teste #last5-card               { order: 9; margin-top: 0; }
+.ord-teste #review-card              { order: 10; margin-top: 0; }
+
+/* O `margin-bottom` do `.section-head` morre junto com o `display: contents`,
+   e os `margin-top: 20px` inline dos cards viram espaçamento desigual no
+   fluxo novo — o `gap` da coluna é quem passa a separar tudo. */
+#activities.ord-teste { gap: 20px; }
+
+/* Filtros fora do cabeçalho: faixa de duas linhas, ano em cima. A hierarquia
+   vira visual — mês só existe com ano escolhido (#245). */
+.ord-teste #hist-year-filters  { margin-top: 8px; }
+.ord-teste #hist-month-filters { margin-top: -10px; }
+
 /* ── Insights — topo Hi-Vis ──────────────────────────────────────────── */
 .ins-banner {
   display: flex; align-items: center; gap: 18px;
