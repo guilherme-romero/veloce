@@ -133,3 +133,24 @@ test('o botão ativo do nav é decidido por navBtn, não por seção', () => {
     'voltar a comparar por section acende as duas abas de Histórico juntas');
   assert.match(HTML, /id="nav-activities-teste"/, 'o botão da aba de teste sumiu do nav');
 });
+
+test('as margens dos painéis NÃO são inline — senão o gap não manda (#320)', () => {
+  /* Elas viviam em `style="margin-top:20px"` no markup, e inline vence folha:
+     o `margin-top: 0` desta ordenação era descartado, e a aba de teste ficava
+     com 40px entre cards (20 de gap + 20 de margem) contra os 20px da aba
+     original — 64px depois dos volumes. Nada quebrava; só ficava frouxo.
+
+     Medido com getBoundingClientRect nas duas abas, não estimado lendo CSS. */
+  for (const alvo of ['hist-kpis', 'heatmap-card', 'volume-training-card', 'last5-card', 'review-card']) {
+    const m = new RegExp(`id="${alvo}"[^>]*style="([^"]*)"`).exec(HTML);
+    if (m) {
+      assert.doesNotMatch(m[1], /margin/,
+        `#${alvo} voltou a ter margem inline — o gap da ordenação para de valer`);
+    }
+  }
+  assert.doesNotMatch(HTML, /class="card volume-card"[^>]*style="[^"]*margin/,
+    '.volume-card voltou a ter margem inline');
+  // E o lugar para onde elas foram.
+  assert.match(CSS, /#activities \.volume-card,[\s\S]{0,160}margin-top:\s*20px/,
+    'as margens têm de existir em CSS — a aba Histórico depende delas');
+});
