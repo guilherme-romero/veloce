@@ -34,6 +34,10 @@
     transporte: { o: 'Personal API inalcançável',           fazer: 'Timeout ou rede; o conector Python está cobrindo. Nada a fazer.' },
     rate_limit: { o: 'Personal API aplicou limite de uso',  fazer: 'Volta sozinho quando a janela de limite passar.' },
     token:      { o: 'Personal API devolveu token estranho',fazer: 'Formato inesperado na troca de chave — vale olhar o log se persistir.' },
+    // #298: em 21/12/2026 a Garmin parou de expor /activity-service/.../details
+    // (404 em TODA atividade, enquanto o resumo seguia em 200). Nada quebrou
+    // em tela porque o mapa só sumia — e sumir calado é o bug.
+    rota_ausente: { o: 'Personal API não expõe mais o detalhe da atividade', fazer: 'A rota do mapa devolve 404 desde 21/12/2026; o conector Python está cobrindo. Nada a fazer.' },
   };
   const CAUSA_PADRAO = { o: 'Personal API indisponível', fazer: 'O conector Python está cobrindo.' };
 

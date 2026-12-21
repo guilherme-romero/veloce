@@ -37,45 +37,84 @@ function isConfigured() {
    continua funcionando — CALADO. É a mesma armadilha da cascata de IA
    ("a cascata é resiliente e isso esconde provedor morto", #163), e a
    razão de `_ultimoProvedor` existir e de /api/garmin/status expor isso.
-   Não troque este registro por um log: log sem tela ninguém lê. */
+   Não troque este registro por um log: log sem tela ninguém lê.
+
+   ⚠️ A falha é POR ROTA, não por provedor (#298). Em 21/12/2026 a Personal
+   API passou a responder 404 em `/activity-service/activity/{id}/details`
+   — toda atividade, não uma — enquanto as rotas de saúde seguiam em 200.
+   Um slot único de falha não aguenta isso: o `daily-health` bem-sucedido do
+   sync de 30 em 30 min apagaria a falha da polyline e a tela voltaria a
+   dizer que está tudo bem. Daí o Map por rótulo abaixo. */
 let _ultimoProvedor = null;   // 'personal-api' | 'python'
-let _falhaPersonal  = null;   // { desde: ISO, erro: string, causa: string }
+let _falhasPersonal = new Map();   // rotulo -> { desde: ISO, erro, causa }
+
+/* A tela e o banco têm UM lugar para a falha (garmin_sync_meta), então a
+   mais ANTIGA entre as rotas é a que representa o estado — é ela que diz
+   "desde quando". O rótulo entra no texto do erro para a investigação não
+   ter de adivinhar qual rota caiu. */
+function _falhaRepresentativa() {
+  let escolhida = null;
+  for (const [rotulo, f] of _falhasPersonal) {
+    if (!escolhida || f.desde < escolhida.desde) escolhida = { ...f, rotulo };
+  }
+  if (!escolhida) return null;
+  return { desde: escolhida.desde, erro: `[${escolhida.rotulo}] ${escolhida.erro}`, causa: escolhida.causa };
+}
 
 function providerInfo() {
   return {
     personalApiConfigured: personal.isConfigured(),
     ultimoProvedor:        _ultimoProvedor,
-    personalApiFalha:      _falhaPersonal,
+    personalApiFalha:      _falhaRepresentativa(),
   };
 }
 
 /** Só para teste: zera o estado de provedor. */
-function _resetProvider() { _ultimoProvedor = null; _falhaPersonal = null; }
+function _resetProvider() { _ultimoProvedor = null; _falhasPersonal = new Map(); }
 
 /**
  * Tenta a Personal API e cai para o CLI só em INDISPONIBILIDADE — timeout,
  * rede, 401/403, 429 e 5xx. Resposta 200 com corpo vazio é verdade (dia sem
  * registro existe), e 404 é erro nosso de caminho: nos dois casos o
  * resultado da API é usado, senão o fallback mascararia um bug.
+ *
+ * `caiNo404` é a ÚNICA exceção a essa regra, e existe por medição, não por
+ * conveniência (#298, 21/12/2026): `/activity-service/activity/{id}/details`
+ * passou a responder `{"error":"NOT_FOUND","status":404}` para TODA
+ * atividade — inclusive as que já tinham polyline em cache —, enquanto o
+ * resumo `/activity-service/activity/{id}` seguia em 200. Não é caminho
+ * errado nosso: é rota que a Garmin deixou de expor. Foram testados
+ * `/detail`, `/splits`, `/geopolyline`, `/gpx`,
+ * `/download-service/export/gpx/activity/{id}` e `/typedsplits` — todos 404.
+ * O conector Python continua trazendo a polyline (medido: ~1s por atividade).
+ *
+ * Quem liga isso é o CHAMADOR, um por um. Generalizar para todos reabriria o
+ * buraco que a #186 fechou: erro nosso de caminho voltaria a ser mascarado
+ * por um fallback que funciona. E cair no 404 nunca é silencioso — a queda
+ * fica registrada com causa `rota_ausente` e chega à tela de Conexões.
  */
-async function _comFallback(rotulo, viaApi, viaCli, log = console) {
+async function _comFallback(rotulo, viaApi, viaCli, log = console, { caiNo404 = false } = {}) {
   if (personal.isConfigured()) {
     try {
       const r = await viaApi();
       _ultimoProvedor = 'personal-api';
-      if (_falhaPersonal) {
+      // Limpa só a falha DESTA rota: outra pode seguir fora (ver o bloco de
+      // estado acima). Limpar tudo era o que fazia o sync de saúde apagar a
+      // falha da polyline.
+      if (_falhasPersonal.delete(rotulo)) {
         log.warn?.(`[garmin] Personal API voltou em ${rotulo} — fallback encerrado`);
-        _falhaPersonal = null;
       }
       return r;
     } catch (err) {
-      if (!err.indisponivel) throw err;   // bug nosso: estoura, não disfarça
-      _falhaPersonal = {
-        desde: _falhaPersonal?.desde || new Date().toISOString(),
+      const rotaSumiu = caiNo404 && err.status === 404;
+      if (!err.indisponivel && !rotaSumiu) throw err;   // bug nosso: estoura, não disfarça
+      const causa = rotaSumiu ? 'rota_ausente' : (err.causa || 'desconhecida');
+      _falhasPersonal.set(rotulo, {
+        desde: _falhasPersonal.get(rotulo)?.desde || new Date().toISOString(),
         erro:  err.message,
-        causa: err.causa || 'desconhecida',
-      };
-      log.warn?.(`[garmin] Personal API indisponível em ${rotulo} (${_falhaPersonal.causa}) — caindo para o conector Python: ${err.message}`);
+        causa,
+      });
+      log.warn?.(`[garmin] Personal API indisponível em ${rotulo} (${causa}) — caindo para o conector Python: ${err.message}`);
     }
   }
   const r = await viaCli();
@@ -250,6 +289,9 @@ async function getActivityPolyline(activityId, { log } = {}) {
       return res.polyline || null;
     },
     log,
+    // O ÚNICO chamador com a exceção do 404 — a rota de detalhe da atividade
+    // sumiu da Personal API em 21/12/2026 (#298). Ver _comFallback.
+    { caiNo404: true },
   );
 }
 

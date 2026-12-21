@@ -64,6 +64,16 @@ function indisponivel(causa = 'servidor') {
   return e;
 }
 
+/* Erro que a Personal API produz para 4xx comum: NÃO é indisponibilidade, e
+   o status viaja em `status` (nunca `statusCode`, que o Fastify sequestraria
+   para responder com ele). É o molde do 404 que matou a polyline em
+   21/12/2026 — ver classificar() em services/garmin-personal.js. */
+function erroHttp(status) {
+  const e = new Error(`Personal API respondeu HTTP ${status}: {"error":"NOT_FOUND","status":${status}}`);
+  e.indisponivel = false; e.status = status;
+  return e;
+}
+
 test.after(() => { cp.spawn = spawnOriginal; delete require.cache[personalPath]; });
 
 /* ── Caminho feliz ───────────────────────────────────────────────────── */
@@ -171,11 +181,15 @@ test('API devolve LISTA VAZIA: o CLI não é chamado', async () => {
   assert.equal(g.providerInfo().ultimoProvedor, 'personal-api');
 });
 
-test('erro NÃO marcado como indisponivel estoura em vez de disfarçar', async () => {
+test('daily-health: erro NÃO marcado como indisponivel estoura em vez de disfarçar — nem mesmo 404', async () => {
   // 404 de caminho é bug nosso. Cair para o Python aqui faria o app funcionar
   // escondendo o defeito — o oposto do que se quer.
+  //
+  // O erro abaixo é EXATAMENTE o que a polyline passou a tolerar na #298
+  // (indisponivel:false + status 404). Este teste é o que prova que aquela
+  // exceção é estreita: ela vale por chamador, e aqui nada mudou.
   spawns = []; apiConfigurada = true;
-  apiHandler = async () => { const e = new Error('HTTP 404'); e.indisponivel = false; throw e; };
+  apiHandler = async () => { throw erroHttp(404); };
   const g = carregarComFalso();
 
   const err = await g.listDailyHealth(30).then(() => null, (e) => e);
@@ -217,6 +231,79 @@ test('polyline: API primeiro, CLI no fallback', async () => {
   assert.equal(await g2.getActivityPolyline(42, { log: { warn() {} } }), 'encoded-do-python');
   assert.equal(spawns.length, 1);
   assert.deepEqual(spawns[0], ['activity-polyline', '42']);
+});
+
+/* ── O 404 da polyline, que a #298 abriu ─────────────────────────────── */
+
+test('polyline: 404 cai para o Python — a rota /details sumiu da Personal API', async () => {
+  spawns = []; apiConfigurada = true;
+  polylineHandler = async () => { throw erroHttp(404); };
+  saidaCli = { polyline: 'encoded-do-python' };
+  const g = carregarComFalso();
+
+  assert.equal(await g.getActivityPolyline(42, { log: { warn() {} } }), 'encoded-do-python');
+  assert.equal(spawns.length, 1);
+  assert.deepEqual(spawns[0], ['activity-polyline', '42']);
+});
+
+test('polyline: a exceção é do 404, não de todo 4xx — 400 continua estourando', async () => {
+  // 400 é parâmetro errado NOSSO. Se o fallback cobrisse isso, um bug de
+  // código voltaria a virar app funcionando, que é o que a #186 impediu.
+  spawns = []; apiConfigurada = true;
+  polylineHandler = async () => { throw erroHttp(400); };
+  const g = carregarComFalso();
+
+  const err = await g.getActivityPolyline(42, { log: { warn() {} } }).then(() => null, (e) => e);
+  assert.ok(err, 'deveria propagar');
+  assert.match(err.message, /400/);
+  assert.equal(spawns.length, 0);
+});
+
+test('o 404 da polyline fica REGISTRADO — silêncio aqui é o bug da #298', async () => {
+  spawns = []; apiConfigurada = true;
+  polylineHandler = async () => { throw erroHttp(404); };
+  saidaCli = { polyline: 'encoded-do-python' };
+  const g = carregarComFalso();
+
+  await g.getActivityPolyline(42, { log: { warn() {} } });
+
+  const falha = g.providerInfo().personalApiFalha;
+  assert.ok(falha, 'a queda tem de chegar à tela, não só ao log');
+  assert.equal(falha.causa, 'rota_ausente');
+  assert.match(falha.erro, /activity-polyline/, 'o rótulo diz QUAL rota caiu');
+});
+
+test('sucesso em daily-health NÃO apaga a falha registrada pela polyline', async () => {
+  /* O modo de falha real: a rota do detalhe morreu e as de saúde seguiram
+     de pé. Com um slot único de falha, o sync de 30 em 30 min limparia o
+     registro e a tela de Conexões voltaria a dizer que está tudo bem —
+     exatamente o silêncio que a #298 existe para matar. */
+  spawns = []; apiConfigurada = true;
+  polylineHandler = async () => { throw erroHttp(404); };
+  apiHandler = async () => [{ data: '2026-12-21', passos: 2, _origem: 'personal-api' }];
+  saidaCli = { polyline: 'encoded-do-python' };
+  const g = carregarComFalso();
+
+  await g.getActivityPolyline(42, { log: { warn() {} } });
+  await g.listDailyHealth(30);
+
+  assert.equal(g.providerInfo().ultimoProvedor, 'personal-api');
+  const falha = g.providerInfo().personalApiFalha;
+  assert.ok(falha, 'a falha da polyline sobrevive ao sucesso da saúde');
+  assert.equal(falha.causa, 'rota_ausente');
+});
+
+test('a polyline voltando a 200 limpa só a falha dela', async () => {
+  spawns = []; apiConfigurada = true;
+  polylineHandler = async () => { throw erroHttp(404); };
+  saidaCli = { polyline: 'encoded-do-python' };
+  const g = carregarComFalso();
+  await g.getActivityPolyline(42, { log: { warn() {} } });
+  assert.ok(g.providerInfo().personalApiFalha);
+
+  polylineHandler = async () => 'encoded-da-api';
+  assert.equal(await g.getActivityPolyline(42, { log: { warn() {} } }), 'encoded-da-api');
+  assert.equal(g.providerInfo().personalApiFalha, null);
 });
 
 /* ── As cinco que a API não expõe seguem no Python, sempre ──────────── */
