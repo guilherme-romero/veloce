@@ -359,20 +359,30 @@
        gráfico continua sendo do ano (o filtro de mês não o reduz a uma barra),
        e o mês escolhido é que ganha contraste. Sem filtro, todas iguais.
 
-       #303 — a barra CHEIA é o estado normal, e o filtro é que apaga as
-       outras. Até a v2.12.74 a lima nascia em 0.5 e caía para 0.12: o
-       esmaecer existia, mas partindo de um tom que nunca foi sólido, então o
-       gráfico sem filtro já parecia desbotado. A magenta era 0.45 fixa e NÃO
-       participava — selecionar um mês destacava metade do gráfico.
+       #324 — os tons normais são os MESMOS do gráfico Volume de treino, que
+       fica logo abaixo na mesma tela: lima em 0.5 e magenta em 0.45. Dois
+       gráficos de barra irmãos, com a mesma legenda, pintados em tons
+       diferentes leem como se medissem coisas diferentes.
+
+       O destaque é o único desvio: o mês selecionado vai a 0.95. Sem filtro
+       de mês, NENHUMA barra é sólida — o gráfico é o do ano, e destaque sem
+       seleção não significaria nada.
+
+       Histórico, porque isto já oscilou duas vezes: até a v2.12.74 as outras
+       barras ESMAECIAM (0.12), o que deixava o gráfico inteiro desbotado no
+       estado comum (#308); na v2.12.75 todas viraram sólidas e o destaque
+       passou a esmaecer as demais a 0.15, forte demais para um gráfico que
+       continua sendo do ano inteiro.
 
        A linha de elevação fica de fora de propósito: é série contínua, e
        cortá-la em trechos opacos quebra a leitura da curva. */
-    const aceso = (i) => mesDestaque == null || (i + 1) === mesDestaque;
-    const APAGADO = 0.15;
-    const corBarra  = (i) => aceso(i) ? 'rgba(198,241,53,0.95)' : `rgba(198,241,53,${APAGADO})`;
-    const corBorda  = (i) => aceso(i) ? window.ChartBase.cor('lime') : 'rgba(198,241,53,0.25)';
-    const corCount  = (i) => aceso(i) ? 'rgba(236,58,139,0.95)' : `rgba(236,58,139,${APAGADO})`;
-    const corCountB = (i) => aceso(i) ? window.ChartBase.cor('magenta') : 'rgba(236,58,139,0.25)';
+    const BASE_KM  = 'rgba(198,241,53,0.5)';    // idêntico ao Volume de treino
+    const BASE_CNT = 'rgba(236,58,139,0.45)';   // idem
+    const destacado = (i) => mesDestaque != null && (i + 1) === mesDestaque;
+    const corBarra  = (i) => destacado(i) ? 'rgba(198,241,53,0.95)' : BASE_KM;
+    const corBorda  = ()  => window.ChartBase.cor('lime');
+    const corCount  = (i) => destacado(i) ? 'rgba(236,58,139,0.95)' : BASE_CNT;
+    const corCountB = ()  => window.ChartBase.cor('magenta');
     _volumeChart = new Chart(canvas, {
       data: {
         labels: buckets.map(b => b.label),
