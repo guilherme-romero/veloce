@@ -425,12 +425,14 @@ main {
    três cantos arredondados, girado 45°. Elas acendem EMPILHANDO — 2 semanas
    acende o contorno, 4 acrescenta a camada do meio, 5+ acrescenta o núcleo.
 
-   A escala de cor é INVERTIDA em relação ao modelo (#310): dourado por fora,
-   vermelho no núcleo. No modelo o vermelho era o contorno e o dourado o
-   miolo; aqui o vermelho é o estágio que se CONQUISTA, então ele fica por
-   último. O tamanho subiu 50% no mesmo passo — a 30px a camada do meio
-   ocupava área pequena demais e o degrau de 2 para 4 lia como "a chama
-   clareou", não como estágio novo.
+   A chama CRESCE a cada estágio (#312): 2 semanas acende só a menor, 4 a
+   média, 5+ a maior. Ou seja, acende de DENTRO PARA FORA — o contrário do
+   que a #304 fez, que nascia no tamanho máximo e ia ganhando miolo. As cores
+   do modelo ficam como estão (vermelho por fora, dourado no núcleo), então
+   no estágio final o selo é exatamente a chama do modelo.
+
+   O tamanho subiu 50% na #310 — a 30px o degrau de 2 para 4 ocupava área
+   pequena demais e lia como "a chama clareou", não como estágio novo.
 
    `margin-left: auto` posiciona à direita na LINHA do cabeçalho; `align-self:
    flex-end` faz o mesmo na COLUNA da ordenação alternativa (#302). Os dois
@@ -455,31 +457,40 @@ main {
   transform: rotate(45deg);
   background: var(--border);
 }
-.hs-c1 { inset: 0; }
-.hs-c2 { width: 35px; height: 35px; bottom: 3px; right: 3px; }
-.hs-c3 { width: 24px; height: 24px; bottom: 6px; right: 6px; }
+/* Centradas em X e deslocadas para BAIXO. As âncoras `bottom`/`right` do
+   modelo só funcionam enquanto as três estão visíveis juntas: com a menor
+   sozinha (fase 1), elas a jogariam para o canto inferior direito do quadro
+   de 45px. O deslocamento vertical é o que põe o núcleo na BASE da chama —
+   o efeito que as âncoras produziam de lado. */
+.hs-camada { left: 50%; top: 50%; }
+.hs-c1 { width: 45px; height: 45px; margin: -22px 0 0 -22px; }
+.hs-c2 { width: 35px; height: 35px; margin: -14px 0 0 -17px; }
+.hs-c3 { width: 24px; height: 24px; margin:  -7px 0 0 -12px; }
 
 /* Apagada (0–1 semana) é CINZA, nunca ausente: selo que some na maior parte do
    tempo não chega a ser descoberto, e some justamente quando o incentivo
    serviria para alguma coisa. As camadas internas ficam ocultas até acender. */
 .hist-streak[data-fase="0"] .hs-c2,
 .hist-streak[data-fase="0"] .hs-c3,
+.hist-streak[data-fase="1"] .hs-c1,
 .hist-streak[data-fase="1"] .hs-c2,
-.hist-streak[data-fase="1"] .hs-c3,
-.hist-streak[data-fase="2"] .hs-c3 { display: none; }
+.hist-streak[data-fase="2"] .hs-c1 { display: none; }
 
-.hist-streak:not([data-fase="0"]) .hs-c1 {
-  background: linear-gradient(135deg, #ffe600 0%, #ffae00 100%);
-  box-shadow: 0 0 15px rgba(255, 230, 0, 0.45);
+/* A camada acesa de cada fase é a mais externa VISÍVEL, e é ela que dá o
+   halo. Por isso cada uma traz o seu. */
+.hist-streak[data-fase="3"] .hs-c1 {
+  background: linear-gradient(135deg, #ff5e00 0%, #d91e00 100%);
+  box-shadow: 0 0 15px rgba(255, 80, 0, 0.5);
 }
 .hist-streak[data-fase="2"] .hs-c2,
 .hist-streak[data-fase="3"] .hs-c2 {
   background: linear-gradient(135deg, #ff9d00 0%, #ff4d00 100%);
 }
-.hist-streak[data-fase="3"] .hs-c3 {
-  background: linear-gradient(135deg, #ff5e00 0%, #d91e00 100%);
-  box-shadow: 0 0 12px rgba(255, 80, 0, 0.5);
+.hist-streak[data-fase="2"] .hs-c2 { box-shadow: 0 0 14px rgba(255, 120, 0, 0.5); }
+.hist-streak:not([data-fase="0"]) .hs-c3 {
+  background: linear-gradient(135deg, #ffe600 0%, #ffae00 100%);
 }
+.hist-streak[data-fase="1"] .hs-c3 { box-shadow: 0 0 12px rgba(255, 230, 0, 0.5); }
 
 .hist-streak-info { display: flex; flex-direction: column; line-height: 1.05; }
 .hist-streak-num {
