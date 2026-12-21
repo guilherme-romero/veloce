@@ -403,20 +403,35 @@ main {
 .ord-teste .section-head > div:not(.hist-streak) { order: 0; margin-bottom: 0; grid-column: 1; }
 .ord-teste .hist-streak              { grid-column: 2; justify-self: end; align-self: end; margin-left: 0; }
 .ord-teste #activities-empty         { order: 1; grid-column: 1 / -1; }
-.ord-teste #heatmap-card             { order: 2; grid-column: 1 / -1; margin-bottom: 0; }
+.ord-teste #heatmap-card             { order: 2; grid-column: 1 / -1; }
 .ord-teste .activities-grid          { order: 3; grid-column: 1 / -1; }
-.ord-teste #volume-training-card     { order: 4; margin-top: 0; grid-column: 1 / -1; }
+.ord-teste #volume-training-card     { order: 4; grid-column: 1 / -1; }
 .ord-teste #hist-year-filters        { order: 5; grid-column: 1 / -1; }
 .ord-teste #hist-month-filters       { order: 6; grid-column: 1 / -1; }
-.ord-teste #hist-kpis                { order: 7; grid-column: 1 / -1; margin-bottom: 0; }
-.ord-teste .volume-card              { order: 8; margin-top: 0; grid-column: 1 / -1; }
-.ord-teste #last5-card               { order: 9; margin-top: 0; grid-column: 1 / -1; }
-.ord-teste #review-card              { order: 10; margin-top: 0; grid-column: 1 / -1; }
+.ord-teste #hist-kpis                { order: 7; grid-column: 1 / -1; }
+.ord-teste .volume-card              { order: 8; grid-column: 1 / -1; }
+.ord-teste #last5-card               { order: 9; grid-column: 1 / -1; }
+.ord-teste #review-card              { order: 10; grid-column: 1 / -1; }
 
 /* O `margin-bottom` do `.section-head` morre junto com o `display: contents`,
    e as margens próprias dos cards somariam ao `gap` — o `gap` do grid é quem
    separa TUDO aqui, e por isso cada bloco zera a sua (#320). */
 #activities.ord-teste { gap: 20px; }
+
+/* As margens próprias dos painéis somariam ao `gap`, então cada um zera a
+   sua aqui (#322).
+
+   ⚠️ O prefixo `#activities` NÃO é decorativo: as margens-base são
+   `#activities .volume-card` (1,1,0) e `#activities #last5-card` (2,0,0), e
+   venceriam `.ord-teste .volume-card` (0,2,0) e `.ord-teste #last5-card`
+   (1,1,0). Escritas sem o prefixo, estas zeragens são descartadas EM
+   SILÊNCIO — a tela só fica frouxa, e a #320 saiu assim. */
+#activities.ord-teste #hist-kpis,
+#activities.ord-teste #heatmap-card      { margin-bottom: 0; }
+#activities.ord-teste .volume-card,
+#activities.ord-teste #volume-training-card,
+#activities.ord-teste #last5-card,
+#activities.ord-teste #review-card       { margin-top: 0; }
 
 /* Filtros fora do cabeçalho: faixa de duas linhas, ano em cima. A hierarquia
    vira visual — mês só existe com ano escolhido (#245). */

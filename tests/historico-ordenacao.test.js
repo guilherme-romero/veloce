@@ -154,3 +154,22 @@ test('as margens dos painéis NÃO são inline — senão o gap não manda (#320
   assert.match(CSS, /#activities \.volume-card,[\s\S]{0,160}margin-top:\s*20px/,
     'as margens têm de existir em CSS — a aba Histórico depende delas');
 });
+
+test('as zeragens de margem vencem as margens-base por especificidade (#322)', () => {
+  /* As margens-base são `#activities .volume-card` (1,1,0) e
+     `#activities #last5-card` (2,0,0). Uma zeragem escrita como
+     `.ord-teste .volume-card` (0,2,0) PERDE e é descartada em silêncio: a
+     tela só fica frouxa. Foi assim que a #320 saiu — e a minha verificação
+     não pegou porque a simulação no navegador usou `!important`, que mascara
+     exatamente este tipo de erro.
+
+     Lição embutida aqui: simulação com `!important` não prova especificidade. */
+  const bloco = /#activities\.ord-teste #hist-kpis,[\s\S]*?margin-top: 0; \}/.exec(CSS);
+  assert.ok(bloco, 'o bloco de zeragem de margens sumiu');
+  for (const alvo of ['#hist-kpis', '#heatmap-card', '.volume-card',
+                      '#volume-training-card', '#last5-card', '#review-card']) {
+    const re = new RegExp(`#activities\\.ord-teste ${alvo.replace(/[.#]/g, '\\$&')}\\b`);
+    assert.match(bloco[0], re,
+      `${alvo} precisa do prefixo #activities — sem ele a margem-base vence`);
+  }
+});
