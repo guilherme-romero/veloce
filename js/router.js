@@ -35,13 +35,6 @@
     { slug: 'bikes',           section: 'bikes',        navBtn: 'nav-bikes',        label: 'Bike' },
     { slug: 'passeios',        section: 'rides',        navBtn: 'nav-rides',        label: 'Passeios' },
     { slug: 'rotas',           section: 'routes',       navBtn: 'nav-routes',       label: 'Rotas' },
-    /* #302 — aba descartável de teste de ordenação. Aponta para a MESMA
-       <section id="activities">: o `ordem` abaixo é o que a diferencia, e o
-       router traduz isso numa classe. Fica ANTES das rotas de Histórico de
-       propósito — o `SECTION_TO_SLUG` é montado com "o último vence", e com
-       esta entrada por último o `scrollToSection('activities')` legado passaria
-       a cair na aba de teste. */
-    { slug: 'historico-teste', section: 'activities',   navBtn: 'nav-activities-teste', label: 'Histórico teste', ordem: 'teste' },
     { slug: 'atividades',      section: 'activities',   navBtn: 'nav-activities',   label: 'Histórico' },
     { slug: 'historico',       section: 'activities',   navBtn: 'nav-activities',   label: 'Histórico' },
     { slug: 'insights',        section: 'insights',     navBtn: 'nav-insights',     label: 'Insights' },
@@ -103,18 +96,14 @@
       }
     });
 
-    /* Atualiza nav: marca botão ativo.
-       Com duas rotas na MESMA seção (#302), casar por `section` acenderia os
-       dois botões — o desempate é o `navBtn` da rota corrente. */
+    /* Atualiza nav: marca botão ativo. O critério é o `navBtn` e não a
+       `section` porque vários slugs compartilham seção (`perfil`/`zonas`,
+       `atividades`/`historico`) — pelo botão, aliases da mesma tela acendem o
+       mesmo item sem caso especial. */
     ROUTES.forEach(r => {
       const btn = document.getElementById(r.navBtn);
       if (btn) btn.classList.toggle('active', r.navBtn === route.navBtn);
     });
-
-    /* #302 — ordenação alternativa da seção. A classe é toda a diferença entre
-       as duas abas de Histórico: o DOM é um só, e quem reordena é o CSS. */
-    const secao = document.getElementById(route.section);
-    if (secao) secao.classList.toggle('ord-teste', route.ordem === 'teste');
 
     // A Issue #93 escondia aqui o lápis da top bar fora da aba Perfil. A #138
     // removeu esse botão: o lápis do cartão de Perfil é permanente e vive

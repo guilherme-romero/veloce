@@ -368,88 +368,63 @@ main {
   background: var(--teal-dim); color: var(--teal);
 }
 
-/* ── Histórico: ordenação alternativa (#302) ──────────────────────────
-   Aba HISTORICO TESTE. É o MESMO DOM da aba Histórico — duplicar a seção
-   criaria ~40 IDs repetidos e `getElementById` devolveria sempre o primeiro,
-   fazendo a aba nova renderizar na velha, calada.
+/* ── Histórico: layout da seção ──────────────────────────────────────
+   A ordem dos painéis é: título, 90 dias, última atividade, volume de treino,
+   filtros, volumes, volume mensal, atividades, auto-registros. Ela atravessa
+   TRÊS pais no markup (o `.section-head`, os filhos diretos da seção e o
+   `#activities-content`), e `order:` só reordena irmãos — `display: contents`
+   dissolve os dois contêineres intermediários e promove os netos a itens do
+   mesmo grid, o que torna a ordenação inteira declarativa, sem mover nó.
 
-   A ordem pedida atravessa TRÊS pais (o `.section-head`, os filhos diretos da
-   seção e o `#activities-content`), então `order:` sozinho não alcança: ele só
-   reordena irmãos. `display: contents` dissolve os dois contêineres
-   intermediários e promove os netos a itens do mesmo flex, o que torna a
-   reordenação inteira declarativa — nenhum nó se move, e por isso os canvas do
-   Chart.js e o mapa Leaflet atravessam a troca de aba sem repintar.
+   É grid de duas colunas, e não coluna simples, por causa de UMA linha: a
+   primeira, onde o título e o selo de ofensiva convivem. Todo o resto
+   atravessa as duas colunas, e para eles o efeito é o de uma coluna só.
 
-   ⚠️ Os três `display` abaixo EXIGEM o par `[hidden]`: a regra do navegador
-   tem especificidade zero e perde para qualquer classe nossa — é a armadilha
-   da v2.12.14, e aqui ela morderia o `#activities-content` inteiro, que nasce
-   `hidden` e só abre quando há atividade.
+   O `gap` é o ÚNICO separador: nenhum painel tem margem própria. Enquanto
+   havia duas ordenações conviveram margem e `gap`, e elas somavam — 40px
+   entre cards onde se esperava 20, 64px depois dos volumes (#320/#322).
+
+   ⚠️ Chegou aqui por experimento (#302: uma aba paralela sobre o MESMO DOM,
+   porque duplicar a seção criaria ~40 IDs repetidos e `getElementById`
+   devolveria sempre o primeiro). Promovido em #326 depois de doze releases de
+   calibração contra a tela.
+
+   ⚠️ O escopo `#activities` NÃO é decorativo: `.section-head` é usado por
+   Perfil, Passeios, Insights e Conexões. Um `.section-head { display:
+   contents }` solto dissolve o cabeçalho daquelas telas também.
+
+   ⚠️ Os `display` abaixo EXIGEM o par `[hidden]`: a regra do navegador tem
+   especificidade zero e perde para qualquer seletor nosso. Aqui ela morderia
+   o `#activities-content` inteiro, que nasce `hidden` e só abre quando há
+   atividade.
 
    ⚠️ Nada de `display` em `#hist-kpis`, `#heatmap-card` e `#hist-month-filters`:
    esses três são alternados por `style="display:none"` INLINE, que vence
    qualquer regra daqui. Para eles só `order`, que convive com o inline. */
-/* Grid de duas colunas, e não coluna simples, por causa de UMA linha: a
-   primeira, onde o título e o selo de ofensiva convivem (#314). Com flex em
-   coluna o selo só podia virar uma faixa própria abaixo do subtítulo. Todo o
-   resto atravessa as duas colunas e o efeito é o mesmo de uma coluna só. */
-#activities.ord-teste            { display: grid; grid-template-columns: 1fr auto; align-items: end; }
-#activities.ord-teste[hidden]    { display: none; }
-.ord-teste .section-head         { display: contents; }
-.ord-teste #activities-content   { display: contents; }
-.ord-teste #activities-content[hidden] { display: none; }
+#activities                      { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 20px; }
+#activities[hidden]              { display: none; }
+#activities .section-head        { display: contents; }
+#activities #activities-content  { display: contents; }
+#activities #activities-content[hidden] { display: none; }
 
 /* ⚠️ `.section-head > div` casa o SELO também — ele é um `div`. Sem o
    `:not()`, o selo herda a coluna 1 e estica na largura inteira. */
-.ord-teste .section-head > div:not(.hist-streak) { order: 0; margin-bottom: 0; grid-column: 1; }
-.ord-teste .hist-streak              { grid-column: 2; justify-self: end; align-self: end; margin-left: 0; }
-.ord-teste #activities-empty         { order: 1; grid-column: 1 / -1; }
-.ord-teste #heatmap-card             { order: 2; grid-column: 1 / -1; }
-.ord-teste .activities-grid          { order: 3; grid-column: 1 / -1; }
-.ord-teste #volume-training-card     { order: 4; grid-column: 1 / -1; }
-.ord-teste #hist-year-filters        { order: 5; grid-column: 1 / -1; }
-.ord-teste #hist-month-filters       { order: 6; grid-column: 1 / -1; }
-.ord-teste #hist-kpis                { order: 7; grid-column: 1 / -1; }
-.ord-teste .volume-card              { order: 8; grid-column: 1 / -1; }
-.ord-teste #last5-card               { order: 9; grid-column: 1 / -1; }
-.ord-teste #review-card              { order: 10; grid-column: 1 / -1; }
+#activities .section-head > div:not(.hist-streak) { order: 0; margin-bottom: 0; grid-column: 1; }
+#activities #activities-empty        { order: 1; grid-column: 1 / -1; }
+#activities #heatmap-card            { order: 2; grid-column: 1 / -1; }
+#activities .activities-grid         { order: 3; grid-column: 1 / -1; }
+#activities #volume-training-card    { order: 4; grid-column: 1 / -1; }
+#activities #hist-year-filters       { order: 5; grid-column: 1 / -1; }
+#activities #hist-month-filters      { order: 6; grid-column: 1 / -1; }
+#activities #hist-kpis               { order: 7; grid-column: 1 / -1; }
+#activities .volume-card             { order: 8; grid-column: 1 / -1; }
+#activities #last5-card              { order: 9; grid-column: 1 / -1; }
+#activities #review-card             { order: 10; grid-column: 1 / -1; }
 
-/* O `margin-bottom` do `.section-head` morre junto com o `display: contents`,
-   e as margens próprias dos cards somariam ao `gap` — o `gap` do grid é quem
-   separa TUDO aqui, e por isso cada bloco zera a sua (#320). */
-#activities.ord-teste { gap: 20px; }
-
-/* As margens próprias dos painéis somariam ao `gap`, então cada um zera a
-   sua aqui (#322).
-
-   ⚠️ O prefixo `#activities` NÃO é decorativo: as margens-base são
-   `#activities .volume-card` (1,1,0) e `#activities #last5-card` (2,0,0), e
-   venceriam `.ord-teste .volume-card` (0,2,0) e `.ord-teste #last5-card`
-   (1,1,0). Escritas sem o prefixo, estas zeragens são descartadas EM
-   SILÊNCIO — a tela só fica frouxa, e a #320 saiu assim. */
-#activities.ord-teste #hist-kpis,
-#activities.ord-teste #heatmap-card      { margin-bottom: 0; }
-#activities.ord-teste .volume-card,
-#activities.ord-teste #volume-training-card,
-#activities.ord-teste #last5-card,
-#activities.ord-teste #review-card       { margin-top: 0; }
-
-/* Filtros fora do cabeçalho: faixa de duas linhas, ano em cima. A hierarquia
-   vira visual — mês só existe com ano escolhido (#245). */
-.ord-teste #hist-month-filters { margin-top: -10px; }
-/* ── Histórico: espaçamento entre os painéis (#320) ──────────────────
-   Estas margens viviam INLINE no index.html, e inline vence folha: o
-   `margin-top: 0` da ordenação alternativa (#302) nunca valeu, e a aba de
-   teste ficou com 40px entre cards (20 de `gap` + 20 de margem) contra os
-   20px da aba original — e 64px depois dos volumes. Medido, não estimado.
-
-   Aqui os valores são os mesmos de antes, então a aba Histórico não muda um
-   pixel; o que muda é poderem ser sobrescritos. */
-#activities #hist-kpis    { margin-bottom: 24px; }
-#activities #heatmap-card { margin-bottom: 20px; }
-#activities .volume-card,
-#activities #volume-training-card,
-#activities #last5-card,
-#activities #review-card  { margin-top: 20px; }
+/* Os filtros são faixa de duas linhas, ano em cima: a hierarquia vira visual
+   — mês só existe com ano escolhido (#245). O recuo negativo é o que aproxima
+   a fileira de meses da de anos sem encostar. */
+#activities #hist-month-filters { margin-top: -10px; }
 
 /* ── Histórico: selo de ofensiva (#304) ─────────────────────────────
    Sequência em SEMANAS (Utils.calcTrainingStreak), não em dias: é a métrica
@@ -472,12 +447,12 @@ main {
    camadas, os halos e os dois tipos. Mexer numa só desalinha o conjunto —
    as camadas são centradas por recuo negativo, não por `inset`.
 
-   `margin-left: auto` posiciona à direita na LINHA do cabeçalho; `align-self:
-   flex-end` faz o mesmo na COLUNA da ordenação alternativa (#302). Os dois
-   juntos dispensam seletor condicional por aba. */
+   O selo divide a primeira linha do grid com o título: coluna 2, encostado à
+   direita. O `justify-self` não é opcional — sem ele o item estica na coluna
+   e o pill atravessa a página (#314). */
 .hist-streak {
   display: flex; align-items: center; gap: 15px;
-  margin-left: auto; align-self: flex-end;
+  grid-column: 2; justify-self: end; align-self: end;
   padding: 10px 20px 10px 13px;
   background: var(--surface2); border: 1px solid var(--border);
   border-radius: 999px;
