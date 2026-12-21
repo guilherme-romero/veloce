@@ -1348,7 +1348,24 @@ main {
   overflow: hidden;
   isolation: isolate;
 }
-.last-activity-map.no-map { display: none; }
+/* #299: era `display: none` — a única tela do app em que a falha some sem
+   deixar marca. Agora diz "sem mapa", igual ao card das Últimas 5. */
+.last-activity-map.no-map {
+  display: flex; align-items: center; justify-content: center;
+  color: var(--muted2); font-size: 11px;
+}
+.last-activity-map.no-map::before { content: 'sem mapa'; }
+
+/* Falha de BUSCA, que é outra frase: âmbar, como o clima degradado em
+   rides.js. A classe entra NO LUGAR de `no-map`, nunca junto — senão o
+   ::before acima aparece ao lado do aviso. O ícone é elemento, não
+   `content`, para não depender do codepoint do Font Awesome. */
+.last-activity-map.map-erro,
+.last5-map.map-erro {
+  display: flex; align-items: center; justify-content: center;
+  gap: 6px; text-align: center;
+  color: var(--amber); font-size: 11px;
+}
 
 .week-card { padding: 18px; }
 .week-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-top: 8px; }

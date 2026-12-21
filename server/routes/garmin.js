@@ -341,6 +341,7 @@ async function routes(fastify) {
       return reply.code(400).send({ error: 'id invalido' });
     }
 
+    const t0 = Date.now();
     const sel = fastify.db.prepare('SELECT id_garmin, polyline, hr_zones FROM garmin_activities WHERE id_garmin = ?');
     const updPoly  = fastify.db.prepare('UPDATE garmin_activities SET polyline = ? WHERE id_garmin = ?');
     const updZonas = fastify.db.prepare('UPDATE garmin_activities SET hr_zones = ? WHERE id_garmin = ?');
@@ -358,19 +359,45 @@ async function routes(fastify) {
       const faltaZonas = zones === null;
       if (!faltaPoly && !faltaZonas) return { id, polyline, zones, cached: true };
 
+      /* `error` por item, e a ausência dele é uma AFIRMAÇÃO (#299).
+         Até a v2.12.72 o catch abaixo só logava, e o item saía com
+         `polyline: null` sem mais nada — o mesmo corpo que uma atividade
+         genuinamente sem GPS. O front não tinha como distinguir, então o
+         mapa sumia calado tanto numa Garmin fora do ar quanto numa pedalada
+         de esteira. Foi assim que a rota morta da #298 passou despercebida.
+
+         O contrato agora:
+           polyline: "..."                    → tem mapa
+           polyline: null, sem `error`        → a Garmin respondeu: não há GPS
+           polyline: null, error:'fetch_failed' → a busca falhou; o dado pode existir
+
+         As zonas seguem virando [] em falha, sem campo próprio: não há
+         superfície de erro no gráfico de zonas para alimentar, e inventar uma
+         aqui seria escopo de outra fatia. É assimetria consciente, não
+         esquecimento. */
+      let polyErro = null;
       // Uma atividade sem dado no banco custa até 2 chamadas à Garmin; as de
       // atividades diferentes correm em paralelo pelo Promise.all de fora.
       await Promise.all([
         faltaPoly ? garmin.getActivityPolyline(id, { log: req.log })
           .then((p) => { if (p) { polyline = p; updPoly.run(p, id); } })
-          .catch((err) => req.log.warn({ err, id }, 'garmin polyline em lote falhou')) : null,
+          .catch((err) => { req.log.warn({ err, id }, 'garmin polyline em lote falhou'); polyErro = 'fetch_failed'; }) : null,
         faltaZonas ? garmin.getActivityHrZones(id)
           // Cacheia até vazio, para não repetir a ida à Garmin (igual à rota unitária).
           .then((z) => { zones = z || []; updZonas.run(JSON.stringify(zones), id); })
           .catch((err) => { req.log.warn({ err, id }, 'garmin hr-zones em lote falhou'); zones = []; }) : null,
       ]);
-      return { id, polyline, zones: zones || [], cached: false };
+      return { id, polyline, zones: zones || [], cached: false, ...(polyErro ? { error: polyErro } : {}) };
     }));
+
+    /* Instrumentação do custo (#298): desde que a polyline voltou ao conector
+       Python, cada busca é um spawn, e `_runExclusive` em services/garmin.js é
+       uma fila GLOBAL — compartilhada com o sync. O Promise.all acima dá
+       paralelismo nominal que a fila anula, então o lote pode esperar atrás de
+       um sync de saúde. Medir antes de otimizar: o conserto certo é preencher
+       a polyline no scheduler, não paralelizar contra o rate limit da Garmin. */
+    const buscados = items.filter((i) => i.cached === false).length;
+    if (buscados) req.log.info({ ms: Date.now() - t0, ids: ids.length, buscados }, 'garmin detalhes em lote');
 
     return { items };
   });
