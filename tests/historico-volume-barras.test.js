@@ -68,3 +68,15 @@ test('a linha de elevação NÃO esmaece', () => {
   assert.doesNotMatch(trecho, /aceso\(|APAGADO/,
     'a elevação é linha, não barra — ela não participa do esmaecimento');
 });
+
+test('"sem destaque" chega como null, nunca como a string \'all\' (#308)', () => {
+  /* `_histMonth` vale 'all' enquanto nenhum mês é escolhido — o estado mais
+     comum da tela. Repassado cru, `(i + 1) === 'all'` é falso para os doze
+     meses e o gráfico INTEIRO sai apagado. O bug viveu desde a #245 escondido
+     atrás de um tom apagado parecido demais com o normal (0.12 contra 0.5):
+     parecia escolha de estilo. A ausência de destaque tem UMA representação. */
+  const chamada = /renderVolume\(([\s\S]*?)\n    \);/.exec(JS);
+  assert.ok(chamada, 'a chamada de renderVolume sumiu de applyYearFilter');
+  assert.match(chamada[1], /_histMonth === 'all'\s*\)?\s*\?\s*null/,
+    "o mês 'all' tem de virar null antes de chegar ao gráfico");
+});

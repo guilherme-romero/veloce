@@ -254,7 +254,12 @@
     const doAno = window.ActivityStats.filtrarPorPeriodo(_histAll, _histYear, 'all');
     renderVolume(
       _histYear === 'all' ? bucketByCalendarMonth(_histAll) : bucketMonthsOfYear(doAno, _histYear),
-      _histYear === 'all' ? null : _histMonth
+      /* #308 — `_histMonth` vale a STRING 'all' quando nenhum mês foi
+         escolhido, e `renderVolume` só entende `null` como "sem destaque".
+         Repassando 'all', o teste `(i + 1) === mesDestaque` falhava para os
+         doze meses e o gráfico INTEIRO saía apagado — no estado mais comum da
+         tela. A ausência de destaque tem uma representação só: `null`. */
+      (_histYear === 'all' || _histMonth === 'all') ? null : _histMonth
     );
     renderLast5(acts);
   }
