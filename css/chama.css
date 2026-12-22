@@ -1,0 +1,107 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   CHAMA DE OFENSIVA — compartilhada entre desktop e mobile.
+
+   Mora num arquivo próprio, carregado pelo index.html E pelo mobile.html
+   (mesmo padrão de css/bikes.css), porque a forma dela levou seis releases
+   de calibração contra a tela (#304, #310, #312, #316, #318). Uma segunda
+   cópia divergiria no primeiro ajuste, e o jeito de descobrir seria alguém
+   reparar que o celular tem outra chama.
+
+   CONTRATO — quem usa precisa de três coisas:
+     1. um elemento `.chama-host` com `data-fase="0|1|2|3"`;
+     2. dentro dele, `.chama` com as três camadas `.hs-c1/2/3`;
+     3. `--chama` definido no host (o tamanho; tudo mais deriva dele).
+
+   A chama CRESCE a cada estágio — 2 semanas acende só a menor, 4 a média,
+   5+ a maior —, e as cores são as do modelo: dourado no núcleo, vermelho por
+   fora. Então o dourado é o primeiro degrau e o vermelho o conquistado.
+
+   ⚠️ Toda medida é calculada a partir de `--chama`. Antes eram oito valores
+   soltos com um aviso em comentário dizendo "mexer numa só desalinha o
+   conjunto"; agora a proporção é estrutural, e mudar o tamanho é mudar UM
+   número — que é o que torna duas escalas (51px no desktop, menor no
+   celular) possíveis sem uma segunda calibração.
+═══════════════════════════════════════════════════════════════════════ */
+
+.chama {
+  position: relative; display: block;
+  width: var(--chama); height: var(--chama);
+  flex: 0 0 var(--chama);
+}
+
+/* Cada camada é um quadrado com três cantos arredondados, girado 45°: o
+   canto reto vira a ponta da chama. Centradas em X e deslocadas para BAIXO,
+   o que põe o núcleo na BASE — as âncoras `bottom`/`right` do modelo só
+   funcionam com as três visíveis juntas, e deixariam a menor sozinha
+   encostada no canto. */
+.hs-camada {
+  position: absolute; display: block;
+  left: 50%; top: 50%;
+  border-radius: 0 50% 50% 50%;
+  transform: rotate(45deg);
+  background: var(--border);
+}
+.hs-c1 {
+  width: var(--chama); height: var(--chama);
+  margin: calc(var(--chama) * -0.49) 0 0 calc(var(--chama) * -0.49);
+}
+.hs-c2 {
+  width: calc(var(--chama) * 0.784); height: calc(var(--chama) * 0.784);
+  margin: calc(var(--chama) * -0.314) 0 0 calc(var(--chama) * -0.392);
+}
+.hs-c3 {
+  width: calc(var(--chama) * 0.529); height: calc(var(--chama) * 0.529);
+  margin: calc(var(--chama) * -0.157) 0 0 calc(var(--chama) * -0.255);
+}
+
+/* Apagada (0–1 semana) é CINZA, nunca ausente: selo que some na maior parte
+   do tempo não chega a ser descoberto, e sumiria justamente quando o
+   incentivo teria serventia. */
+.chama-host[data-fase="0"] .hs-c2,
+.chama-host[data-fase="0"] .hs-c3,
+.chama-host[data-fase="1"] .hs-c1,
+.chama-host[data-fase="1"] .hs-c2,
+.chama-host[data-fase="2"] .hs-c1 { display: none; }
+
+/* A camada acesa de cada fase é a mais externa VISÍVEL, e é ela que dá o
+   halo. Por isso cada uma traz o seu. */
+.chama-host[data-fase="3"] .hs-c1 {
+  background: linear-gradient(135deg, #ff5e00 0%, #d91e00 100%);
+  box-shadow: 0 0 calc(var(--chama) * 0.333) rgba(255, 80, 0, 0.5);
+}
+.chama-host[data-fase="2"] .hs-c2,
+.chama-host[data-fase="3"] .hs-c2 {
+  background: linear-gradient(135deg, #ff9d00 0%, #ff4d00 100%);
+}
+.chama-host[data-fase="2"] .hs-c2 {
+  box-shadow: 0 0 calc(var(--chama) * 0.314) rgba(255, 120, 0, 0.5);
+}
+.chama-host:not([data-fase="0"]) .hs-c3 {
+  background: linear-gradient(135deg, #ffe600 0%, #ffae00 100%);
+}
+.chama-host[data-fase="1"] .hs-c3 {
+  box-shadow: 0 0 calc(var(--chama) * 0.275) rgba(255, 230, 0, 0.5);
+}
+
+@keyframes hs-pulso {
+  from { transform: rotate(45deg) scale(0.94); }
+  to   { transform: rotate(45deg) scale(1.1); }
+}
+.chama-host:not([data-fase="0"]) .hs-camada {
+  animation: hs-pulso 1.5s infinite alternate ease-in-out;
+}
+/* As camadas internas pulsam DEFASADAS da externa: em fase, o conjunto só
+   muda de escala e parece um zoom; defasadas, o miolo avança e recua dentro
+   da chama, que é o que lê como fogo.
+
+   ⚠️ Os seletores repetem o `:not([data-fase="0"])` por ESPECIFICIDADE: a
+   regra acima usa o atalho `animation`, que reescreve `animation-delay` para
+   zero. Com (0,2,0) contra (0,3,0) dela, a defasagem era descartada em
+   silêncio e as três camadas pulsavam em bloco. */
+.chama-host:not([data-fase="0"]) .hs-c2 { animation-delay: -0.5s; }
+.chama-host:not([data-fase="0"]) .hs-c3 { animation-delay: -1s; }
+.chama-host[data-fase="3"] .hs-camada { animation-duration: 1.05s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .chama-host .hs-camada { animation: none; }
+}

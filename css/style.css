@@ -431,30 +431,20 @@ main {
 #activities #hist-month-filters { margin-top: -10px; }
 
 /* ── Histórico: selo de ofensiva (#304) ─────────────────────────────
-   Sequência em SEMANAS (Utils.calcTrainingStreak), não em dias: é a métrica
-   que o heatmap e o Início já mostram, e inventar uma segunda unidade para o
-   mesmo conceito é o defeito que js/utils.js existe para evitar.
+   A sequência é em SEMANAS (Utils.calcTrainingStreak), não em dias: é a
+   métrica que o heatmap e o Início já mostram, e inventar uma segunda
+   unidade para o mesmo conceito é o defeito que js/utils.js existe para
+   evitar.
 
-   A chama são três camadas aninhadas, herdadas do modelo em
-   treino_bike_docs/Melhorias/ofensiva_dias.txt: cada uma é um quadrado com
-   três cantos arredondados, girado 45°. Elas acendem EMPILHANDO — 2 semanas
-   acende o contorno, 4 acrescenta a camada do meio, 5+ acrescenta o núcleo.
-
-   A chama CRESCE a cada estágio (#312): 2 semanas acende só a menor, 4 a
-   média, 5+ a maior. Ou seja, acende de DENTRO PARA FORA — o contrário do
-   que a #304 fez, que nascia no tamanho máximo e ia ganhando miolo. As cores
-   do modelo ficam como estão (vermelho por fora, dourado no núcleo), então
-   no estágio final o selo é exatamente a chama do modelo.
-
-   A chama mede 51px, calibrada em três passos contra a tela (30 → 45 → 68 →
-   51). Medidas DERIVADAS desta: as três larguras, os recuos que centram as
-   camadas, os halos e os dois tipos. Mexer numa só desalinha o conjunto —
-   as camadas são centradas por recuo negativo, não por `inset`.
+   ⚠️ A CHAMA em si mora em css/chama.css, compartilhada com o mobile
+   (#332). Aqui fica só o pill que a embrulha. Para usá-la bastam a classe
+   `chama-host`, o `data-fase` e o `--chama` abaixo.
 
    O selo divide a primeira linha do grid com o título: coluna 2, encostado à
    direita. O `justify-self` não é opcional — sem ele o item estica na coluna
    e o pill atravessa a página (#314). */
 .hist-streak {
+  --chama: 51px;
   display: flex; align-items: center; gap: 15px;
   grid-column: 2; justify-self: end; align-self: end;
   padding: 10px 20px 10px 13px;
@@ -463,51 +453,6 @@ main {
 }
 /* O `[hidden]` do navegador tem especificidade zero e perde do display acima. */
 .hist-streak[hidden] { display: none; }
-
-.hist-streak-flame {
-  position: relative; display: block;
-  width: 51px; height: 51px; flex: 0 0 51px;
-}
-.hs-camada {
-  position: absolute; display: block;
-  border-radius: 0 50% 50% 50%;
-  transform: rotate(45deg);
-  background: var(--border);
-}
-/* Centradas em X e deslocadas para BAIXO. As âncoras `bottom`/`right` do
-   modelo só funcionam enquanto as três estão visíveis juntas: com a menor
-   sozinha (fase 1), elas a jogariam para o canto inferior direito do quadro
-   de 45px. O deslocamento vertical é o que põe o núcleo na BASE da chama —
-   o efeito que as âncoras produziam de lado. */
-.hs-camada { left: 50%; top: 50%; }
-.hs-c1 { width: 51px; height: 51px; margin: -25px 0 0 -25px; }
-.hs-c2 { width: 40px; height: 40px; margin: -16px 0 0 -20px; }
-.hs-c3 { width: 27px; height: 27px; margin:  -8px 0 0 -13px; }
-
-/* Apagada (0–1 semana) é CINZA, nunca ausente: selo que some na maior parte do
-   tempo não chega a ser descoberto, e some justamente quando o incentivo
-   serviria para alguma coisa. As camadas internas ficam ocultas até acender. */
-.hist-streak[data-fase="0"] .hs-c2,
-.hist-streak[data-fase="0"] .hs-c3,
-.hist-streak[data-fase="1"] .hs-c1,
-.hist-streak[data-fase="1"] .hs-c2,
-.hist-streak[data-fase="2"] .hs-c1 { display: none; }
-
-/* A camada acesa de cada fase é a mais externa VISÍVEL, e é ela que dá o
-   halo. Por isso cada uma traz o seu. */
-.hist-streak[data-fase="3"] .hs-c1 {
-  background: linear-gradient(135deg, #ff5e00 0%, #d91e00 100%);
-  box-shadow: 0 0 17px rgba(255, 80, 0, 0.5);
-}
-.hist-streak[data-fase="2"] .hs-c2,
-.hist-streak[data-fase="3"] .hs-c2 {
-  background: linear-gradient(135deg, #ff9d00 0%, #ff4d00 100%);
-}
-.hist-streak[data-fase="2"] .hs-c2 { box-shadow: 0 0 16px rgba(255, 120, 0, 0.5); }
-.hist-streak:not([data-fase="0"]) .hs-c3 {
-  background: linear-gradient(135deg, #ffe600 0%, #ffae00 100%);
-}
-.hist-streak[data-fase="1"] .hs-c3 { box-shadow: 0 0 14px rgba(255, 230, 0, 0.5); }
 
 .hist-streak-info { display: flex; flex-direction: column; line-height: 1.05; }
 .hist-streak-num {
@@ -518,31 +463,6 @@ main {
 .hist-streak-cap {
   font-size: 14px; font-weight: 700; letter-spacing: 0.06em;
   text-transform: uppercase; color: var(--muted2);
-}
-
-/* Pulso só com a chama acesa — num selo de 30px no cabeçalho, movimento
-   constante vira ruído periférico na tela inteira. A fase 3 pulsa mais forte
-   porque é o único estado que se conquista mantendo a sequência. */
-@keyframes hs-pulso {
-  from { transform: rotate(45deg) scale(0.94); }
-  to   { transform: rotate(45deg) scale(1.1); }
-}
-.hist-streak:not([data-fase="0"]) .hs-camada {
-  animation: hs-pulso 1.5s infinite alternate ease-in-out;
-}
-/* As camadas internas pulsam DEFASADAS da externa: em fase, o conjunto só
-   muda de escala e parece um zoom; defasadas, o miolo avança e recua dentro
-   da chama, que é o que lê como fogo. */
-/* ⚠️ Os seletores repetem o `:not([data-fase="0"])` por ESPECIFICIDADE: a
-   regra acima usa o atalho `animation`, que reescreve `animation-delay` para
-   zero. Com `.hist-streak .hs-c2` (0,2,0) contra (0,3,0) dela, a defasagem
-   era descartada em silêncio e as três camadas pulsavam em bloco. */
-.hist-streak:not([data-fase="0"]) .hs-c2 { animation-delay: -0.5s; }
-.hist-streak:not([data-fase="0"]) .hs-c3 { animation-delay: -1s; }
-.hist-streak[data-fase="3"] .hs-camada { animation-duration: 1.05s; }
-
-@media (prefers-reduced-motion: reduce) {
-  .hist-streak .hs-camada { animation: none; }
 }
 
 /* ── Insights — topo Hi-Vis ──────────────────────────────────────────── */
