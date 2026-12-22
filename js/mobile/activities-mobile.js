@@ -38,12 +38,18 @@
     </div>`;
   }
 
+  /* A ordem espelha a do Histórico desktop (#326): constância → última
+     atividade → filtros → volumes → volume mensal. O desktop tem dois blocos
+     a mais entre os dois primeiros e o último (volume de treino e a lista de
+     atividades) que não existem aqui — a ordem RELATIVA do que existe nas
+     duas telas é que precisa bater, e `tests/historico-ordenacao-mobile.test.js`
+     deriva a esperada do próprio CSS do desktop.
+
+     O seletor Treino IA | Histórico fica no topo: é navegação entre telas,
+     não um painel da tela. */
   function skeleton() {
     return `
       ${MShell.segmentAtividades('atividades')}
-      <div class="m-chiprow" id="m-act-chips"></div>
-      <div class="m-chiprow" id="m-act-chips-mes" style="display:none;"></div>
-      <div class="m-kpigrid" id="m-act-kpis"></div>
 
       <div class="m-card">
         <div class="m-card-head">
@@ -60,6 +66,10 @@
 
       <div class="m-section-head"><span class="m-eyebrow">Última atividade</span></div>
       <div id="m-act-last"></div>
+
+      <div class="m-chiprow" id="m-act-chips"></div>
+      <div class="m-chiprow" id="m-act-chips-mes" style="display:none;"></div>
+      <div class="m-kpigrid" id="m-act-kpis"></div>
 
       <div class="m-card">
         <div class="m-card-head">
@@ -196,9 +206,15 @@
       _year === 'all' ? _all : ActivityStats.filtrarPorPeriodo(_all, _year, 'all'),
       _year === 'all' ? null : _year
     );
+    /* Mesma semântica do desktop desde a #324: a barra NORMAL é um tom médio,
+       e sólido é o realce do mês filtrado. Até aqui era o contrário — todas
+       sólidas e as outras esmaecendo a 0.22 —, o que deixava o estado comum
+       (sem mês escolhido) no tom mais forte que a tela tem, sem significar
+       nada, e tornava o esmaecimento um tranco. */
     const destaque = _year === 'all' ? null : _month;
-    const corBarra = (i) => (destaque === 'all' || destaque == null || (i + 1) === destaque)
-      ? window.ChartBase.cor('lime') : window.ChartBase.corAlpha('lime', 0.22);
+    const destacado = (i) => destaque != null && destaque !== 'all' && (i + 1) === destaque;
+    const corBarra  = (i) => destacado(i)
+      ? window.ChartBase.corAlpha('lime', 0.95) : window.ChartBase.corAlpha('lime', 0.5);
 
     window.ChartBase.destruirEm('m-act-volume'); _chart = null;   // #206
     _chart = mChart(canvas, {
