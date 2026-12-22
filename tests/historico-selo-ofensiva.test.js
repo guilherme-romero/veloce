@@ -82,8 +82,22 @@ test('TODA medida da chama deriva de --chama', () => {
     assert.match(corpo, /var\(--chama\)/, 'a camada tem de derivar de --chama');
   }
   assert.match(CSS, /\.hist-streak \{[^}]*--chama:\s*\d+px/, 'o selo desktop precisa definir --chama');
-  assert.match(fs.readFileSync(path.join(RAIZ, 'css', 'mobile.css'), 'utf8'),
-    /\.m-kpi-chama \{[^}]*--chama:\s*\d+px/, 'o card mobile precisa definir --chama');
+  const MOBCSS = fs.readFileSync(path.join(RAIZ, 'css', 'mobile.css'), 'utf8');
+  assert.match(MOBCSS, /\.m-kpi-chama-row \{[^}]*--chama:\s*\d+px/,
+    'o card mobile precisa definir --chama');
+  /* E encolhe por CONSULTA DE CONTÊINER: a largura do card não acompanha a do
+     viewport (teto de 720px na faixa de 4 colunas, 560px acima de 1024px),
+     então ela mede ~105px em 481px, 164px em 720px e volta a 124px em telas
+     grandes. Media query acertaria o meio e erraria as duas pontas (#336). */
+  assert.match(MOBCSS, /\.m-kpi-chama \{[^}]*container-type:\s*inline-size/,
+    'o card precisa ser contêiner de consulta');
+  assert.match(MOBCSS, /@container \(max-width: \d+px\) \{\s*\.m-kpi-chama-row \{[^}]*--chama/,
+    'a chama tem de encolher pela largura do CARD, não do viewport');
+  /* E no card mais estreito nem a chama menor cabe ao LADO do número: com
+     dois dígitos o valor transbordava. Medido — 26px + o número de 2 dígitos
+     não entra em 69px de conteúdo. */
+  assert.match(MOBCSS, /@container \(max-width: \d+px\) \{\s*\.m-kpi-chama-row \{[^}]*flex-direction: column/,
+    'o card mais estreito tem de empilhar a chama sobre o número');
 });
 
 test('a chama CRESCE: acende de dentro para fora', () => {
