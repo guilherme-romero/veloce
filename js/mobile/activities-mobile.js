@@ -242,11 +242,28 @@
             order: 2,
           },
           {
-            /* Altimetria em magenta (#334). O desktop desenha esta mesma série
-               em âmbar; aqui é magenta por pedido — divergência consciente, e
-               o motivo de ela ser tolerável é que a cor não CODIFICA nada no
-               gráfico mobile: só existe uma barra, então o magenta não colide
-               com a série de atividades que o desktop pinta assim.
+            /* Altimetria em MAGENTA — o desktop pinta esta mesma série em
+               ÂMBAR, e a divergência é deliberada (#334, confirmada na #342).
+
+               O critério é a DENSIDADE do gráfico, não a consistência da
+               paleta. No desktop são três séries: a linha âmbar se distingue
+               sozinha, porque o contraste vem da quantidade de elementos.
+               Aqui são duas — uma barra lima e esta linha —, e âmbar é vizinha
+               demais da lima: a linha SE DISSOLVE na barra. Magenta é a única
+               cor da paleta que salta com tão pouca coisa na tela. A mesma cor
+               não carrega o mesmo peso em gráficos de densidades diferentes.
+
+               ⚠️ Há um argumento contrário, e ele é real: no desktop magenta
+               significa `Atividades` nos DOIS gráficos de volume, então esta
+               linha faz a mesma cor codificar duas métricas diferentes no
+               mesmo tipo de gráfico. Ele perde HOJE porque aqui não existe
+               série de contagem para colidir — a colisão é teórica, a perda
+               de legibilidade seria real.
+
+               ⚠️ GATILHO PARA REABRIR: no dia em que este gráfico ganhar a
+               série de `Atividades`, a colisão deixa de ser teórica — magenta
+               seria contagem E elevação no mesmo gráfico. Quem acrescentar
+               essa série resolve a cor ANTES, não depois.
 
                `pointRadius` vem no dataset porque o `mChart` zera o raio em
                `elements.point` — sem isto a linha fica sem os pontos. */
