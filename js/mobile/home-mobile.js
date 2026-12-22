@@ -22,6 +22,39 @@
   // trecho) — contrato OPOSTO ao `kpi()` de insights-mobile.js, que escapa
   // `sub` inteiro (texto puro). Não confundir os dois ao copiar uma chamada
   // entre módulos (issue #13).
+  /* Card de sequência com a chama no lugar do ícone (#332).
+     A chama vem de css/chama.css, a mesma do selo do Histórico desktop — o
+     contrato dela são as três coisas abaixo: a classe `chama-host`, o
+     `data-fase` e o `--chama`, que define o tamanho e do qual todo o resto
+     deriva. Aqui ela é menor que no desktop porque divide uma célula de
+     grade 2×2, não uma linha de cabeçalho.
+
+     Os limiares são os mesmos: 2, 4 e 5+ semanas. Eles vivem em DUAS telas
+     agora (aqui e em js/heatmap.js) e isso é dívida consciente — a regra é
+     de apresentação, não de cálculo, e a sequência em si continua vindo de
+     Utils.calcTrainingStreak nas duas. */
+  function faseDaChama(semanas) {
+    return semanas >= 5 ? 3 : semanas >= 4 ? 2 : semanas >= 2 ? 1 : 0;
+  }
+
+  function kpiChama({ label, semanas, subHTML }) {
+    return `<div class="m-kpi m-kpi-chama chama-host" data-fase="${faseDaChama(semanas)}">
+      <div class="m-kpi-head"><span class="m-eyebrow">${esc(label)}</span></div>
+      <div class="m-kpi-chama-row">
+        <span class="chama" aria-hidden="true">
+          <span class="hs-camada hs-c1"></span>
+          <span class="hs-camada hs-c2"></span>
+          <span class="hs-camada hs-c3"></span>
+        </span>
+        <span class="m-kpi-value">
+          <span class="m-num">${esc(String(semanas))}</span>
+          <span class="m-unit">sem</span>
+        </span>
+      </div>
+      <div class="m-sub">${subHTML || ''}</div>
+    </div>`;
+  }
+
   function kpi({ label, icon, value, unit, subHTML, accent = '' }) {
     return `<div class="m-kpi">
       <div class="m-kpi-head">
@@ -98,8 +131,8 @@
     el.innerHTML =
       kpi({ label: 'Esta semana', icon: 'fa-road', value: week ? fmtNum(week.atual) : '—',
             unit: 'km', subHTML: weekSub }) +
-      kpi({ label: 'Sequência', icon: 'fa-fire', value: streak.current, unit: 'sem',
-            subHTML: `recorde: ${streak.record} sem.` }) +
+      kpiChama({ label: 'Sequência', semanas: streak.current,
+                 subHTML: `recorde: ${streak.record} sem.` }) +
       kpi({ label: 'Readiness', icon: 'fa-heart-pulse', value: readVal, subHTML: readSub,
             accent: readAccent }) +
       kpi({ label: 'Meta de peso', icon: 'fa-weight-scale', value: metaVal, unit: 'kg',
