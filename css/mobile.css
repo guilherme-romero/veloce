@@ -263,8 +263,34 @@ img { max-width: 100%; }
 
    Sem ícone no cabeçalho do card: a chama É o ícone, e os dois juntos
    repetiriam o mesmo sinal lado a lado. */
-.m-kpi-chama { --chama: 38px; }
-.m-kpi-chama-row { display: flex; align-items: center; gap: 12px; }
+/* ⚠️ A chama encolhe por CONSULTA DE CONTÊINER, não por media query, porque
+   a largura do card NÃO acompanha a do viewport (#336). O grid vira 4 colunas
+   a partir de 481px, mas `.m-scroll` tem teto de 720px nessa faixa e de 560px
+   acima de 1024px. Medido no navegador, em CONTEÚDO do card (que é o que a
+   consulta enxerga, não a borda):
+
+     retrato 2 colunas .... 146px
+     481px, 4 colunas ......;69px   ← o pior caso é aqui
+     720px, 4 colunas ..... 137px
+     1024px+, 4 colunas .... 97px   ← encolhe DE NOVO
+
+   Não é monotônico: uma media query acertaria o meio e erraria as duas
+   pontas. O card é o contêiner e quem lê a consulta é a linha de dentro,
+   porque uma `@container` não estiliza o próprio contêiner que a declara. */
+.m-kpi-chama { container-type: inline-size; }
+.m-kpi-chama-row {
+  --chama: 38px;
+  display: flex; align-items: center; gap: calc(var(--chama) * 0.32);
+}
+@container (max-width: 110px) {
+  .m-kpi-chama-row { --chama: 26px; }
+}
+/* Abaixo de 80px nem 26px cabe ao lado do número: com dois dígitos o valor
+   transbordava o card. Empilhar dá a largura inteira para cada um, e esses
+   cards já são mais altos nessa faixa porque o texto de apoio quebra. */
+@container (max-width: 80px) {
+  .m-kpi-chama-row { flex-direction: column; align-items: flex-start; gap: 6px; }
+}
 .m-kpi-chama .m-kpi-value { display: flex; align-items: baseline; gap: 4px; }
 /* Apagada, o número acompanha a chama em cinza — o card inteiro fica num
    registro só, e acender passa a ser um evento visível. */
