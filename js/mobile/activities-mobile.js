@@ -168,11 +168,20 @@
     if (sub) sub.textContent = `${ativos}/${dias} dias · ${Math.round(pct)}%`;
   }
 
+  /* ⚠️ Lê `_all`, NÃO `forPeriodo()` (#334): "última atividade" é a última
+     que você fez, não a última dentro do filtro. Com o filtro valendo aqui,
+     escolher um mês passado fazia o card mostrar uma pedalada de meses atrás
+     sob o rótulo "última" — e, como o rótulo não diz período nenhum, não
+     havia nada na tela denunciando.
+
+     É também o que o desktop já fazia: `js/activities.js` tira o card de
+     `combined[0]`, a lista inteira, com o comentário dizendo que ignora o
+     filtro de propósito. O mobile é que tinha divergido. */
   function renderLast() {
     const el = document.getElementById('m-act-last');
     if (!el) return;
-    const a = forPeriodo()[0];
-    if (!a) { el.innerHTML = `<div class="m-empty">Nenhuma atividade no período.</div>`; return; }
+    const a = _all[0];
+    if (!a) { el.innerHTML = `<div class="m-empty">Nenhuma atividade registrada.</div>`; return; }
     const km   = isFinite(a.distanciaKm) ? fmtNum(a.distanciaKm, 1) : '—';
     const vel  = isFinite(a.velMediaKmh) ? fmtNum(a.velMediaKmh, 1) : '—';
     const elev = isFinite(a.elevacaoM)   ? String(Math.round(a.elevacaoM)) : '—';
@@ -221,12 +230,40 @@
       type: 'bar',
       data: {
         labels: buckets.map(b => b.label),
-        datasets: [{
-          data: buckets.map(b => Math.round(b.km)),
-          backgroundColor: buckets.map((_, i) => corBarra(i)),
-          borderRadius: 4,
-          maxBarThickness: 18,
-        }],
+        datasets: [
+          {
+            type: 'bar',
+            label: 'Distância (km)',
+            data: buckets.map(b => Math.round(b.km)),
+            backgroundColor: buckets.map((_, i) => corBarra(i)),
+            borderRadius: 4,
+            maxBarThickness: 18,
+            yAxisID: 'y',
+            order: 2,
+          },
+          {
+            /* Altimetria em magenta (#334). O desktop desenha esta mesma série
+               em âmbar; aqui é magenta por pedido — divergência consciente, e
+               o motivo de ela ser tolerável é que a cor não CODIFICA nada no
+               gráfico mobile: só existe uma barra, então o magenta não colide
+               com a série de atividades que o desktop pinta assim.
+
+               `pointRadius` vem no dataset porque o `mChart` zera o raio em
+               `elements.point` — sem isto a linha fica sem os pontos. */
+            type: 'line',
+            label: 'Elevação (m)',
+            data: buckets.map(b => Math.round(b.elev)),
+            borderColor: window.ChartBase.cor('magenta'),
+            backgroundColor: window.ChartBase.corAlpha('magenta', 0.15),
+            borderWidth: 2,
+            pointRadius: 2,
+            pointBackgroundColor: window.ChartBase.cor('magenta'),
+            tension: 0.3,
+            fill: false,
+            yAxisID: 'yElev',
+            order: 1,
+          },
+        ],
       },
       options: {
         scales: {
@@ -237,8 +274,20 @@
                ticks: { color: window.ChartBase.cor('muted'), font: { size: 9 },
                         autoSkip: true, maxTicksLimit: 12 } }),
           y: window.ChartBase.escalaMobile(),
+          /* Eixo próprio à direita: km e metros têm ordens de grandeza
+             diferentes, e numa escala só a linha de elevação esmagaria as
+             barras contra o chão. `drawOnChartArea: false` evita a segunda
+             grade por cima da primeira. */
+          yElev: window.ChartBase.escalaMobile({
+                   position: 'right',
+                   grid: { drawOnChartArea: false },
+                   ticks: { color: window.ChartBase.cor('magenta'), font: { size: 9 },
+                            maxTicksLimit: 4 } }),
         },
-        plugins: { tooltip: { callbacks: { label: (c) => `${c.parsed.y} km` } } },
+        plugins: {
+          tooltip: { callbacks: { label: (c) =>
+            c.dataset.yAxisID === 'yElev' ? `${c.parsed.y} m` : `${c.parsed.y} km` } },
+        },
       },
     });
   }
