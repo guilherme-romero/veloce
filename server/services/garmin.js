@@ -366,8 +366,9 @@ const ACTIVITY_UPSERT_SQL = `
    exatamente o modo de falha da #134/#142. As três colunas novas (spo2_medio,
    spo2_minimo, idade_fitness) entraram aqui uma vez só.
 
-   Duas colunas usam COALESCE no UPDATE, porque nem todo sync as traz e um
-   upsert com NULL apagaria o que já estava gravado:
+   ⚠️ TODAS as colunas usam COALESCE no UPDATE (#343). A premissa já valia
+   para duas e a generalização é o conserto de uma PERDA SILENCIOSA de
+   histórico:
 
    · `idade_fitness` — só as datas ausentes são buscadas (endpoint por dia).
    · `distancia_m`   — a Personal API NÃO tem equivalente ao
@@ -376,7 +377,22 @@ const ACTIVITY_UPSERT_SQL = `
      uma pela outra divergia 50x nos dias de pedal. Então a API não escreve
      esta coluna e o valor do Python sobrevive.
 
-   As outras vêm sempre e sobrescrevem. */
+   A frase que estava aqui — "as outras vêm sempre e sobrescrevem" — era
+   FALSA. `cmd_daily_health` (garmin/garmin_cli.py) tem SEIS blocos
+   `except Exception: pass`, um por família de dado: com a sessão válida e as
+   leituras falhando, ele emite linhas só com `{"data"}` e **sai com código
+   0**. Com `col=excluded.col` cru, um sync degradado zerava sono, HRV,
+   stress, FC e passos em até 30 dias — e reportava sucesso.
+
+   A janela de 30 dias e os 48 syncs/dia faziam a degradação PASSAGEIRA se
+   auto-reparar, o que escondia o defeito. O caso que não se repara é um
+   endpoint morrer de vez: aí aquela coluna era zerada nos 30 dias a cada
+   passada, para sempre. Foi o que a rota `/details` fez em 21/12 (#298).
+
+   ⚠️ O preço do COALESCE: se a Garmin um dia REMOVER um valor legitimamente,
+   o antigo sobrevive. É a troca certa — dado de saúde não é "des-registrado"
+   na prática, e perder histórico irrecuperável é pior que manter um valor
+   velho. */
 const DAILY_HEALTH_UPSERT_SQL = `
   INSERT INTO garmin_daily_health (
     data, passos, kcal_total, kcal_ativa, distancia_m, fc_repouso, fc_min, fc_max,
@@ -389,16 +405,26 @@ const DAILY_HEALTH_UPSERT_SQL = `
     @body_battery_max, @body_battery_drain, @hrv_semanal_avg, @hrv_noite_avg, @hrv_status,
     @spo2_medio, @spo2_minimo, @idade_fitness
   ) ON CONFLICT(data) DO UPDATE SET
-    passos=excluded.passos, kcal_total=excluded.kcal_total, kcal_ativa=excluded.kcal_ativa,
+    passos=COALESCE(excluded.passos, garmin_daily_health.passos),
+    kcal_total=COALESCE(excluded.kcal_total, garmin_daily_health.kcal_total),
+    kcal_ativa=COALESCE(excluded.kcal_ativa, garmin_daily_health.kcal_ativa),
     distancia_m=COALESCE(excluded.distancia_m, garmin_daily_health.distancia_m),
-    fc_repouso=excluded.fc_repouso, fc_min=excluded.fc_min, fc_max=excluded.fc_max,
-    sono_total_s=excluded.sono_total_s, sono_deep_s=excluded.sono_deep_s,
-    sono_light_s=excluded.sono_light_s, sono_rem_s=excluded.sono_rem_s,
-    stress_avg=excluded.stress_avg, stress_max=excluded.stress_max,
-    body_battery_max=excluded.body_battery_max, body_battery_drain=excluded.body_battery_drain,
-    hrv_semanal_avg=excluded.hrv_semanal_avg, hrv_noite_avg=excluded.hrv_noite_avg,
-    hrv_status=excluded.hrv_status,
-    spo2_medio=excluded.spo2_medio, spo2_minimo=excluded.spo2_minimo,
+    fc_repouso=COALESCE(excluded.fc_repouso, garmin_daily_health.fc_repouso),
+    fc_min=COALESCE(excluded.fc_min, garmin_daily_health.fc_min),
+    fc_max=COALESCE(excluded.fc_max, garmin_daily_health.fc_max),
+    sono_total_s=COALESCE(excluded.sono_total_s, garmin_daily_health.sono_total_s),
+    sono_deep_s=COALESCE(excluded.sono_deep_s, garmin_daily_health.sono_deep_s),
+    sono_light_s=COALESCE(excluded.sono_light_s, garmin_daily_health.sono_light_s),
+    sono_rem_s=COALESCE(excluded.sono_rem_s, garmin_daily_health.sono_rem_s),
+    stress_avg=COALESCE(excluded.stress_avg, garmin_daily_health.stress_avg),
+    stress_max=COALESCE(excluded.stress_max, garmin_daily_health.stress_max),
+    body_battery_max=COALESCE(excluded.body_battery_max, garmin_daily_health.body_battery_max),
+    body_battery_drain=COALESCE(excluded.body_battery_drain, garmin_daily_health.body_battery_drain),
+    hrv_semanal_avg=COALESCE(excluded.hrv_semanal_avg, garmin_daily_health.hrv_semanal_avg),
+    hrv_noite_avg=COALESCE(excluded.hrv_noite_avg, garmin_daily_health.hrv_noite_avg),
+    hrv_status=COALESCE(excluded.hrv_status, garmin_daily_health.hrv_status),
+    spo2_medio=COALESCE(excluded.spo2_medio, garmin_daily_health.spo2_medio),
+    spo2_minimo=COALESCE(excluded.spo2_minimo, garmin_daily_health.spo2_minimo),
     idade_fitness=COALESCE(excluded.idade_fitness, garmin_daily_health.idade_fitness)
 `;
 
