@@ -169,13 +169,21 @@ try {
   const cols = db.prepare('PRAGMA table_info(calendar_links)').all();
   const jaMigrado = cols.some((c) => c.name === 'ride_id' && c.pk === 1);
   if (cols.length && !jaMigrado) {
-    // `dia` nasce com a data do passeio, e não NULL: o vínculo antigo era de
-    // evento de um dia só, e é o dia dele que o span de 1 representa.
-    // BEGIN/COMMIT explícitos: são cinco statements, e parar no meio deixaria
-    // o banco sem a tabela de vínculos — o que faria todo evento voltar do
-    // pull seguinte sem vínculo e virar passeio novo.
-    db.exec(`
-      BEGIN;
+    /* `dia` nasce com a data do passeio, e não NULL: o vínculo antigo era de
+       evento de um dia só, e é o dia dele que o span de 1 representa.
+
+       ⚠️ A transação é de `db.transaction`, NÃO de `BEGIN/COMMIT` textual —
+       e a diferença é a razão de existir da #342. Com o BEGIN textual dentro
+       de um `db.exec`, uma falha em qualquer statement **para no erro e não
+       desfaz o BEGIN**: a conexão fica em transação aberta e, como é ela que
+       o módulo exporta, a aplicação INTEIRA passa a escrever numa transação
+       que nunca comita — perdida no primeiro restart. Reproduzido em
+       better-sqlite3 11.10.0.
+
+       `db.transaction` faz o rollback no erro e devolve `inTransaction` a
+       false. É o padrão que o resto do projeto já usa em 24 lugares. */
+    db.transaction(() => {
+      db.exec(`
       CREATE TABLE calendar_links_novo (
         ride_id    TEXT PRIMARY KEY,
         event_id   TEXT NOT NULL,
@@ -193,11 +201,23 @@ try {
       DROP TABLE calendar_links;
       ALTER TABLE calendar_links_novo RENAME TO calendar_links;
       CREATE INDEX IF NOT EXISTS idx_calendar_links_event ON calendar_links(event_id);
-      COMMIT;
     `);
+    })();
     console.log('[db] calendar_links migrada para PK por ride_id (#251)');
   }
-} catch (e) { /* banco novo: o schema já cria na forma nova */ }
+} catch (e) {
+  /* ⚠️ Este catch NÃO é o caso "banco novo" — era o que o comentário antigo
+     afirmava, e é impossível: num banco novo o schema já cria `calendar_links`
+     com `ride_id` como PK, então `jaMigrado` é true e o bloco nem roda. O
+     catch só alcança erro de VERDADE (#342).
+
+     Por isso: falar alto e abortar. Banco sem a tabela de vínculos faz todo
+     evento do Google voltar como passeio novo no pull seguinte — subir assim
+     é pior que não subir, e é o mesmo critério do `integrity_check` abaixo. */
+  console.error('[db] FALHA na migração de calendar_links (#251/#342):', e && e.message);
+  if (db.inTransaction) { try { db.exec('ROLLBACK'); } catch (_) {} }
+  process.exit(1);
+}
 
 // PRAGMA integrity_check — aborta o boot se o banco estiver corrompido.
 // simple:false retorna array de linhas; banco íntegro = 1 linha "ok".
