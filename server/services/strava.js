@@ -179,6 +179,36 @@ function isBikeActivity(a) {
   return BIKE_TYPES.has(a.type) || BIKE_TYPES.has(a.sport_type);
 }
 
+// ── Hora de parede local da atividade (#355) ───────────────────────────
+// `strava_activities.inicio_iso` guarda hora LOCAL com um "Z" FALSO — é o que o
+// Strava devolve em `start_date_local`, e é assim que o resto do sistema lê a
+// coluna (`services/activities.js:toComparableTime` e
+// `utils/activity-matcher.js:parseLocal` descartam o "Z").
+//
+// `start_date` é outra coisa: o instante em UTC, com "Z" legítimo. Gravado na
+// mesma coluna fica INDISTINGUÍVEL do primeiro, e a atividade passa a estar
+// deslocada por exatamente um offset: para pedalada depois das 21h, `data_inicio`
+// cai no dia seguinte — bucket errado no volume mensal, no heatmap e no
+// training_log (mesma família do BUG-#88). Por isso a escolha tem de acontecer
+// aqui, uma vez, e não em cada chamador.
+//
+// Sem `start_date_local`, converte explicitamente com `utc_offset` (segundos, do
+// mesmo payload — presente nas 107 atividades do banco de dev). Sem o offset
+// devolve null e o chamador pula o registro: ausente é melhor que três horas
+// errado, que nada denuncia depois.
+function inicioLocalIso(a) {
+  if (!a) return null;
+  if (a.start_date_local) return a.start_date_local;
+  const t = Date.parse(a.start_date || '');
+  // `Number(null)` e `Number('')` são 0 — sem este descarte, offset AUSENTE
+  // viraria "UTC de verdade" e o instante UTC entraria como hora local, que é
+  // exatamente o bug. Offset zero explícito continua válido.
+  const bruto = a.utc_offset;
+  const off = (bruto == null || bruto === '') ? NaN : Number(bruto);
+  if (!isFinite(t) || !Number.isFinite(off)) return null;
+  return new Date(t + off * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
 module.exports = {
   isConfigured,
   autoSyncHabilitado,
@@ -188,4 +218,5 @@ module.exports = {
   getStatus,
   listActivities,
   isBikeActivity,
+  inicioLocalIso,
 };

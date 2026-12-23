@@ -95,18 +95,20 @@ async function routes(fastify) {
       const activities = await strava.listActivities({ after });
       const bikeActs = activities.filter(strava.isBikeActivity);
 
-      let imported = 0, updated = 0, daysMarked = 0;
+      let imported = 0, updated = 0, daysMarked = 0, semHoraLocal = 0;
       const trx = fastify.db.transaction((items) => {
         for (const a of items) {
-          const dataIso = (a.start_date_local || a.start_date || '').slice(0, 10);
-          if (!dataIso) continue;
+          // Hora local vem de uma fonte só (#355) — ver services/strava.js
+          const inicioIso = strava.inicioLocalIso(a);
+          const dataIso = (inicioIso || '').slice(0, 10);
+          if (!dataIso) { semHoraLocal++; continue; }
           const before = existsStmt.get(a.id);
           upsertStmt.run({
             id_strava:       a.id,
             nome:            a.name || null,
             tipo:            a.sport_type || a.type || null,
             data_inicio:     dataIso,
-            inicio_iso:      a.start_date_local || a.start_date,
+            inicio_iso:      inicioIso,
             distancia_m:     a.distance ?? null,
             tempo_mov_s:     a.moving_time ?? null,
             tempo_total_s:   a.elapsed_time ?? null,
@@ -134,6 +136,10 @@ async function routes(fastify) {
       });
       trx(bikeActs);
 
+      if (semHoraLocal) {
+        req.log.warn({ semHoraLocal }, 'strava sync: atividades sem hora local e sem utc_offset — ignoradas (#355)');
+      }
+
       const nowIso = new Date().toISOString();
       fastify.db.prepare(`
         INSERT INTO strava_sync_meta (id, last_sync, last_count) VALUES (1, ?, ?)
@@ -151,6 +157,7 @@ async function routes(fastify) {
         imported,
         updated,
         daysMarked,
+        ignoradas: semHoraLocal,
         links: matchRes.created,
         lastSync: nowIso,
       };
