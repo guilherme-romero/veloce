@@ -314,18 +314,20 @@ async function syncStravaActivities(db, log) {
   // Preparado uma vez (fora da transação) — só distingue import de update.
   const exists = db.prepare('SELECT 1 FROM strava_activities WHERE id_strava = ?');
 
-  let imported = 0, updated = 0;
+  let imported = 0, updated = 0, semHoraLocal = 0;
   const trx = db.transaction((items) => {
     for (const a of items) {
-      const dataIso = (a.start_date_local || a.start_date || '').slice(0, 10);
-      if (!dataIso) continue;
+      // Hora local vem de uma fonte só (#355) — ver services/strava.js
+      const inicioIso = strava.inicioLocalIso(a);
+      const dataIso = (inicioIso || '').slice(0, 10);
+      if (!dataIso) { semHoraLocal++; continue; }
       const before = exists.get(a.id);
       upsert.run({
         id_strava:      a.id,
         nome:           a.name || null,
         tipo:           a.sport_type || a.type || null,
         data_inicio:    dataIso,
-        inicio_iso:     a.start_date_local || a.start_date,
+        inicio_iso:     inicioIso,
         distancia_m:    a.distance ?? null,
         tempo_mov_s:    a.moving_time ?? null,
         tempo_total_s:  a.elapsed_time ?? null,
@@ -358,6 +360,9 @@ async function syncStravaActivities(db, log) {
   `).run(nowIso, bikeActs.length);
 
   runMatching(db);
+  if (semHoraLocal) {
+    log.warn({ semHoraLocal }, '[scheduler] strava: atividades sem hora local e sem utc_offset — ignoradas (#355)');
+  }
   log.info({ imported, updated, total: bikeActs.length }, '[scheduler] strava atividades');
 }
 
