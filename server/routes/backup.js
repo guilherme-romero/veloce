@@ -436,7 +436,24 @@ async function routes(fastify) {
         return reply.code(500).send({ error: 'não foi possível salvar backup de segurança; restore abortado' });
       }
 
-      // 5. Fecha o banco vivo e faz o swap do arquivo.
+      /* 5. Fecha o banco vivo e faz o swap do arquivo.
+
+         ⚠️ A PARTIR DAQUI NÃO HÁ CAMINHO DE VOLTA DENTRO DO PROCESSO (#344).
+         O `fastify.db.close()` abaixo é definitivo: o módulo `db/init.js` é um
+         singleton e ninguém o reabre em runtime. Qualquer saída deste bloco —
+         sucesso OU falha — tem de passar por `scheduleRestart`, e é isso que
+         o `catch` não fazia: ele restaurava o ARQUIVO, respondia 500 dizendo
+         "Serviço será reiniciado." e deixava o processo vivo com o handle
+         fechado. A frase era a única parte do restore que se cumpria sozinha.
+
+         ⚠️ O que acontece nesse estado é pior de diagnosticar do que parece:
+         o `requireAuth` CONTINUA PASSANDO. O `lastLogoutAt()` de
+         `middleware/auth.js:19-23` tem catch que devolve `0`, então a
+         revogação de sessão degrada em silêncio e o login segue funcionando —
+         medido em 23/12/2026. Só as rotas que tocam o banco quebram
+         ("The database connection is not open"), o que dá a aparência de um
+         app no ar com tudo dentro dele falhando. */
+      let avatarsRollback = null;
       try { fastify.db.close(); } catch (e) { req.log.warn({ err: e }, 'db.close pré-swap'); }
       try {
         fs.copyFileSync(newDbPath, DB_FILE);
@@ -451,13 +468,31 @@ async function routes(fastify) {
         // para fora. O entradaProibida() acima já recusaria, e isto é a
         // segunda barreira no ponto exato da cópia.
         if (fs.existsSync(newAvatars) && fs.lstatSync(newAvatars).isDirectory()) {
-          rmrf(AVATARS_DIR);
+          /* ⚠️ RENOMEIA em vez de apagar. Antes era `rmrf(AVATARS_DIR)` e só
+             então o `cpSync`: um erro no meio da cópia deixava o rollback
+             restaurando o banco e NÃO os avatares, que já tinham sido
+             apagados. Renomear torna o passo reversível, e a pasta de lado só
+             é removida quando a cópia inteira deu certo. */
+          if (fs.existsSync(AVATARS_DIR)) {
+            avatarsRollback = `${AVATARS_DIR}.rollback-${ts}`;
+            rmrf(avatarsRollback);
+            fs.renameSync(AVATARS_DIR, avatarsRollback);
+          }
           fs.cpSync(newAvatars, AVATARS_DIR, { recursive: true });
+          if (avatarsRollback) { rmrf(avatarsRollback); avatarsRollback = null; }
         }
       } catch (e) {
         // Rollback: restaura o banco a partir do backup pré-restore.
         req.log.error({ err: e }, 'swap do banco falhou — tentando rollback');
         try { fs.copyFileSync(preRestore, DB_FILE); } catch (e2) { req.log.error({ err: e2 }, 'ROLLBACK FALHOU'); }
+        // ... e os avatares junto, que o rollback antigo esquecia.
+        if (avatarsRollback) {
+          try { rmrf(AVATARS_DIR); fs.renameSync(avatarsRollback, AVATARS_DIR); }
+          catch (e3) { req.log.error({ err: e3, avatarsRollback }, 'ROLLBACK DOS AVATARES FALHOU'); }
+        }
+        /* O banco está fechado: só um restart devolve o app. Mesma saída do
+           caminho feliz — `exit(1)` e o `Restart=on-failure` do unit. */
+        scheduleRestart(req.log);
         return reply.code(500).send({ error: 'falha no swap do banco; rollback aplicado. Serviço será reiniciado.' });
       }
 
