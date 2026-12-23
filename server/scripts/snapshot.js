@@ -14,6 +14,8 @@ const path = require('path');
 const config = require('../config');
 const fs   = require('fs');
 const archiver = require('archiver');
+const Database = require('better-sqlite3');
+const { criarSnapshot, verificarBanco, descartarSnapshot } = require('../utils/db-snapshot');
 
 // DATA_DIR vem do config, nao de path.resolve(__dirname, ...): o comentario em
 // config.js:27-29 promete que DATA_DIR permite uma 2a instancia (demo) isolada,
@@ -48,21 +50,34 @@ function pruneSnapshots() {
   return removed;
 }
 
-// Checkpoint WAL ANTES de copiar o .db, garantindo que dados pendentes estão flushed.
-function walCheckpoint() {
+/* Snapshot transacional do banco (#354).
+
+   ⚠️ Aqui estava o pior dos tres pontos. Rodava `wal_checkpoint(TRUNCATE)`
+   numa conexao propria -- outro PROCESSO, o timer de domingo 03:00 -- e o
+   TRUNCATE exige lock exclusivo: com o `veloce-api` segurando o banco ele
+   podia voltar SQLITE_BUSY, o catch engolia num `console.warn` e o ZIP era
+   gerado assim mesmo, com o `.db` vivo e sem o `-wal`.
+
+   `VACUUM INTO` nao precisa de lock exclusivo e enxerga o WAL comitado, entao
+   convive com o servico rodando. E a FALHA AGORA E FATAL: backup que nao pode
+   ser gerado corretamente nao deve ser gerado -- um ZIP incompleto em
+   `data/backups/` e pior que ZIP nenhum, porque ocupa uma das 8 vagas da
+   retencao e parece bom (o integrity_check responde `ok`: o banco e valido,
+   so esta velho). */
+function prepararSnapshot() {
+  const db = new Database(DB_FILE, { readonly: true, fileMustExist: true });
   try {
-    const Database = require('better-sqlite3');
-    const db = new Database(DB_FILE, { readonly: false });
-    db.pragma('wal_checkpoint(TRUNCATE)');
-    db.close();
-  } catch (e) {
-    console.warn('[snapshot] wal_checkpoint falhou:', e.message);
+    const snap = criarSnapshot(db, BACKUPS_DIR);
+    verificarBanco(snap);
+    return snap;
+  } finally {
+    try { db.close(); } catch (_) { /* ignora */ }
   }
 }
 
 async function main() {
   ensureBackupsDir();
-  walCheckpoint();
+  const snap = prepararSnapshot();
 
   const filename = `veloce-data-${todayISO()}.zip`;
   const dest     = path.join(BACKUPS_DIR, filename);
@@ -71,26 +86,33 @@ async function main() {
     fs.unlinkSync(dest);
   }
 
-  await new Promise((resolve, reject) => {
-    const out = fs.createWriteStream(dest);
-    const archive = archiver('zip', { zlib: { level: 9 } });
-    out.on('close', resolve);
-    archive.on('warning', e => { if (e.code !== 'ENOENT') console.warn(e); });
-    archive.on('error', reject);
-    archive.pipe(out);
-    if (fs.existsSync(DB_FILE))     archive.file(DB_FILE, { name: 'training.db' });
-    if (fs.existsSync(AVATARS_DIR)) archive.directory(AVATARS_DIR, 'avatars');
-    archive.append(JSON.stringify({
-      app: 'veloce',
-      version: require('../package.json').version,
-      exportedAt: new Date().toISOString(),
-      kind: 'snapshot',
-      contents: ['training.db', 'avatars/'],
-      excluded: ['garmin_session/ (tokens sensiveis)'],
-    }, null, 2), { name: 'METADATA.json' });
-    archive.finalize();
-  });
+  try {
+    await new Promise((resolve, reject) => {
+      const out = fs.createWriteStream(dest);
+      const archive = archiver('zip', { zlib: { level: 9 } });
+      out.on('close', resolve);
+      archive.on('warning', e => { if (e.code !== 'ENOENT') console.warn(e); });
+      archive.on('error', reject);
+      archive.pipe(out);
+      archive.file(snap, { name: 'training.db' });
+      if (fs.existsSync(AVATARS_DIR)) archive.directory(AVATARS_DIR, 'avatars');
+      archive.append(JSON.stringify({
+        app: 'veloce',
+        version: require('../package.json').version,
+        exportedAt: new Date().toISOString(),
+        kind: 'snapshot',
+        contents: ['training.db', 'avatars/'],
+        excluded: ['garmin_session/ (tokens sensiveis)'],
+        integrityCheck: 'ok',
+        snapshot: 'VACUUM INTO',
+      }, null, 2), { name: 'METADATA.json' });
+      archive.finalize();
+    });
+  } finally {
+    descartarSnapshot(snap);
+  }
 
+  try { fs.chmodSync(dest, 0o600); } catch (_) { /* nao fatal */ }
   const size = fs.statSync(dest).size;
   const removed = pruneSnapshots();
   console.log(JSON.stringify({ ok: true, file: filename, size, removed }, null, 2));

@@ -10,9 +10,9 @@ const path = require('path');
 const config = require('../config');
 const fs = require('fs');
 const { execFileSync } = require('child_process');
-const Database = require('better-sqlite3');
 const archiver = require('archiver');
 const { requireAuth } = require('../middleware/auth');
+const { criarSnapshot, verificarBanco, descartarSnapshot } = require('../utils/db-snapshot');
 
 // DATA_DIR vem do config, nao de path.resolve(__dirname, ...): o comentario em
 // config.js:27-29 promete que DATA_DIR permite uma 2a instancia (demo) isolada,
@@ -140,23 +140,34 @@ function listSnapshots() {
 // Gera um ZIP no caminho informado (usado por snapshot CLI e endpoint POST)
 function buildZipToFile(destPath, fastify) {
   return new Promise((resolve, reject) => {
-    try { fastify.db.pragma('wal_checkpoint(TRUNCATE)'); }
-    catch (e) { /* não fatal */ }
+    /* Snapshot transacional em vez de arquivar o `training.db` vivo (#354).
+       O `wal_checkpoint(TRUNCATE)` que ficava aqui não congelava nada e o ZIP
+       não levava o `-wal`; ver o cabeçalho de utils/db-snapshot.js. */
+    let snap;
+    try {
+      snap = criarSnapshot(fastify.db, BACKUPS_DIR);
+      // Confere o que estamos entregando, não só o que recebemos num restore.
+      verificarBanco(snap);
+    } catch (e) {
+      if (snap) descartarSnapshot(snap);
+      return reject(e);
+    }
 
     const out = fs.createWriteStream(destPath);
     const archive = archiver('zip', { zlib: { level: 9 } });
 
     out.on('close', () => {
+      descartarSnapshot(snap);
       // Fecha a permissão ANTES de resolver: quem chama já pode listar o
       // arquivo, e não deve existir instante em que ele esteja legível.
       try { fs.chmodSync(destPath, MODO_SEGREDO); } catch (_) { /* não fatal */ }
       resolve({ path: destPath, size: archive.pointer() });
     });
     archive.on('warning', (err) => { if (err.code !== 'ENOENT') console.warn('[snapshot] warn', err); });
-    archive.on('error', reject);
+    archive.on('error', (err) => { descartarSnapshot(snap); reject(err); });
 
     archive.pipe(out);
-    if (fs.existsSync(DB_FILE))     archive.file(DB_FILE, { name: 'training.db' });
+    archive.file(snap, { name: 'training.db' });
     if (fs.existsSync(AVATARS_DIR)) archive.directory(AVATARS_DIR, 'avatars');
     archive.append(JSON.stringify({
       app: BACKUP_APP,
@@ -165,6 +176,8 @@ function buildZipToFile(destPath, fastify) {
       kind: 'snapshot',
       contents: ['training.db', 'avatars/'],
       excluded: ['garmin_session/ (tokens sensiveis)'],
+      integrityCheck: 'ok',
+      snapshot: 'VACUUM INTO',
     }, null, 2), { name: 'METADATA.json' });
     archive.finalize();
   });
@@ -192,23 +205,9 @@ function rmrf(dir) {
 
 // Valida que um arquivo é um SQLite íntegro e tem o schema esperado.
 // Abre numa conexão readonly separada (não toca o banco vivo). Lança em erro.
-function assertValidDb(dbPath) {
-  if (!fs.existsSync(dbPath)) throw new Error('training.db ausente no ZIP');
-  let probe;
-  try {
-    probe = new Database(dbPath, { readonly: true, fileMustExist: true });
-    const rows = probe.pragma('integrity_check', { simple: false });
-    const ok = Array.isArray(rows) && rows.length === 1 && rows[0]?.integrity_check === 'ok';
-    if (!ok) throw new Error('integrity_check falhou no banco do ZIP');
-    // Sanidade do schema: tabela singleton do perfil deve existir.
-    const t = probe.prepare(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='user_profile'"
-    ).get();
-    if (!t) throw new Error('estrutura inesperada (user_profile ausente)');
-  } finally {
-    try { probe && probe.close(); } catch (e) { /* ignora */ }
-  }
-}
+/* Mantido como nome local do restore; o corpo mora em utils/db-snapshot.js
+   desde a #354, porque agora a MESMA checagem roda no que a gente produz. */
+const assertValidDb = verificarBanco;
 
 /* Reinicia o serviço para que o `db/init.js` reabra o banco trocado.
 
@@ -258,16 +257,33 @@ async function routes(fastify) {
 
   // Download imediato (já existia)
   fastify.get('/api/backup/data-zip', async (req, reply) => {
-    try { fastify.db.pragma('wal_checkpoint(TRUNCATE)'); }
-    catch (e) { req.log.warn({ err: e }, 'wal_checkpoint pre-zip falhou'); }
+    /* Mesmo snapshot transacional do snapshot em disco (#354) — este caminho
+       tinha o defeito idêntico. ⚠️ O diretório precisa existir: aqui ninguém
+       chamava `ensureBackupsDir`, porque nada era escrito em disco. */
+    ensureBackupsDir();
+    let snap;
+    try {
+      snap = criarSnapshot(fastify.db, BACKUPS_DIR);
+      verificarBanco(snap);
+    } catch (e) {
+      if (snap) descartarSnapshot(snap);
+      req.log.error({ err: e }, 'snapshot do data-zip falhou');
+      return reply.code(500).send({ error: 'falha ao preparar o backup' });
+    }
 
     const filename = `${SNAP_PREFIX}${todayISO()}.zip`;
     const archive = archiver('zip', { zlib: { level: 9 } });
 
+    /* ⚠️ O temporário é apagado quando o stream TERMINA, não antes do `send`:
+       o archiver ainda vai lê-lo enquanto o Fastify envia o corpo. O `end`
+       cobre o sucesso; o `close` do destino não existe aqui, porque o destino
+       é a resposta HTTP. */
+    const limpar = () => descartarSnapshot(snap);
+    archive.on('end', limpar);
     archive.on('warning', (err) => { if (err.code !== 'ENOENT') req.log.warn({ err }, 'archiver warning'); });
-    archive.on('error', (err) => req.log.error({ err }, 'archiver error'));
+    archive.on('error', (err) => { limpar(); req.log.error({ err }, 'archiver error'); });
 
-    if (fs.existsSync(DB_FILE))     archive.file(DB_FILE, { name: 'training.db' });
+    archive.file(snap, { name: 'training.db' });
     if (fs.existsSync(AVATARS_DIR)) archive.directory(AVATARS_DIR, 'avatars');
     archive.append(JSON.stringify({
       app: BACKUP_APP,
@@ -275,6 +291,8 @@ async function routes(fastify) {
       exportedAt: new Date().toISOString(),
       contents: ['training.db', 'avatars/'],
       excluded: ['garmin_session/ (tokens sensiveis)'],
+      integrityCheck: 'ok',
+      snapshot: 'VACUUM INTO',
     }, null, 2), { name: 'METADATA.json' });
     archive.finalize();
 
@@ -402,9 +420,16 @@ async function routes(fastify) {
       // 4. Backup pré-restore do banco atual (segurança / rollback manual)
       const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const preRestore = path.join(BACKUPS_DIR, `pre-restore-${ts}.db`);
-      try { fastify.db.pragma('wal_checkpoint(TRUNCATE)'); } catch (e) { /* não fatal */ }
+      /* Snapshot transacional, não `copyFileSync` do banco vivo (#354).
+
+         ⚠️ Aqui o `wal_checkpoint(TRUNCATE)` tinha catch MUDO: falhando ele,
+         a cópia saía sem o conteúdo do WAL. E esta é a cópia de ROLLBACK — a
+         que alguém procura justamente quando o restore deu errado. Stale em
+         silêncio aqui é tão ruim quanto nos snapshots. */
       try {
-        fs.copyFileSync(DB_FILE, preRestore);
+        const snap = criarSnapshot(fastify.db, BACKUPS_DIR);
+        verificarBanco(snap);
+        fs.renameSync(snap, preRestore);
         try { fs.chmodSync(preRestore, MODO_SEGREDO); } catch (_) { /* não fatal */ }
       } catch (e) {
         req.log.error({ err: e }, 'falha ao criar backup pré-restore');
