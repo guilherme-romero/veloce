@@ -53,8 +53,15 @@
    * @return {Promise<{items: Array}>} mesmo shape de Api.get('/activities/unified?days=N')
    */
   /* Recorta uma resposta de janela maior para a janela pedida. O corte usa a
-     MESMA referência do servidor (`Date.now() - days * 86400000`, comparada
+     mesma referência do servidor (`Date.now() - days * 86400000`, comparada
      com a data da atividade), e o `data` do item unificado é YYYY-MM-DD.
+
+     ⚠️ Isso passou a ser verdade na v2.12.115 (#378). Até ali a frase dizia
+     "MESMA referência do servidor" e era FALSA: aqui o corte sempre foi em fuso
+     local (ver a nota do BUG-#88 abaixo) e o servidor cortava em UTC. Entre ~21h
+     e 24h a data UTC já virou, então pedir 28 dias direto ao servidor perdia o
+     dia local mais antigo e pedir os mesmos 28 fatiados de uma janela maior o
+     incluía — a aderência mudava conforme a ordem em que as telas foram abertas.
 
      Fatiar a janela maior não é só equivalente: na borda é mais correto. A
      dedup Garmin × Strava do servidor roda sobre a janela, então um par cujo
