@@ -203,3 +203,12 @@ html, body {
   color: var(--muted);
   letter-spacing: 0.04em;
 }
+
+/* ── prefers-reduced-motion (#380) ────────────────────────────────────────
+   `login.html` carrega SOMENTE esta folha — não herda o interruptor global de
+   `style.css` nem o de `mobile.css`. Achado ao escrever a guarda da #380: o
+   enunciado da issue falava só do desktop, e esta página tinha ficado de fora
+   das duas. */
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
