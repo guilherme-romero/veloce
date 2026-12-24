@@ -128,17 +128,46 @@ function somarUso(acc, uso) {
   };
 }
 
+/* `pageSize=1000` + seguir o `nextPageToken` (#383, hipótese 2).
+   A API PAGINA: medido em 23/12/2026 contra a API real, a chamada sem `pageSize`
+   devolve 50 modelos e um `nextPageToken`, enquanto o catálogo tem 75.
+
+   ⚠️ O impacto HOJE é zero, e isso está medido: dos 25 modelos que ficavam de
+   fora, nenhum sobrevive aos filtros desta função (`generateContent` +
+   `EXCLUDE_NAO_TEXTO`) — são todos de áudio ao vivo, transcrição e tradução.
+   Candidatos antes: 30. Depois: 30. **Os mesmos 30.**
+
+   Em particular, isto NÃO explica o episódio de 09/11/2026 (as 5 primeiras
+   posições do Gemini ocupadas por modelos aposentados) — aquilo era o `rabo` do
+   `candidatosParaProvider`, consertado na #290. A hipótese registrada na #383
+   ligava os dois; a medição separou.
+
+   Fica como prevenção: o catálogo cresce, e um corte silencioso na página 1 é
+   exatamente o tipo de defeito que não falha alto. O teto de páginas existe para
+   que um `nextPageToken` que nunca acabe não vire laço infinito dentro do
+   orçamento de uma geração de treino. */
+const GEMINI_MODELS_MAX_PAGINAS = 5;
+
 async function listarModelosGemini(apiKey, orcamentoMs = CALL_TIMEOUT_MS) {
-  const resp = await fetch(`${GEMINI_MODELS_URL}?key=${apiKey}`, {
-    signal: AbortSignal.timeout(prazoDaChamada(orcamentoMs)),
-  });
-  if (!resp.ok) {
-    const err = new Error(`Gemini ListModels respondeu ${resp.status}`);
-    err.upstreamStatus = resp.status;
-    throw err;
+  const modelos = [];
+  let pageToken = null;
+  for (let pagina = 0; pagina < GEMINI_MODELS_MAX_PAGINAS; pagina++) {
+    const url = `${GEMINI_MODELS_URL}?pageSize=1000&key=${apiKey}`
+      + (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
+    const resp = await fetch(url, {
+      signal: AbortSignal.timeout(prazoDaChamada(orcamentoMs)),
+    });
+    if (!resp.ok) {
+      const err = new Error(`Gemini ListModels respondeu ${resp.status}`);
+      err.upstreamStatus = resp.status;
+      throw err;
+    }
+    const json = await resp.json();
+    modelos.push(...(json.models || []));
+    pageToken = json.nextPageToken || null;
+    if (!pageToken) break;
   }
-  const json = await resp.json();
-  return (json.models || [])
+  return modelos
     .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
     .map((m) => (m.name || '').replace(/^models\//, ''))
     .filter(Boolean)
@@ -474,4 +503,10 @@ async function gerarAnalise(prompt, validar, opcoes = {}) {
   throw err;
 }
 
-module.exports = { gerarAnalise };
+module.exports = {
+  gerarAnalise,
+  // Exposta só para teste (#383), no mesmo padrão do `_resetProvider` de
+  // services/garmin.js: a paginação do ListModels não tem como ser exercitada
+  // pelo caminho público sem montar uma geração inteira de treino.
+  _listarModelosGemini: listarModelosGemini,
+};
