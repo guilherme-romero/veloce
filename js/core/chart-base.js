@@ -146,6 +146,30 @@
     try { window.Chart.getChart(el)?.destroy(); } catch (_) { /* já destruído */ }
   }
 
+  /* Estilo do tooltip, idêntico em todos os gráficos (#266).
+     Estava copiado em `js/insights.js:46` e `js/activities.js:13`, diferindo em
+     UM campo: o `borderColor`, que num era o token e no outro o hex `#252830`
+     cravado — duas caixas de tooltip com borda diferente na mesma interface.
+     Mais dois tooltips manuais equivalentes viviam em `js/charts.js` e
+     `js/routes.js`.
+     A borda sai de `cor('border')`: hex cravado aqui pintaria a cor errada numa
+     view mobile, onde o `:root` diverge de propósito. */
+  function tooltip(extra = {}) {
+    return Object.assign({
+      backgroundColor: 'rgba(19,21,26,0.95)',
+      borderColor: cor('border'),
+      borderWidth: 1,
+      titleColor: '#e6e8ec',
+      bodyColor: '#c4c9d4',
+      padding: 10,
+      cornerRadius: 8,
+      usePointStyle: true,
+      boxWidth: 8,
+      boxHeight: 8,
+      boxPadding: 4,
+    }, extra);
+  }
+
   /** Cria o gráfico com as opções base aplicadas, destruindo o anterior. */
   function criar(canvasOuId, cfg) {
     if (typeof window === 'undefined' || !window.Chart) return null;
@@ -156,5 +180,5 @@
     return new window.Chart(el.getContext('2d'), conf);
   }
 
-  window.ChartBase = { cor, corAlpha, opcoes, escalaMobile, destruirEm, criar, GRADE, TOKENS, MARCA };
+  window.ChartBase = { cor, corAlpha, opcoes, escalaMobile, tooltip, destruirEm, criar, GRADE, TOKENS, MARCA };
 })();

@@ -41,8 +41,7 @@ function initCharts() {
 
   const weightCtxEl = document.getElementById('weightChart');
   if (weightCtxEl) {
-    const weightCtx = weightCtxEl.getContext('2d');
-    weightChart = new Chart(weightCtx, {
+    weightChart = window.ChartBase.criar(weightCtxEl, {
       type: 'line',
       data: {
         labels: [],
@@ -110,8 +109,6 @@ function initCharts() {
         ]
       },
       options: {
-        responsive: true,
-        maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
         plugins: {
           legend: { display: false },   // legenda customizada no HTML (footer)
@@ -140,7 +137,7 @@ function initCharts() {
             ticks: {
               color: CHART_COLORS.tick,
               callback: v => v + ' kg',
-              font: { size: 11, family: "'Outfit', sans-serif" }
+              font: { size: 11, family: "'Archivo', sans-serif" }
             },
           },
           x: {
@@ -149,7 +146,7 @@ function initCharts() {
             ticks: {
               color: CHART_COLORS.tick,
               maxTicksLimit: 7,
-              font: { size: 10, family: "'Outfit', sans-serif" },
+              font: { size: 10, family: "'Archivo', sans-serif" },
               callback: v => new Date(v).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }),
             },
           }
@@ -160,8 +157,7 @@ function initCharts() {
 
   const intensityCtxEl = document.getElementById('intensityChart');
   if (intensityCtxEl) {
-    const intensityCtx = intensityCtxEl.getContext('2d');
-    intensityChart = new Chart(intensityCtx, {
+    intensityChart = window.ChartBase.criar(intensityCtxEl, {
       type: 'doughnut',
       data: {
         labels: ['Z1', 'Z2', 'Z3', 'Z4', 'Z5'],
@@ -174,8 +170,6 @@ function initCharts() {
         }]
       },
       options: {
-        responsive: true,
-        maintainAspectRatio: false,
         plugins: {
           legend: {
             position: 'bottom',

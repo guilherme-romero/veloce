@@ -214,7 +214,10 @@
   font-size: 9px;
   font-weight: 700;
   color: #e8eaf0;
-  font-family: 'Outfit', sans-serif;
+  /* 'Outfit' NÃO existe no projeto (#266): as fontes carregadas são Archivo e
+     Bebas Neue. Este seletor caía no fallback `sans-serif`, divergindo de todo o
+     resto da interface — e sem erro nenhum, porque fonte ausente é silenciosa. */
+  font-family: 'Archivo', sans-serif;
 }
 
 /* ── Seletor de camada customizado ──────────────────────────────────── */

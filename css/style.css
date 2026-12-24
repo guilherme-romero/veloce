@@ -2296,10 +2296,17 @@ main {
   .modal-foot .btn { flex: 1; min-width: 0; }
 
   /* ── Charts mais compactos ────────────────────────────────────────── */
-  .chart-wrap                 { height: 160px; }
-  .volume-card .chart-wrap    { height: 180px; }
+  /* `!important` aqui é o uso CERTO dele (#266): a altura concorrente é um
+     `style="height:240px"` INLINE no index.html, e inline vence qualquer seletor
+     por especificidade. Sem o `!important`, 10 dos 14 canvases do desktop NÃO
+     encolhiam no celular — o de calorias ficava com 260px numa tela de 390px.
+     A alternativa seria tirar as alturas inline do HTML, mas elas é que definem
+     a altura no desktop: trocar uma regra que funciona por outra equivalente
+     custaria o mesmo e mexeria em 10 pontos em vez de 2. */
+  .chart-wrap                 { height: 160px !important; }
+  .volume-card .chart-wrap    { height: 180px !important; }
   .volume-training-card .chart-wrap,
-  .vt-chart-wrap .chart-wrap  { height: 140px; }
+  .vt-chart-wrap .chart-wrap  { height: 140px !important; }
 
   /* ── Grids que precisam de mais cuidado ───────────────────────────── */
   .goal-card { grid-template-columns: repeat(2, 1fr) !important; gap: 10px; }

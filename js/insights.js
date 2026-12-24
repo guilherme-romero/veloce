@@ -43,19 +43,8 @@
   // Tooltip flutuante padrão (mesma "mini legenda" do HISTÓRICO): ao passar o
   // mouse sobre qualquer ponto da coluna, mostra todos os valores daquele x.
   const HOVER = { mode: 'index', intersect: false };
-  const TOOLTIP_STYLE = {
-    backgroundColor: 'rgba(19,21,26,0.95)',
-    borderColor: COLORS.border,
-    borderWidth: 1,
-    titleColor: '#e6e8ec',
-    bodyColor: '#c4c9d4',
-    padding: 10,
-    cornerRadius: 8,
-    usePointStyle: true,
-    boxWidth: 8,
-    boxHeight: 8,
-    boxPadding: 4,
-  };
+  // Fonte única desde a #266 — ver `ChartBase.tooltip`.
+  const TOOLTIP_STYLE = window.ChartBase.tooltip();
 
   // ── Helpers de cálculo ──────────────────────────────────────────
   // Moram em js/core/metrics.js desde que a UI mobile passou a precisar dos
@@ -212,7 +201,7 @@
     const canvas = $('trimpChart');
     if (!canvas || !window.Chart) return true;
     CB.destruirEm(canvas);   // #206: pergunta ao Chart.js quem está no canvas
-    _charts.trimp = new Chart(canvas, {
+    _charts.trimp = window.ChartBase.criar(canvas, {
       type: 'bar',
       data: {
         labels: semanas.map(s => s.label),
@@ -227,7 +216,6 @@
         }],
       },
       options: {
-        responsive: true, maintainAspectRatio: false,
         interaction: HOVER,
         plugins: {
           legend: { display: false },
@@ -263,7 +251,7 @@
     const pct = arr.map(h => (h.sono_total_s && h.sono_deep_s) ? +((h.sono_deep_s / h.sono_total_s) * 100).toFixed(1) : null);
 
     CB.destruirEm(canvas);
-    _charts.sleepPct = new Chart(canvas, {
+    _charts.sleepPct = window.ChartBase.criar(canvas, {
       data: {
         labels,
         datasets: [
@@ -273,7 +261,6 @@
         ],
       },
       options: {
-        responsive: true, maintainAspectRatio: false,
         interaction: HOVER,
         plugins: {
           legend: { display: true, labels: { color: COLORS.muted2, boxWidth: 12, padding: 10, font: { size: 11 } } },
@@ -305,7 +292,7 @@
     const ma = _movingAvg(noite, 7);
 
     CB.destruirEm(canvas);
-    _charts.hrvMa = new Chart(canvas, {
+    _charts.hrvMa = window.ChartBase.criar(canvas, {
       data: {
         labels,
         datasets: [
@@ -313,8 +300,7 @@
           { type: 'line', label: 'Média 7 noites',  data: ma,    borderColor: COLORS.amber, backgroundColor: 'transparent', borderWidth: 2, pointRadius: 0, tension: 0.3 },
         ],
       },
-      options: {
-        responsive: true, maintainAspectRatio: false, interaction: HOVER,
+      options: { interaction: HOVER,
         plugins: {
           legend: { display: true, labels: { color: COLORS.muted2, boxWidth: 12, padding: 10, font: { size: 11 } } },
           tooltip: { ...TOOLTIP_STYLE, callbacks: { label: c => c.parsed.y == null ? `${c.dataset.label}: —` : `${c.dataset.label}: ${c.parsed.y} ms` } },
@@ -380,7 +366,7 @@
     const canvas = $('custoChart');
     if (!canvas || !window.Chart) return true;
     CB.destruirEm(canvas);
-    _charts.custo = new Chart(canvas, {
+    _charts.custo = window.ChartBase.criar(canvas, {
       type: 'line',
       data: {
         labels: pontos.map(p => fmtDate(p.x)),
@@ -403,7 +389,6 @@
         ],
       },
       options: {
-        responsive: true, maintainAspectRatio: false,
         interaction: HOVER,
         plugins: {
           legend: { display: false },
@@ -451,7 +436,7 @@
     const canvas = $('readinessSparkChart');
     if (canvas && window.Chart) {
       CB.destruirEm(canvas);
-      _readinessSparkChart = new Chart(canvas, {
+      _readinessSparkChart = window.ChartBase.criar(canvas, {
         type: 'line',
         data: {
           labels: r.serie.map(x => String(x.data).slice(5)), // MM-DD
@@ -465,7 +450,6 @@
           }],
         },
         options: {
-          responsive: true, maintainAspectRatio: false,
           plugins: { legend: { display: false }, tooltip: { enabled: false } },
           scales: {
             y: { display: false, min: 0, max: 100 },
@@ -735,7 +719,7 @@
     const el = $('insLoadChart');
     if (!el || !window.Chart) return;
     CB.destruirEm(el); _charts.insLoad = null;
-    _charts.insLoad = new Chart(el.getContext('2d'), {
+    _charts.insLoad = window.ChartBase.criar(el, {
       type: 'line',
       data: { labels, datasets: [
         { label: 'Carga',  data: carga,  borderColor: COLORS.teal, backgroundColor: CB.corAlpha('lime', 0.08), borderWidth: 2, pointRadius: 0, tension: 0.35, fill: true },
@@ -743,7 +727,6 @@
         { label: 'Forma',  data: forma,  borderColor: COLORS.magenta, backgroundColor: 'transparent', borderWidth: 2, pointRadius: 0, borderDash: [5, 4], tension: 0.35 },
       ] },
       options: {
-        responsive: true, maintainAspectRatio: false,
         interaction: HOVER,
         plugins: {
           legend: { display: true, labels: { color: COLORS.muted2, boxWidth: 12, padding: 12, font: { size: 11 } } },
@@ -799,7 +782,7 @@
       return new Date(+a, +mes - 1, 1).toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '');
     });
 
-    _charts.insCal = new Chart(el.getContext('2d'), {
+    _charts.insCal = window.ChartBase.criar(el, {
       data: {
         labels: rotulos,
         datasets: [
@@ -811,7 +794,6 @@
         ],
       },
       options: {
-        responsive: true, maintainAspectRatio: false,
         interaction: HOVER,
         plugins: {
           legend: { display: true, labels: { color: COLORS.muted2, boxWidth: 12, padding: 12, font: { size: 11 } } },
@@ -853,11 +835,11 @@
     // Usa os SEGUNDOS reais (não % arredondado): zonas pequenas — ex.: Z1 com
     // poucos minutos — continuam visíveis em vez de sumir por arredondar a 0%.
     const data = seg.slice(0, 5);
-    _charts.insZone = new Chart(el.getContext('2d'), {
+    _charts.insZone = window.ChartBase.criar(el, {
       type: 'doughnut',
       data: { labels: ['Z1', 'Z2', 'Z3', 'Z4', 'Z5'],
               datasets: [{ data, backgroundColor: [COLORS.blue, COLORS.amber, COLORS.green, COLORS.red, CB.cor('purple')], borderColor: '#13151a', borderWidth: 2 }] },
-      options: { responsive: true, maintainAspectRatio: false, cutout: '62%',
+      options: { cutout: '62%',
         plugins: { legend: { position: 'bottom', labels: { color: COLORS.muted2, boxWidth: 10, padding: 10, font: { size: 11 } } },
           tooltip: { ...TOOLTIP_STYLE, callbacks: { label: c => {
             const pct = total ? Math.round((c.parsed / total) * 100) : 0;
