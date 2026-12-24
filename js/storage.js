@@ -265,12 +265,24 @@ const Storage = {
 
   /* ── User ──────────────────────────────────────────────────────────── */
   getUser: () => ({ ...DEFAULTS.user, ..._userCache }),
+  /* Devolve `{ ...user, salvo }`, em que `salvo` é a PROMESSA do PUT (#375).
+   *
+   * Antes isto era fire-and-forget com `catch(e => console.error(...))`: se o PUT
+   * falhasse, o cache local ficava com o valor novo, o toast dizia "Perfil
+   * atualizado" e num reload o dado voltava ao antigo. Nos toggles era pior — o
+   * checkbox ficava marcado sem o servidor ter gravado nada.
+   *
+   * O retorno síncrono continua sendo o usuário (os chamadores antigos leem
+   * campos dele), e `salvo` é opcional: quem quer confirmar antes do toast
+   * aguarda; quem não aguarda ao menos vê o toast de erro, porque o `catch`
+   * agora passa por `_apiError` — os outros mutadores já faziam isso, e o
+   * `setUser` era a exceção. */
   setUser: (u) => {
     _userCache = { ...DEFAULTS.user, ...u };
-    // fire-and-forget; chamadores existentes nao esperam a resposta
-    window.Api.put('/profile', _userCache).catch(e => console.error('[setUser]', e));
+    const salvo = window.Api.put('/profile', _userCache)
+      .catch((e) => { _apiError('setUser', e); throw e; });
     _invalidarSecoes();   // #374 — idade/peso/meta entram em Insights e Desempenho
-    return _userCache;
+    return Object.assign({ ..._userCache }, { salvo });
   },
 
   /* ── Weights ───────────────────────────────────────────────────────── */

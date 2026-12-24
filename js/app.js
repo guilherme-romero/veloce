@@ -392,7 +392,8 @@ function wireAvatarUpload(modal) {
   });
 }
 
-function saveProfile(modal) {
+// `async` desde a #375: o toast de sucesso espera a confirmação do PUT.
+async function saveProfile(modal) {
   const get = (id) => modal.querySelector('#' + id).value.trim();
   const num = (id) => {
     const v = parseFloat(get(id));
@@ -441,10 +442,23 @@ function saveProfile(modal) {
   if (!updated.nome)                          { toast('Informe seu nome', { kind: 'error' }); return; }
   if (!updated.altura || updated.altura < 100) { toast('Altura inválida', { kind: 'error' }); return; }
 
-  Storage.setUser(updated);
+  /* Confirma a GRAVAÇÃO antes de dizer "Perfil atualizado" (#375).
+     Antes o toast saía sempre: com o PUT falhando, o cache local ficava com o
+     valor novo, a tela repintava, a mensagem afirmava sucesso — e num reload o
+     dado voltava ao antigo, sem nada explicando.
+     A tela repinta e o modal fecha de qualquer forma: o cache local JÁ mudou, e
+     deixar o modal aberto sobre um estado que a tela por trás já reflete seria
+     mais confuso. O que muda é a FRASE. */
+  const { salvo } = Storage.setUser(updated);
   renderAll();
   Modals.close();
-  toast('Perfil atualizado');
+  try {
+    await salvo;
+    toast('Perfil atualizado');
+  } catch (_) {
+    // O toast de erro já veio do `_apiError` dentro do setUser; aqui só não
+    // afirmamos o contrário dele.
+  }
 }
 
 /* ═══════════════════════════════════════════════════════════════════════

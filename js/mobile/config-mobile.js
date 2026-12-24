@@ -11,6 +11,23 @@
    deep link #/configuracoes funciona e não cai no FALLBACK "só no desktop".
 ═══════════════════════════════════════════════════════════════════════ */
 (function () {
+  /* Grava um toggle e espera a confirmação do servidor (#375).
+     O estado do checkbox é uma AFIRMAÇÃO sobre o servidor ("a integração está
+     ligada"), então ele não pode ficar marcado quando o PUT falhou. O toast de
+     erro vem do `_apiError` dentro do `Storage.setUser`. */
+  async function _salvarToggle(el, chave) {
+    const anterior = !el.checked;
+    const { salvo } = Storage.setUser({ ...Storage.getUser(), [chave]: el.checked });
+    try {
+      await salvo;
+      return true;
+    } catch (_) {
+      el.checked = anterior;
+      Storage.setUser({ ...Storage.getUser(), [chave]: anterior });
+      return false;
+    }
+  }
+
   const VIEW_ID = 'm-view-configuracoes';
 
   function render() {
@@ -56,22 +73,40 @@
     `;
 
     const cb = document.getElementById('mcfg-relatorio-telegram');
-    cb?.addEventListener('change', () => {
+    cb?.addEventListener('change', async () => {
       // getUser() devolve o merge completo; só trocamos o toggle, o resto fica.
-      Storage.setUser({ ...Storage.getUser(), relatorioMensalTelegram: cb.checked });
-      window.toast?.(cb.checked ? 'Relatório mensal ativado' : 'Relatório mensal desativado');
+      // Espera o PUT e REVERTE o checkbox no erro (#375) — mesma regra do
+      // `connAutoWire` no desktop.
+      /* O toast de sucesso depende do RESULTADO (#375). Antes ele saía sempre:
+         o usuário lia "ativado" mesmo quando o PUT falhava, e no reload o toggle
+         voltava sozinho — exatamente a mentira que esta issue descreve. */
+      if (await _salvarToggle(cb, 'relatorioMensalTelegram')) {
+        window.toast?.(cb.checked ? 'Relatório mensal ativado' : 'Relatório mensal desativado');
+      }
     });
 
     const cbCal = document.getElementById('mcfg-google-calendar');
-    cbCal?.addEventListener('change', () => {
-      Storage.setUser({ ...Storage.getUser(), googleCalendarSync: cbCal.checked });
-      window.toast?.(cbCal.checked ? 'Calendário do Google ativado' : 'Calendário do Google desativado');
+    cbCal?.addEventListener('change', async () => {
+      // Espera o PUT e REVERTE o checkbox no erro (#375) — mesma regra do
+      // `connAutoWire` no desktop.
+      /* O toast de sucesso depende do RESULTADO (#375). Antes ele saía sempre:
+         o usuário lia "ativado" mesmo quando o PUT falhava, e no reload o toggle
+         voltava sozinho — exatamente a mentira que esta issue descreve. */
+      if (await _salvarToggle(cbCal, 'googleCalendarSync')) {
+        window.toast?.(cbCal.checked ? 'Calendário do Google ativado' : 'Calendário do Google desativado');
+      }
     });
 
     const cbImp = document.getElementById('mcfg-google-calendar-import');
-    cbImp?.addEventListener('change', () => {
-      Storage.setUser({ ...Storage.getUser(), googleCalendarImport: cbImp.checked });
-      window.toast?.(cbImp.checked ? 'Importação do Google ativada' : 'Importação do Google desativada');
+    cbImp?.addEventListener('change', async () => {
+      // Espera o PUT e REVERTE o checkbox no erro (#375) — mesma regra do
+      // `connAutoWire` no desktop.
+      /* O toast de sucesso depende do RESULTADO (#375). Antes ele saía sempre:
+         o usuário lia "ativado" mesmo quando o PUT falhava, e no reload o toggle
+         voltava sozinho — exatamente a mentira que esta issue descreve. */
+      if (await _salvarToggle(cbImp, 'googleCalendarImport')) {
+        window.toast?.(cbImp.checked ? 'Importação do Google ativada' : 'Importação do Google desativada');
+      }
     });
 
     wirePushToggle();
