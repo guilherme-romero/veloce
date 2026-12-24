@@ -13,6 +13,9 @@
 const webpush = require('web-push');
 const config = require('../config');
 
+// #373 — teto por envio; ver a nota em `sendToAll`.
+const PUSH_TIMEOUT_MS = 10_000;
+
 let _initialized = false;
 
 function isConfigured() {
@@ -77,7 +80,13 @@ async function sendToAll(db, payload, log = console) {
       continue;
     }
     try {
-      await webpush.sendNotification(_toSubscription(row), body);
+      /* `timeout` explícito (#373). Sem ele, uma conexão semiaberta com o serviço
+         de push segura o `runDigest` indefinidamente — e às 18h o digest está na
+         MESMA cadeia do outbox e do inbox do Calendar, então um device com rede
+         ruim atrasava os dois.
+         10 s é folgado para um POST de poucos KB e curto o bastante para a
+         cadeia não travar: com várias subscriptions, o custo é por device. */
+      await webpush.sendNotification(_toSubscription(row), body, { timeout: PUSH_TIMEOUT_MS });
       sent++;
     } catch (err) {
       // 404/410 = subscription cancelada ou expirada no serviço de push →

@@ -71,7 +71,7 @@ async function gerarEArmazenarMensal(db, { mes, dados }) {
   if (emVoo) return emVoo;
 
   emVoo = (async () => {
-    const { texto, provider, model, uso, usoDescartado, posicaoNaFila, filaTamanho } =
+    const { texto, provider, model, tentativasFalhas, uso, usoDescartado, posicaoNaFila, filaTamanho } =
       await gerarAnalise(montarPromptMensal({ mes, dados }));
 
     let observacao = texto;
@@ -97,6 +97,10 @@ async function gerarEArmazenarMensal(db, { mes, dados }) {
     return {
       ...JSON.parse(row.payload), geradoEm: row.gerado_em,
       custoIA: { uso, usoDescartado, posicaoNaFila, filaTamanho },
+      // #373 — a mesma carona do Treino IA: provedor que falhou ANTES de a
+      // cascata acertar. Sem isto, um provedor morto fica invisível enquanto o
+      // fallback segura a feature (a lição da #163).
+      ...(tentativasFalhas && tentativasFalhas.length ? { tentativasFalhas } : {}),
     };
   })();
 

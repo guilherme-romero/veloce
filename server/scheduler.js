@@ -551,6 +551,18 @@ async function runAnalisePerformance(db, log) {
     const payload = JSON.parse(row.payload);
     log.info({ provider: payload.provider, model: payload.model, custoIA: row.custoIA },
       '[scheduler] análise de performance gerada');
+    /* #373 — a cascata acertou, mas DEPOIS de alguém falhar. Sem este aviso, um
+       provedor 100% morto fica invisível enquanto o fallback segura a feature: é
+       literalmente o caso que a #163 documentou, e o aviso existia só no Treino
+       IA. */
+    if (row.tentativasFalhas && row.tentativasFalhas.length) {
+      log.warn({ tentativasFalhas: row.tentativasFalhas },
+        '[scheduler] análise de performance: a cascata só acertou DEPOIS de falhas — verificar provedor');
+    }
+    if (row.custoIA && row.custoIA.posicaoNaFila > 1) {
+      log.warn({ posicaoNaFila: row.custoIA.posicaoNaFila, filaTamanho: row.custoIA.filaTamanho },
+        '[scheduler] análise de performance: o provedor PREFERIDO não atendeu');
+    }
   } catch (e) {
     log.warn({ err: e.message, cascata: e.cascata, usoDescartado: e.usoDescartado },
       '[scheduler] análise de performance: todos os provedores de IA falharam — tenta de novo amanhã');
