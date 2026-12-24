@@ -215,7 +215,12 @@
       actions._wiredHome = true;
       $('home-btn-training')?.addEventListener('click', () => {
         if (window.TrainingLog && TrainingLog.openMarkTrainingModal) {
-          TrainingLog.openMarkTrainingModal(new Date().toISOString().slice(0,10));
+          // Sem argumento = hoje no fuso LOCAL (#346). Aqui havia
+          // `toISOString().slice(0,10)`, que resolve em UTC: das 21h à
+          // meia-noite em São Paulo o modal abria com AMANHÃ e o salvar
+          // respondia "A data não pode ser no futuro" — defeito nosso
+          // culpando o usuário, todo dia, por três horas. Família do BUG-#88.
+          TrainingLog.openMarkTrainingModal();
         }
       });
       $('home-btn-sync')?.addEventListener('click', syncAll);

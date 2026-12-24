@@ -12,7 +12,7 @@ const TL_TYPES = {
 /* ── Init ─────────────────────────────────────────────────────────────── */
 function initTrainingLog() {
   document.getElementById('btn-mark-training')?.addEventListener('click', () => {
-    openMarkTrainingModal(tbToday());
+    openMarkTrainingModal();
   });
 }
 
@@ -57,7 +57,12 @@ function get90DayStats() {
 }
 
 /* ── Modal: marcar treino ─────────────────────────────────────────────── */
-function openMarkTrainingModal(dateISO) {
+// `dateISO` omitido = hoje no fuso LOCAL. O default mora AQUI, e não em cada
+// chamador, porque foi um chamador calculando "hoje" por conta própria que
+// produziu a #346 (`toISOString().slice(0,10)`, que resolve em UTC). Quem
+// precisa de outro dia passa a data — é o caso de `activities.js`, que abre o
+// modal na data da atividade.
+function openMarkTrainingModal(dateISO = tbToday()) {
   const existing = getForDate(dateISO);
 
   Modals.open({
