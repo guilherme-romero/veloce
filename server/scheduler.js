@@ -195,10 +195,21 @@ async function syncGarminReadiness(db, log) {
 // filosofia que extrasRodouHoje já aplica ao devolver false para lixo na
 // coluna: o modo de falha certo é rodar, não nunca rodar.
 async function syncGarminExtras(db, log) {
+  /* O `hill-score` faz TRÊS requisições por data (#361): 7 dias = 21, e 42 no dia
+     em que o job falha e o tick de :30 repete. O piso vem de `extras_last_sync`,
+     carimbado só em sucesso — job que rodou ontem pede 2 datas (6 chamadas), job
+     parado há dias pede o intervalo todo, e banco sem carimbo pede a janela
+     inteira. O auto-conserto que a janela existe para dar (ver o comentário
+     acima) fica preservado.
+     ⚠️ Só aqui, não na rota manual de extras: lá o usuário pediu N dias
+     explicitamente, e filtrar pelo carimbo devolveria menos do que ele pediu. */
+  const datasScores = db.prepare(garmin.DATAS_FITNESS_SCORES_PENDENTES_SQL)
+    .all({ days: EXTRAS_DIAS }).map((r) => r.data);
+
   const { dados: { status, prs, scores }, falhas } = await garmin.coletarExtras({
     status: () => garmin.listTrainingStatus(EXTRAS_DIAS),
     prs:    () => garmin.listPersonalRecords(),
-    scores: () => garmin.listFitnessScores(EXTRAS_DIAS),
+    scores: () => garmin.listFitnessScores(EXTRAS_DIAS, { datas: datasScores }),
   });
   falhas.forEach(f => log.warn('[scheduler] extras ' + f));
 
@@ -212,7 +223,11 @@ async function syncGarminExtras(db, log) {
   });
   trx();
 
-  const contagens = { status: status.length, prs: prs.length, scores: scores.length };
+  // `datasScores` no log: 3 requisições por data é o que diz se o filtro da #361
+  // está valendo — `scores.length` sozinho não distingue "pedi pouco" de
+  // "a Garmin não tinha nada".
+  const contagens = { status: status.length, prs: prs.length, scores: scores.length,
+                      datasScores: datasScores.length };
 
   if (falhas.length) {
     // Sem carimbo: o tick de :30 tenta de novo, e se ele também falhar a

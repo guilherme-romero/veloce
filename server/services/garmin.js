@@ -281,8 +281,17 @@ async function listPersonalRecords({ noCache = false } = {}) {
   return res.items || [];
 }
 
-async function listFitnessScores(days = 7, { noCache = false } = {}) {
-  const res = await runCli(['hill-score', '--days', String(days)], { timeoutMs: 60_000, noCache, exclusive: true });
+/**
+ * Hill + Endurance + VO2max por dia. TRÊS requisições por data (#361).
+ * @param {string[]} [opts.datas] — datas a buscar, de
+ *   `DATAS_FITNESS_SCORES_PENDENTES_SQL`. Sem a lista, mantém o contrato antigo
+ *   de `--days` — chamador não migrado continua funcionando.
+ */
+async function listFitnessScores(days = 7, { noCache = false, datas = [] } = {}) {
+  const args = Array.isArray(datas) && datas.length
+    ? ['hill-score', '--datas', datas.join(',')]
+    : ['hill-score', '--days', String(days)];
+  const res = await runCli(args, { timeoutMs: 60_000, noCache, exclusive: true });
   return res.items || [];
 }
 
@@ -496,6 +505,53 @@ const DATAS_DAILY_HEALTH_PENDENTES_SQL = `
    consolidado do sono: a Garmin fecha a noite de madrugada e corrige até o fim
    do dia seguinte. Dois deixaria a borda apertada num sync que rode 23h59. */
 const DAILY_HEALTH_REFETCH_DIAS = 3;
+
+/* #361 — quais datas o `hill-score` precisa buscar.
+
+   `listFitnessScores` "parece uma chamada" e faz TRÊS por data
+   (`get_hill_score`, `get_endurance_score`, `get_max_metrics`). Com
+   `EXTRAS_DIAS = 7` são 21 requisições por execução, e 42 no dia em que o job
+   falha e o tick de :30 repete.
+
+   ⚠️ Aqui NÃO serve o filtro por "data ausente" que o daily-health usa. Medido no
+   banco de produção em 23/12/2026: `garmin_fitness_scores` tem 1.099 BURACOS em
+   1.636 dias — 67% das datas do intervalo não têm linha, porque a Garmin só
+   calcula score em dia com atividade suficiente e o `cmd_hill_score` pula a data
+   quando os três vêm vazios. Buscar "o que falta" rebuscaria essas datas para
+   sempre, 3 chamadas cada.
+
+   O piso certo já existe: `extras_last_sync`, que desde a #194 é carimbado
+   SOMENTE quando o job teve sucesso — ele significa "até aqui eu busquei e os
+   dados chegaram", que é precisamente a informação que falta na tabela.
+
+   O resultado preserva o auto-conserto que a janela de 7 dias existe para dar
+   (ver o comentário de `syncGarminExtras`): job que rodou ontem pede 2 datas (6
+   chamadas); job parado há 4 dias pede as 5; banco sem carimbo pede a janela
+   inteira, que é o backfill. E, ao contrário do filtro por ausência, período de
+   inatividade do usuário NÃO infla o custo: o carimbo avança todo dia, mesmo sem
+   score novo.
+
+   A data do próprio carimbo entra de novo porque o score daquele dia ainda podia
+   mudar depois da execução. `MIN(..., hoje)` protege contra carimbo no futuro
+   (relógio adiantado geraria datas à frente). */
+const DATAS_FITNESS_SCORES_PENDENTES_SQL = `
+  WITH RECURSIVE
+    piso(data) AS (
+      SELECT MIN(
+        MAX(
+          COALESCE(date((SELECT extras_last_sync FROM garmin_sync_meta WHERE id = 1)),
+                   date('now','localtime', '-' || (@days - 1) || ' days')),
+          date('now','localtime', '-' || (@days - 1) || ' days')
+        ),
+        date('now','localtime')
+      )
+    ),
+    dias(data) AS (
+      SELECT data FROM piso
+      UNION ALL SELECT date(data, '+1 day') FROM dias WHERE data < date('now','localtime')
+    )
+  SELECT data FROM dias ORDER BY data
+`;
 
 /** Normaliza uma linha de daily-health para o bind do upsert acima. */
 function bindDailyHealth(r) {
@@ -750,6 +806,7 @@ module.exports = {
   marcarExtrasSync, lerExtrasSync, coletarExtras,
   DAILY_HEALTH_UPSERT_SQL, DATAS_SEM_IDADE_FITNESS_SQL, bindDailyHealth,
   DATAS_DAILY_HEALTH_PENDENTES_SQL, DAILY_HEALTH_REFETCH_DIAS,
+  DATAS_FITNESS_SCORES_PENDENTES_SQL,
   READINESS_UPSERT_SQL, bindReadiness,
   TRAINING_STATUS_UPSERT_SQL, bindTrainingStatus, TS_LABELS,
   PERSONAL_RECORD_UPSERT_SQL, bindPersonalRecord,

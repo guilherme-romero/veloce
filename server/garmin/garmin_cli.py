@@ -258,7 +258,7 @@ def cmd_activity(args):
     emit(det)
 
 
-def datas_alvo(args):
+def datas_alvo(args, default_days=30, teto=365):
     """Datas que este comando vai buscar, em ordem crescente.
 
     Com --datas, usa a lista explicita; sem ela, a janela de --days (contrato
@@ -286,10 +286,10 @@ def datas_alvo(args):
         if not out:
             die("BAD_ARGS: --datas veio vazio")
         # Mesmo teto do --days: lista grande demais nao vira rajada de 365x6.
-        if len(out) > 365:
-            die(f"BAD_ARGS: --datas com {len(out)} datas, teto e 365")
+        if len(out) > teto:
+            die(f"BAD_ARGS: --datas com {len(out)} datas, teto e {teto}")
         return sorted(out)
-    days = max(1, min(int(args.days or 30), 365))
+    days = max(1, min(int(args.days or default_days), teto))
     return [(date.today() - timedelta(days=i)).isoformat() for i in range(days - 1, -1, -1)]
 
 
@@ -539,13 +539,12 @@ def cmd_personal_records(args):
 
 
 def cmd_hill_score(args):
-    """Hill Score + Endurance Score por dia."""
+    """Hill Score + Endurance Score por dia. TRES requisicoes por data (#361)."""
+    alvos = datas_alvo(args, default_days=7, teto=90)
     client, _ = make_client()
     authenticate(client)
-    days = max(1, min(int(args.days or 7), 90))
     out = []
-    for i in range(days - 1, -1, -1):
-        cdate = (date.today() - timedelta(days=i)).isoformat()
+    for cdate in alvos:
         hill = endur = None
         vo2_max = None
         try:
@@ -578,7 +577,7 @@ def cmd_hill_score(args):
             "enduranceGaugeUpper":     (endur or {}).get("gaugeUpperLimit") if endur else None,
             "vo2Max":            vo2_max,
         })
-    emit({"days": days, "count": len(out), "items": out})
+    emit({"days": len(alvos), "count": len(out), "items": out})
 
 
 # ── parser ───────────────────────────────────────────────────────────
@@ -624,6 +623,8 @@ def main():
 
     phs = sub.add_parser("hill-score")
     phs.add_argument("--days", type=int, default=7)
+    phs.add_argument("--datas", default=None,
+                     help="datas ISO separadas por virgula; substitui --days (#361)")
 
     pap = sub.add_parser("activity-polyline")
     pap.add_argument("id", type=int)
