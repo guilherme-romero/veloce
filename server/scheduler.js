@@ -141,13 +141,24 @@ async function syncGarminHealth(db, log) {
   const datasIdadeFitness = db.prepare(garmin.DATAS_SEM_IDADE_FITNESS_SQL)
     .all({ days: 30 }).map((r) => r.data);
 
-  const items  = await garmin.listDailyHealth(30, { datasIdadeFitness, log });
+  /* E o mesmo filtro para o CLI inteiro (#359): cada data custa SEIS
+     requisições sequenciais, então pedir os 30 dias refaz 29 datas imutáveis.
+     A janela de refetch garante que o dado recente — sono consolidado de
+     madrugada, passos do dia — continue sendo atualizado. */
+  const datasPendentes = db.prepare(garmin.DATAS_DAILY_HEALTH_PENDENTES_SQL)
+    .all({ days: 30, refetch: garmin.DAILY_HEALTH_REFETCH_DIAS }).map((r) => r.data);
+
+  const items  = await garmin.listDailyHealth(30, { datasIdadeFitness, datas: datasPendentes, log });
   const upsert = db.prepare(garmin.DAILY_HEALTH_UPSERT_SQL);
   const trx    = db.transaction((rows) => rows.forEach((r) => upsert.run(garmin.bindDailyHealth(r))));
   trx(items);
   garmin.persistirProvedor(db);
   const prov = garmin.providerInfo();
-  log.info({ synced: items.length, provedor: prov.ultimoProvedor, idadeFitnessBuscadas: datasIdadeFitness.length },
+  log.info({ synced: items.length, provedor: prov.ultimoProvedor,
+             idadeFitnessBuscadas: datasIdadeFitness.length,
+             // 6 requisições por data no caminho Python — é o número que diz se
+             // o filtro da #359 está funcionando.
+             datasPendentes: datasPendentes.length },
            '[scheduler] garmin saúde');
 }
 

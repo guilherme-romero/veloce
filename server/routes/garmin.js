@@ -275,12 +275,20 @@ async function routes(fastify) {
       const datasIdadeFitness = fastify.db.prepare(garmin.DATAS_SEM_IDADE_FITNESS_SQL)
         .all({ days }).map((r) => r.data);
 
-      const items  = await garmin.listDailyHealth(days, { noCache: true, datasIdadeFitness, log: req.log });
+      /* O mesmo para o CLI (#359). Aqui pesa MAIS que no scheduler: a rota
+         manual passa `noCache: true`, que fura o DiskCache do conector por
+         construção — sem o filtro, um clique em "Sincronizar saúde" dispara 180
+         requisições em série e segura a fila global por até 120 s. */
+      const datasPendentes = fastify.db.prepare(garmin.DATAS_DAILY_HEALTH_PENDENTES_SQL)
+        .all({ days, refetch: garmin.DAILY_HEALTH_REFETCH_DIAS }).map((r) => r.data);
+
+      const items  = await garmin.listDailyHealth(days, { noCache: true, datasIdadeFitness, datas: datasPendentes, log: req.log });
       const upsert = fastify.db.prepare(garmin.DAILY_HEALTH_UPSERT_SQL);
       const trx    = fastify.db.transaction((rows) => rows.forEach((r) => upsert.run(garmin.bindDailyHealth(r))));
       trx(items);
       garmin.persistirProvedor(fastify.db);
-      return { ok: true, days, synced: items.length, provedor: garmin.providerInfo().ultimoProvedor };
+      return { ok: true, days, synced: items.length, datasPendentes: datasPendentes.length,
+               provedor: garmin.providerInfo().ultimoProvedor };
     } catch (err) {
       req.log.error({ err }, 'garmin sync-health falhou');
       return reply.code(502).send({ error: 'Falha ao sincronizar saude' });
