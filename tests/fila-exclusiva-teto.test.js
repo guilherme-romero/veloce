@@ -147,3 +147,38 @@ test('a profundidade volta a zero quando a fila esvazia', async () => {
   assert.strictEqual(garmin._profundidadeDaFila(), 0,
     'contador que não zera vira recusa permanente — pior que o defeito original');
 });
+
+// ── #338 · a polyline sai do caminho do usuário ──────────────────────
+
+test('o sync preenche a polyline do que importou AGORA, com teto por ciclo', () => {
+  /* O outro lado da mesma correção: a #362 limita a espera na fila, e a #338
+     tira o caminho do usuário de dentro dela. Guarda de desenho, porque
+     exercitar o scheduler inteiro exigiria subir sync, banco e conector. */
+  const fs = require('fs');
+  const path = require('path');
+  const { semComentarios } = require('./sem-comentarios.js');
+  const src = semComentarios(fs.readFileSync(path.join(__dirname, '..', 'server', 'scheduler.js'), 'utf8'));
+
+  // Só o que chegou agora — `listActivities(90)` devolve 90 dias.
+  assert.match(src, /if \(!before\) novos\.push\(a\.activityId\)/);
+  // Fora da transação: ela é síncrona e a busca é um spawn.
+  const fn = src.slice(src.indexOf('async function preencherPolylines'));
+  assert.ok(src.indexOf('await preencherPolylines') > src.indexOf('trx(bikeActs)'),
+    'o preenchimento tem de rodar DEPOIS da transação');
+  // Teto por ciclo.
+  assert.match(src, /POLYLINES_POR_CICLO = \d+/);
+  assert.match(fn, /ids\.slice\(0, POLYLINES_POR_CICLO\)/);
+  // Ausência confirmada vira sentinela (#371); falha NÃO grava nada.
+  assert.match(fn, /upd\.run\(p \|\| '', id\)/);
+  const bloco = fn.slice(fn.indexOf('catch'), fn.indexOf('if (ids.length'));
+  assert.ok(!/upd\.run/.test(bloco),
+    'o catch não pode gravar: a atividade tem de ficar NULL para a próxima passada tentar');
+});
+
+test('a rota sob demanda continua existindo — isto é caminho rápido, não porta única', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'garmin.js'), 'utf8');
+  assert.match(src, /'\/api\/garmin\/activity\/:id\/polyline'/,
+    'remover a rota deixaria atividade antiga sem mapa para sempre');
+});
