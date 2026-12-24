@@ -16,8 +16,11 @@ let h, cookie;
 test.before(() => { h = buildTestApp(); cookie = h.authCookie(); });
 test.after(() => cleanup(h));
 
+/* Host REAL do FCM, não um fictício: desde a #345 (v2.12.107) a rota valida o
+   DESTINO contra a allowlist de serviços de push, e `push.example.com` passou a
+   ser 400 — corretamente. É o host medido nas 2 subscriptions de produção. */
 const SUB = {
-  endpoint: 'https://push.example.com/sub/abc123',
+  endpoint: 'https://fcm.googleapis.com/fcm/send/abc123',
   keys: { p256dh: 'p256dh-key', auth: 'auth-key' },
 };
 
@@ -35,10 +38,14 @@ test('GET /api/push/vapid-public-key: configurado → devolve a chave', async ()
 test('POST /api/push/subscribe: body inválido → 400', async () => {
   const casos = [
     {},                                                                      // sem nada
-    { endpoint: 'https://push.example.com/x', keys: {} },                    // keys vazias
-    { endpoint: 'https://push.example.com/x', keys: { p256dh: 'só-um' } },   // auth faltando
+    { endpoint: 'https://fcm.googleapis.com/x', keys: {} },                  // keys vazias
+    { endpoint: 'https://fcm.googleapis.com/x', keys: { p256dh: 'só-um' } }, // auth faltando
     { endpoint: 'nao-e-url', keys: { p256dh: 'pk', auth: 'ak' } },           // endpoint não-URL
-    { endpoint: 'http://push.example.com/x', keys: { p256dh: 'pk', auth: 'ak' } }, // http (não https) → SSRF guard
+    // http num host ACEITO: isola o motivo da recusa no esquema, não no destino
+    { endpoint: 'http://fcm.googleapis.com/x', keys: { p256dh: 'pk', auth: 'ak' } },
+    // destino fora da allowlist (#345) — a cobertura completa está em
+    // tests/push-ssrf-allowlist.test.js
+    { endpoint: 'https://push.example.com/x', keys: { p256dh: 'pk', auth: 'ak' } },
     { endpoint: { foo: 1 }, keys: { p256dh: 'pk', auth: 'ak' } },            // endpoint não-string
   ];
   for (const payload of casos) {
