@@ -783,14 +783,20 @@
     const zoneCanvas = $('zoneDistChart');
     if (!zoneCanvas || !window.Chart) return;
     // Fallback do window.FC_ZONES (a fonte real). As cores saem dos tokens do
-    // CSS via ChartBase (#206), então o fallback acompanha o tema.
-    const _z = (n) => window.ChartBase.cor(n);
-    const FC_ZONES_FALLBACK = [
-      { label: 'Z1', color: _z('blue'),  max: 0.6 }, { label: 'Z2', color: _z('green'),  max: 0.7 },
-      { label: 'Z3', color: _z('amber'), max: 0.8 }, { label: 'Z4', color: _z('red'),    max: 0.9 },
-      { label: 'Z5', color: _z('purple'), max: 1.0 },
-    ];
-    const ZONES = (window.FC_ZONES || FC_ZONES_FALLBACK).filter(z => z.max !== Infinity); // Z1..Z5
+    /* O `FC_ZONES_FALLBACK` que vivia aqui foi APAGADO (#364), e não era só
+       duplicação de limiar: ele tinha as cores TROCADAS em relação à fonte —
+       Z2 saía verde e Z3 âmbar, enquanto `utils.js` define Z2 amarelo (#f5d523)
+       e Z3 verde (#22c55e). Ou seja, se o `utils.js` falhasse em carregar, o
+       gráfico não ficava só com limiar velho: ele COLORIA A ZONA ERRADA, que é
+       pior do que não desenhar.
+       `js/utils.js` é carregado antes deste arquivo (index.html:1733 contra
+       :1770), então o fallback nunca foi exercido em produção — era risco
+       guardado, não proteção. Sem a fonte, a tela avisa e não desenha. */
+    const ZONES = (window.FC_ZONES || []).filter(z => z.max !== Infinity); // Z1..Z5
+    if (!ZONES.length) {
+      console.error('[activities] FC_ZONES ausente — gráfico de zona não desenhado (#364)');
+      return;
+    }
 
     const meuRender = _guardaZona.novo();
     let dist = null;

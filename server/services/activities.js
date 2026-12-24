@@ -4,6 +4,8 @@
    reaproveitado também pelo job automático da Análise de Performance
    (server/scheduler.js) sem passar por HTTP — mesmo processo, mesmo db.
 ═══════════════════════════════════════════════════════════════════════ */
+const { Utils } = require('../utils/core-modules.js');
+
 
 function stravaRow(r) {
   return {
@@ -69,7 +71,17 @@ function garminRow(r) {
  *   items: mais recente primeiro (mesma ordenação de antes).
  */
 function getUnifiedActivities(db, days) {
-  const cutoff = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
+  /* `Utils.dataLocalISO`, não `toISOString().slice(0,10)` (#378).
+     O cliente já cortava em fuso LOCAL (`js/core/unified-activities.js:59`, com a
+     nota do BUG-#88) e o servidor cortava em UTC — enquanto o comentário do
+     cliente afirmava "MESMA referência do servidor". Entre ~21h e 24h a data UTC
+     já virou, então um `get(28)` direto ao servidor PERDIA o dia local mais
+     antigo, e o mesmo `get(28)` servido pelo `fatiar` de uma janela maior (cache
+     de 180 ou 1825) o INCLUÍA: a aderência de 4 semanas mudava conforme o usuário
+     tivesse aberto Desempenho antes ou depois do Perfil.
+     As colunas comparadas (`data_inicio`) guardam dia LOCAL — é o fuso delas que
+     manda. */
+  const cutoff = Utils.dataLocalISO(new Date(Date.now() - days * 86400_000));
 
   // Colunas explícitas: garminRow()/stravaRow() descartam polyline/payload/
   // hr_zones — SELECT * lia ~731 KB por request só pra jogar fora (medido).
@@ -151,7 +163,8 @@ function getLatestActivity(db) {
  * @return {number|null}
  */
 function getMaxHr(db, days) {
-  const cutoff = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
+  // Mesmo corte local do `getUnifiedActivities` acima (#378).
+  const cutoff = Utils.dataLocalISO(new Date(Date.now() - days * 86400_000));
 
   const g = db.prepare(
     'SELECT MAX(fc_max) AS m FROM garmin_activities WHERE data_inicio >= ?'
