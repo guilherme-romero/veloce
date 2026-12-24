@@ -153,7 +153,16 @@
 .mdesemp-tile__value { font-family: var(--font-display); font-size: 36px; line-height: .82; }
 .mdesemp-tile__value small { font-size: 13px; color: var(--lime); margin-left: 3px; }
 .mdesemp-tile__delta { font-size: 10.5px; color: var(--muted); margin: 6px 0 10px; }
-.mdesemp-delta-down { color: var(--magenta); font-weight: 800; }
+/* Magenta CLAREADO só neste uso (#380). Medido no elemento renderizado:
+   `var(--magenta)` (#ec3a8b) sobre `--surface2` (#1c2128) dá contraste 4,27,
+   abaixo do mínimo AA de 4,5 — e 10,5px em peso 800 NÃO se qualifica como texto
+   grande (o limiar é 18,66px), então 4,5 é mesmo o mínimo aplicável, não 3,0.
+   Este valor mede 5,30.
+   ⚠️ O token global NÃO foi tocado: ele é identidade da marca e passa em todo o
+   resto (33 combinações token×fundo medidas, só esta falhava).
+   A assimetria é onde mais incomodava: o `.mdesemp-delta-up` (lima) mede 12,36 —
+   a má notícia era justamente a que se lia pior. */
+.mdesemp-delta-down { color: #f05fa3; font-weight: 800; }
 .mdesemp-delta-up { color: var(--lime); font-weight: 800; }
 
 .mdesemp-bars { display: flex; flex-direction: column; gap: 5px; }

@@ -32,10 +32,22 @@ dados_garmin.txt
 data/strava_token.json
 
 # Chave da service account do Google Calendar (private_key RSA em PEM).
-# ⚠️ data/ É SERVIDO PELO NGINX — o que protege os outros segredos ali é a
-# permissão 0600 dos arquivos, não a config. Este tem bloco `deny ^~ /data`
-# desde a v2.12.45, e o arquivo nasce 0600 de qualquer forma.
+# ⚠️ Correção de 23/12/2026 (#365): o aviso anterior aqui dizia que "data/ É
+# SERVIDO PELO NGINX". Não é — `location ^~ /data { deny all; }` existe desde a
+# v2.12.45 e foi reconferido na config da LXC; a ÚNICA exceção é
+# `^~ /data/pistas/`, pública de propósito. O que o aviso descrevia era o estado
+# anterior à v2.12.45. Seguem valendo as permissões 0600: defesa em profundidade,
+# não substituto do deny.
 data/google-sa.json
+
+# Semente legada do perfil (#365): nome, data de nascimento, alturas e pesos.
+# Mora em data/ porque `docs/` NÃO tem deny (medido: um ADR responde 200 pela
+# internet) e este repositório é PÚBLICO. Sai só por GET /api/profile/seed-legado,
+# que é autenticada.
+data/dados_usuario.txt
+# O caminho ANTIGO continua ignorado: quem seguiu o template de antes tem o
+# arquivo em docs/ e não pode vê-lo entrar num commit por causa da migração.
+docs/dados_usuario.txt
 
 # Cache do conector Garmin (DiskCache SQLite, garminconnect 0.3.6)
 data/garmin_cache/

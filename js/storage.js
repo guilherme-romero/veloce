@@ -505,7 +505,8 @@ const Storage = {
 
 /* ═══════════════════════════════════════════════════════════════════════
    MIGRACAO LEGADA — somente na 1a execucao (sem versao em localStorage e
-   sem perfil no backend). Le docs/dados_usuario.txt e POSTa o perfil.
+   sem perfil no backend). Le a semente por GET /api/profile/seed-legado (o
+   arquivo vive em data/, negado pelo nginx — #365) e POSTa o perfil.
 ═══════════════════════════════════════════════════════════════════════ */
 async function migrateFromLegacyTxtIfNeeded() {
   // Se o backend ja tem perfil, nao migra
@@ -515,10 +516,14 @@ async function migrateFromLegacyTxtIfNeeded() {
 
   const user = { ...DEFAULTS.user };
   try {
-    const resp = await fetch('docs/dados_usuario.txt?t=' + Date.now());
-    if (resp.ok) {
-      const text = await resp.text();
-      const parsed = parseLegacyTxt(text);
+    /* #365 — a semente mora em `data/`, que o nginx NEGA, e sai por rota
+       autenticada. Antes era `fetch('docs/dados_usuario.txt')`: `docs/` não tem
+       `deny`, então o arquivo com nome, data de nascimento e pesos ficava
+       legível na internet — e o nome preenchido não estava no `.gitignore`, num
+       repositório público. */
+    const resp = await window.Api.get('/profile/seed-legado').catch(() => null);
+    if (resp && typeof resp.texto === 'string') {
+      const parsed = parseLegacyTxt(resp.texto);
       if (parsed['NOME'])             user.nome = parsed['NOME'];
       if (parsed['DATA NASCIMENTO'])  user.dataNascimento = brToISO(parsed['DATA NASCIMENTO']);
       if (parsed['ALTURA'])           user.altura = parseFloat(parsed['ALTURA']);

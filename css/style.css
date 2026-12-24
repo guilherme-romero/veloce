@@ -255,6 +255,9 @@ nav {
   z-index: 1200;                   /* acima da nav (sticky) e do conteúdo */
   animation: notif-pop-in .14s ease-out;
 }
+/* Redundante sob o interruptor global do fim do arquivo (#380), mantido de
+   propósito: `animation: none` é mais forte que `.01ms` e sobrevive a quem
+   mexer no global sem perceber que ele é a única proteção. */
 @media (prefers-reduced-motion: reduce) { .notif-pop { animation: none; } }
 @keyframes notif-pop-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 .notif-pop::before {                /* setinha apontando o sino */
@@ -2581,4 +2584,20 @@ main {
     scroll-snap-type: x proximity;
   }
   .desemp-compare-grid .desemp-tile { flex: 0 0 200px; scroll-snap-align: start; }
+}
+
+/* ── prefers-reduced-motion: interruptor GLOBAL (#380) ────────────────────
+   Espelha o que `css/mobile.css` já fazia. Até a v2.12.103 o desktop tinha
+   apenas o bloco de `.notif-pop` mais acima — 1 das 7 animações `@keyframes`:
+   `fadeIn`, `backdropIn`, `modalIn`, `toastIn`, `toastOut` e `bannerIn`
+   continuavam rodando com a preferência de sistema ligada.
+
+   Global, e não caso a caso, pela razão que o caso a caso provou: TODA animação
+   nova nasce fora da regra, em silêncio — foi assim que seis delas escaparam.
+
+   `.01ms` em vez de `none` porque a animação ainda COMPLETA, deixando o
+   elemento no estado final; `none` devolveria alguns ao estado inicial.
+   `css/chama.css` trata o caso dele por conta própria e não precisa mudar. */
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }

@@ -241,8 +241,10 @@ function profileTreinoIaFieldsHTML(u) {
       <p style="font-size:11px;color:var(--muted2);margin-top:6px;">
         A ida é imediata. A volta entra a cada 30 minutos, importa até 180 dias
         à frente e traz data, horário, duração, destino e notas — distância e
-        altimetria continuam só suas. Excluir no Google <strong>não</strong>
-        exclui aqui. Requer a conta de serviço configurada no servidor.
+        altimetria continuam só suas. Excluir um evento <strong>futuro</strong> no
+        Google <strong>exclui</strong> o passeio aqui (fica 90 dias recuperável);
+        passeio que já aconteceu não é tocado. Requer a conta de serviço
+        configurada no servidor.
       </p>
     </div>
 

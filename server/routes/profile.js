@@ -170,6 +170,36 @@ async function routes(fastify) {
     }
   });
 
+  /* Semente legada do perfil (#365). O arquivo preenchido mora em `data/`, que o
+     nginx NEGA (`location ^~ /data`, conferido na LXC em 23/12/2026) e cujos
+     arquivos nascem 0600 — é a regra do CLAUDE.md de concentrar dado sensível
+     ali. Antes o template mandava criar `docs/dados_usuario.txt` e o frontend o
+     buscava com `fetch('docs/…')`: `docs/` NÃO tem `deny` (medido: um ADR
+     responde 200 pela internet) e o nome preenchido não estava no `.gitignore`,
+     num repositório público — dois vazamentos pelo mesmo ato.
+     Como `data/` é negado, o navegador não alcança o arquivo direto; esta rota é
+     a única porta, e ela já herda o `requireAuth` do preHandler acima.
+     Devolve texto cru: quem interpreta é `parseLegacyTxt` no frontend, que já
+     existia e é a fonte única do formato. */
+  fastify.get('/api/profile/seed-legado', async (req, reply) => {
+    const caminho = path.join(config.DATA_DIR, 'dados_usuario.txt');
+    let texto;
+    try {
+      texto = fs.readFileSync(caminho, 'utf8');
+    } catch (e) {
+      // Ausência é o caso NORMAL — quase ninguém usa a semente. Só o que não for
+      // "não existe" merece log, senão o journal enche de ruído a cada boot.
+      if (e.code !== 'ENOENT') req.log.warn({ err: e }, 'seed legado ilegível');
+      return reply.code(404).send({ error: 'sem semente' });
+    }
+    // Teto de tamanho: o template tem ~660 bytes; o que passa disso não é isto.
+    if (texto.length > 64 * 1024) {
+      req.log.warn({ bytes: texto.length }, 'seed legado grande demais — ignorado');
+      return reply.code(413).send({ error: 'semente grande demais' });
+    }
+    return { texto };
+  });
+
   fastify.put('/api/profile', async (req, reply) => {
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)) {

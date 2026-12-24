@@ -39,8 +39,9 @@
           <span>Trazer para cá o que eu criar no Google</span>
         </label>
         <p class="m-sub" style="margin-top:10px">
-          A volta entra a cada 30 min, até 180 dias à frente. Excluir no Google
-          não exclui aqui.
+          A volta entra a cada 30 min, até 180 dias à frente. Excluir um evento
+          futuro no Google <strong>exclui</strong> o passeio aqui — fica 90 dias
+          recuperável. Passeio que já aconteceu não é apagado.
         </p>
       </div>
 
