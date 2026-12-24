@@ -153,6 +153,17 @@ const migrations = [
      Com 100% das linhas em `fonte='garmin'`, note que quem paga o ganho de hoje é
      a ORDENAÇÃO evitada, não a seletividade do predicado. */
   'CREATE INDEX IF NOT EXISTS idx_weights_fonte_data ON weights(fonte, data DESC)',
+  /* #382 — `idx_activity_links_strava` é PREFIXO EXATO da PK
+     `(strava_id, garmin_id)`, então o `sqlite_autoindex` já atende e ele só
+     custava em todo INSERT do sync. Medido com EXPLAIN QUERY PLAN: o plano de
+     `WHERE strava_id = ?` é idêntico com e sem ele
+     (`SEARCH … USING COVERING INDEX sqlite_autoindex_activity_links_1`).
+     ⚠️ A issue pedia o DROP de TRÊS índices. Os outros dois ficam: medindo,
+     `idx_garmin_tipo` e `idx_strava_tipo` SÃO usados — o `NOT IN` vira
+     `SCAN … USING COVERING INDEX`, que lê só o índice em vez da tabela, e
+     cronometrado deu 1,5× mais rápido (0,0066 ms contra 0,0097 ms em 134 linhas).
+     Derrubá-los seria regressão, não limpeza. */
+  'DROP INDEX IF EXISTS idx_activity_links_strava',
 ];
 for (const sql of migrations) {
   try { db.exec(sql); }
