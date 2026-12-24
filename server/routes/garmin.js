@@ -96,6 +96,21 @@ async function routes(fastify) {
       // cinco semanas sem fitness scores passaram sem ninguém ver.
       st.extrasLastSync = meta.extras_last_sync || null;
     }
+    /* Saúde POR FONTE do sync (#353). O `lastSyncAt` acima é carimbado apenas
+       por `syncGarminActivities`: com saúde, readiness ou pesos falhando em todo
+       ciclo, as atividades seguiam entrando, o carimbo continuava fresco e esta
+       tela dizia verde enquanto o dado de saúde congelava.
+       `erroDesde` é o que separa tropeço de problema instalado — um ciclo ruim
+       acontece; três dias de ciclo ruim é outra conversa. */
+    st.fontes = require('../utils/job-meta').lerTodos(fastify.db)
+      .filter((r) => r.job.startsWith('sync-'))
+      .map((r) => ({
+        fonte:      r.job.replace(/^sync-/, ''),
+        ultimoOk:   r.ultimo_ok || null,
+        ultimoErro: r.ultimo_erro || null,
+        erroEm:     r.erro_em || null,
+        erroDesde:  r.erro_desde || null,
+      }));
     const total = fastify.db.prepare('SELECT COUNT(*) AS n FROM garmin_activities').get();
     st.totalActivities = total?.n || 0;
     return st;
