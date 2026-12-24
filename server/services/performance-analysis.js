@@ -148,7 +148,7 @@ async function gerarEArmazenarAnalise(db, { referenciaId, deltas, grupoResumo })
 
   emVoo = (async () => {
     const resultado = await gerarAnalise(montarPrompt({ deltas, grupoResumo }));
-    const { texto, provider, model, uso, usoDescartado, posicaoNaFila, filaTamanho } = resultado;
+    const { texto, provider, model, tentativasFalhas, uso, usoDescartado, posicaoNaFila, filaTamanho } = resultado;
 
     let observacao = texto;
     let foco = null;
@@ -173,6 +173,13 @@ async function gerarEArmazenarAnalise(db, { referenciaId, deltas, grupoResumo })
     // #290 — mesma carona do Treino IA: fora do banco, só para quem chama
     // logar. Esta análise usa prompt menor, mas roda todo dia às 6h e sem ela
     // a contabilidade cobriria só uma das três features que gastam IA.
+    /* #373 — a carona das tentativas falhas, que existia só no Treino IA.
+       A #163 nasceu de um provedor 100% morto por DIAS sem sintoma: a cascata
+       acerta no segundo da fila e a feature segue funcionando, então nada aponta
+       para o primeiro estar caído. O Treino IA cobre os mesmos provedores quase
+       toda semana, o que reduz o risco — mas duas das três features que gastam IA
+       estavam sem este sinal. Não vai para o banco: é só para quem chama logar. */
+    if (row && tentativasFalhas && tentativasFalhas.length) row.tentativasFalhas = tentativasFalhas;
     if (row) row.custoIA = { uso, usoDescartado, posicaoNaFila, filaTamanho };
     return row;
   })();

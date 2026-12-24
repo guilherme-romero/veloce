@@ -300,10 +300,26 @@
   const perfilCompleto = (u) => TP.perfilCompleto(u);
 
   async function montarInsumos(u) {
-    const unified = await window.UnifiedActivities.get(365).catch(() => ({ items: [] }));
+    /* A falha PROPAGA (#377). Antes: `.catch(() => ({ items: [] }))`, e lista
+       vazia é indistinguível de "não há atividades" — o plano era pedido ao LLM
+       com CTL/ATL/TSB zerados e VIRAVA O PLANO ATIVO, sem aviso. Uma chamada
+       PAGA com insumo falso, gravando um plano ruim, e nada denunciava.
+       O `catch` do `gerar()` é quem trata: ele já mostra toast e não grava nada.
+       ⚠️ O Insights já se protegia com `if (items.length && fcMax)` — esta tela
+       era a que faltava. */
+    const unified = await window.UnifiedActivities.get(365);
     const activities = (unified && unified.items) || [];
     // #291 — a estimativa, não `u.fcMax` cru (ver o gêmeo desktop).
     const fcMax = Metrics.calcFCMax(u);
+    /* Sem FC máxima não há como calcular carga: `calcTSBMetrics` devolve zeros e
+       o plano sai com os mesmos insumos falsos (#377). `perfilCompleto` não exige
+       `dataNascimento`, então este caso chega até aqui. Abortar é mais honesto
+       que pagar uma chamada para receber um plano baseado em nada. */
+    if (!fcMax) {
+      const err = new Error('Cadastre sua data de nascimento no Perfil para gerar o plano (FC máxima).');
+      err.semInsumo = true;
+      throw err;
+    }
     const { ctl, atl, tsb } = Metrics.calcTSBMetrics(activities, fcMax);
     // ⚠️ Mesmo caso do gêmeo desktop (BUG-103). No mobile é ainda mais provável:
     // o boot de propósito não carrega nada além do essencial e cada tela pede a
@@ -391,6 +407,13 @@
       }
     } catch (err) {
       console.error('[treino-ia-mobile]', err);
+      // Mesma regra do gêmeo desktop (#377): falta de insumo é acionável, então
+      // vai em toast além do painel.
+      if (err && err.semInsumo) {
+        window.toast?.(err.message, { kind: 'error' });
+        mostrarVazio(err.message);
+        return;
+      }
       const corpo = err && err.body;
       if (corpo && corpo.cache) {
         mostrarResultado(corpo.cache.payload, corpo.cache.geradoEm);

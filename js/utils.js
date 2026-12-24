@@ -81,8 +81,23 @@ function connAutoHtml(inputId, chave) {
 function connAutoWire(inputId, chave, aoMudar) {
   const el = document.getElementById(inputId);
   if (!el) return;
-  el.addEventListener('change', () => {
-    if (window.Storage) Storage.setUser({ ...Storage.getUser(), [chave]: el.checked });
+  el.addEventListener('change', async () => {
+    if (!window.Storage) return;
+    const anterior = !el.checked;
+    const { salvo } = Storage.setUser({ ...Storage.getUser(), [chave]: el.checked });
+    try {
+      /* Espera o PUT antes de seguir (#375). Antes era fire-and-forget: o
+         checkbox ficava marcado e o servidor podia não ter gravado nada — e no
+         próximo reload o toggle voltava sozinho, sem o usuário entender por quê.
+         No erro, o visual VOLTA ao estado anterior: deixar marcado seria afirmar
+         que a integração está ligada quando ela não está. O toast vem do
+         `_apiError` dentro do `setUser`. */
+      await salvo;
+    } catch (_) {
+      el.checked = anterior;
+      Storage.setUser({ ...Storage.getUser(), [chave]: anterior });
+      return;   // não dispara `aoMudar`: nada mudou de fato
+    }
     if (typeof aoMudar === 'function') aoMudar(el.checked);
   });
 }
