@@ -321,7 +321,14 @@
   // Insumos 100% calculados no frontend — a IA nunca recebe dados brutos pra
   // recalcular (ADR-0002/0004, mesma regra da Análise de Performance).
   async function montarInsumos(u) {
-    const unified = await window.UnifiedActivities.get(365).catch(() => ({ items: [] }));
+    /* A falha PROPAGA (#377). Antes: `.catch(() => ({ items: [] }))`, e lista
+       vazia é indistinguível de "não há atividades" — o plano era pedido ao LLM
+       com CTL/ATL/TSB zerados e VIRAVA O PLANO ATIVO, sem aviso. Uma chamada
+       PAGA com insumo falso, gravando um plano ruim, e nada denunciava.
+       O `catch` do `gerar()` é quem trata: ele já mostra toast e não grava nada.
+       ⚠️ O Insights já se protegia com `if (items.length && fcMax)` — esta tela
+       era a que faltava. */
+    const unified = await window.UnifiedActivities.get(365);
     const activities = (unified && unified.items) || [];
     // #291 — `Metrics.calcFCMax(u)`, não `u.fcMax` cru. O campo nunca é
     // gravado (não há input em formulário nenhum), então o cru era `undefined`
@@ -329,6 +336,15 @@
     // A estimativa 220−idade é a mesma que Insights, Sugestão de Treino e
     // Desempenho já usam — esta tela era a única fora do padrão.
     const fcMax = window.Metrics.calcFCMax(u);
+    /* Sem FC máxima não há como calcular carga: `calcTSBMetrics` devolve zeros e
+       o plano sai com os mesmos insumos falsos (#377). `perfilCompleto` não exige
+       `dataNascimento`, então este caso chega até aqui. Abortar é mais honesto
+       que pagar uma chamada para receber um plano baseado em nada. */
+    if (!fcMax) {
+      const err = new Error('Cadastre sua data de nascimento no Perfil para gerar o plano (FC máxima).');
+      err.semInsumo = true;
+      throw err;
+    }
     const { ctl, atl, tsb } = window.Metrics.calcTSBMetrics(activities, fcMax);
 
     // ⚠️ `ensure` antes de ler (BUG-103): a fatia `weights` saiu do boot na #216
@@ -404,6 +420,14 @@
       }
     } catch (err) {
       console.error('[weekly-training-plan]', err);
+      /* Falta de insumo é ACIONÁVEL pelo usuário (#377): a mensagem diz o que
+         fazer, então vai em toast além do painel — sem isto ela ficaria só no
+         corpo da tela, onde é fácil não ver depois de clicar em Gerar. */
+      if (err && err.semInsumo) {
+        window.toast?.(err.message, { kind: 'error' });
+        mostrarVazio(err.message);
+        return;
+      }
       const corpo = err && err.body;
       if (corpo && corpo.cache) {
         mostrarResultado(corpo.cache.payload, corpo.cache.geradoEm);
