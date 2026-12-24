@@ -50,13 +50,19 @@ function calcFCMax(user) {
   return idade > 0 ? 220 - idade : 0;
 }
 
-/* Zonas: Z1=<60% · Z2=60-70% · Z3=70-80% · Z4=80-90% · Z5=90-100% · Z6=neuromuscular (>FCM curto) */
+/* Faixas em BPM derivadas de `window.FC_ZONES` (#364).
+   Os limiares estavam RECRAVADOS aqui (0.60/0.70/0.80/0.90) ao lado de um
+   `FC_ZONES` que se declara "fonte única de verdade" — então mudar uma fronteira
+   lá movia gráficos e rosca mas NÃO mudava o texto "Zona 2: 109–127 BPM" do
+   Perfil, em nenhuma das duas superfícies (o mobile consome esta função).
+   Z6 continua definida aqui porque ela não é faixa de BPM: é "acima da FCM",
+   e o `FC_ZONES` a representa com `max: Infinity`. */
 function calcZones(fcm) {
   if (!fcm) return null;
-  const z1max = Math.round(fcm * 0.60);
-  const z2max = Math.round(fcm * 0.70);
-  const z3max = Math.round(fcm * 0.80);
-  const z4max = Math.round(fcm * 0.90);
+  const Z = (window.FC_ZONES || []).filter((z) => z.max !== Infinity);
+  if (Z.length < 5) return null;   // sem a fonte, não inventa faixa
+  const tetos = Z.map((z) => Math.round(fcm * z.max));
+  const [z1max, z2max, z3max, z4max] = tetos;
   return {
     z1: { max: z1max },
     z2: { min: z1max + 1, max: z2max },
