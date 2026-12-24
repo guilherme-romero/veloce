@@ -12,6 +12,24 @@ const { autoFillBike } = require('../utils/training-log-helper');
 const { runMatching } = require('../utils/activity-matcher');
 const { calcularCalibracao } = require('../services/calibration');
 
+/* Tetos por rota (#360). O plugin é registrado com `global: false`
+   (`server/index.js:106`), então rota que NÃO declara não tem teto NENHUM — e
+   este arquivo declarava zero. A regra do CLAUDE.md ("toda rota que chama IA ou
+   gera arquivo declara `config.rateLimit`") tinha sido aplicada a IA e a arquivo,
+   não a SPAWN e sync externo.
+
+   Os números saem do que cada rota custa, não de um padrão:
+   • login 5/min — é SSO via spawn, e o próprio código trata "bloqueou
+     temporariamente" como falha esperada: martelar pode TRANCAR A CONTA;
+   • syncs 3/min — spawn + chamada externa; o `sync-health` manual passa
+     `noCache: true` e, antes da #359, disparava 180 requisições em série;
+   • polyline e hr-zones 30/min — um spawn por cache miss, mas é caminho de
+     TELA (abrir atividade), então o teto é folgado o suficiente para navegação
+     normal e ainda assim corta o laço acidental no front. */
+const LIM_LOGIN  = { config: { rateLimit: { max: 5,  timeWindow: '1 minute' } } };
+const LIM_SYNC   = { config: { rateLimit: { max: 3,  timeWindow: '1 minute' } } };
+const LIM_DETALHE = { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } };
+
 const DEFAULT_DAYS = 90;
 
 function rowToActivity(r) {
@@ -117,7 +135,7 @@ async function routes(fastify) {
   });
 
   // ── POST /api/garmin/login ───────────────────────────────────────
-  fastify.post('/api/garmin/login', async (req, reply) => {
+  fastify.post('/api/garmin/login', LIM_LOGIN, async (req, reply) => {
     const mfa = (req.body && req.body.mfa) || null;
     if (mfa != null && !/^\d{6,8}$/.test(String(mfa))) {
       return reply.code(400).send({ error: 'Código MFA inválido (6 a 8 dígitos)' });
@@ -141,7 +159,7 @@ async function routes(fastify) {
   fastify.post('/api/garmin/logout', async () => garmin.logout());
 
   // ── POST /api/garmin/sync ────────────────────────────────────────
-  fastify.post('/api/garmin/sync', async (req, reply) => {
+  fastify.post('/api/garmin/sync', LIM_SYNC, async (req, reply) => {
     const days = Math.min(Math.max(parseInt((req.body && req.body.days) || DEFAULT_DAYS, 10) || DEFAULT_DAYS, 1), 1095);
     try {
       const acts = await garmin.listActivities(days, { noCache: true });
@@ -228,7 +246,7 @@ async function routes(fastify) {
   // ── POST /api/garmin/sync-weights ────────────────────────────────
   // Importa pesagens da Garmin. Manual vence; pesagem garmin existente
   // do mesmo dia eh atualizada pra mais recente.
-  fastify.post('/api/garmin/sync-weights', async (req, reply) => {
+  fastify.post('/api/garmin/sync-weights', LIM_SYNC, async (req, reply) => {
     const days = Math.min(Math.max(parseInt((req.body && req.body.days) || 365, 10) || 365, 1), 3650);
     try {
       const weighins = await garmin.listWeighIns(days, { noCache: true });
@@ -282,7 +300,7 @@ async function routes(fastify) {
   });
 
   // ── POST /api/garmin/sync-health ─────────────────────────────────
-  fastify.post('/api/garmin/sync-health', async (req, reply) => {
+  fastify.post('/api/garmin/sync-health', LIM_SYNC, async (req, reply) => {
     const days = Math.min(Math.max(parseInt((req.body && req.body.days) || 30, 10) || 30, 1), 365);
     try {
       // Idade fitness só para as datas que faltam — o endpoint dela é por dia
@@ -319,7 +337,7 @@ async function routes(fastify) {
 
   // ── GET /api/garmin/activity/:id/polyline ────────────────────────
   // Cache: salva no campo polyline da tabela garmin_activities
-  fastify.get('/api/garmin/activity/:id/polyline', async (req, reply) => {
+  fastify.get('/api/garmin/activity/:id/polyline', LIM_DETALHE, async (req, reply) => {
     const id = parseInt(req.params.id, 10);
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'id invalido' });
     try {
@@ -427,7 +445,7 @@ async function routes(fastify) {
 
   // ── GET /api/garmin/activity/:id/hr-zones ────────────────────────
   // Distribuição de tempo por zona de FC (lazy fetch + cache em hr_zones).
-  fastify.get('/api/garmin/activity/:id/hr-zones', async (req, reply) => {
+  fastify.get('/api/garmin/activity/:id/hr-zones', LIM_DETALHE, async (req, reply) => {
     const id = parseInt(req.params.id, 10);
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'id invalido' });
     try {
@@ -621,7 +639,7 @@ async function routes(fastify) {
   // ═══════════════════════════════════════════════════════════════
 
   // ── POST /api/garmin/sync-extras ─────────────────────────────────
-  fastify.post('/api/garmin/sync-extras', async (req, reply) => {
+  fastify.post('/api/garmin/sync-extras', LIM_SYNC, async (req, reply) => {
     const days = Math.min(Math.max(parseInt((req.body && req.body.days) || 7, 10) || 7, 1), 90);
     try {
       // coletarExtras distingue FALHA de VAZIO — paridade com o job do
@@ -634,7 +652,9 @@ async function routes(fastify) {
         prs:       () => garmin.listPersonalRecords({ noCache: true }),
         scores:    () => garmin.listFitnessScores(days, { noCache: true }),
       });
-      falhas.forEach(f => req.log.warn('sync-extras ' + f));
+      // Log com a mensagem INTEIRA (é o diagnóstico); a resposta leva só
+      // `{ nome, causa }` — ver #358 e o JSDoc de `coletarExtras`.
+      falhas.forEach((f) => req.log.warn({ falha: f }, `sync-extras ${f.nome} falhou`));
 
       // Upserts — SQL vem do service (fonte única com o job do scheduler, #194)
       const upReadiness = fastify.db.prepare(garmin.READINESS_UPSERT_SQL);
@@ -661,7 +681,10 @@ async function routes(fastify) {
       // chamadores (js/garmin.js:340 e js/backup.js:477), que hoje julgam o
       // passo por `.error` e pelas contagens.
       return {
-        ok: true, days, completo, falhas,
+        ok: true, days, completo,
+        // Sem `mensagem`: era por ela que o stderr do Python chegava ao
+        // navegador (#358).
+        falhas: falhas.map(({ nome, causa }) => ({ nome, causa })),
         readiness: readiness.length, status: status.length,
         prs: prs.length, scores: scores.length,
       };
