@@ -138,7 +138,7 @@
       const a = resp && resp.item;
       if (!a) return [];
       const dISO = (a.inicio || a.data || '').slice(0, 10);
-      const km = isFinite(a.distanciaKm) ? `${a.distanciaKm.toFixed(1).replace('.', ',')} km` : '';
+      const km = Number.isFinite(a.distanciaKm) ? `${a.distanciaKm.toFixed(1).replace('.', ',')} km` : '';
       return [{
         id: `activity:${a.id}`,
         icon: 'fa-person-biking', color: 'var(--teal)',

@@ -268,7 +268,7 @@
     if (!alvo) return;
     const scenario = WeightStats.metaScenario(analise, { aderencia, pesoCorporal: analise.pesoAtual });
     const partes = [];
-    if (aderencia != null && isFinite(aderencia)) partes.push(`aderência <b>${Math.round(aderencia * 100)}%</b>`);
+    if (aderencia != null && Number.isFinite(aderencia)) partes.push(`aderência <b>${Math.round(aderencia * 100)}%</b>`);
     if (scenario.mostra) partes.push(`potencial <b style="color:#4e9ef5">${esc(scenario.previsao)}</b>`);
     else if (aderencia == null) partes.push('gere um plano em TREINO pra ver a projeção por aderência');
     else if (scenario.motivo === 'ja-cumpre') partes.push('você já cumpre o plano');

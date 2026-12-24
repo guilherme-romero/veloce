@@ -10,19 +10,8 @@
 
   // Estilo de tooltip escuro — igual ao usado nos gráficos de INSIGHTS, para
   // manter a "mini legenda flutuante" visualmente consistente entre as seções.
-  const TOOLTIP_STYLE = {
-    backgroundColor: 'rgba(19,21,26,0.95)',
-    borderColor: '#252830',   // grade escura própria destes gráficos
-    borderWidth: 1,
-    titleColor: '#e6e8ec',
-    bodyColor: '#c4c9d4',
-    padding: 10,
-    cornerRadius: 8,
-    usePointStyle: true,
-    boxWidth: 8,
-    boxHeight: 8,
-    boxPadding: 4,
-  };
+  // Fonte única desde a #266 — ver `ChartBase.tooltip`.
+  const TOOLTIP_STYLE = window.ChartBase.tooltip();
 
   // ── Polyline decoder (algoritmo Google) ─────────────────────────
   function decodePolyline(str) {
@@ -383,7 +372,7 @@
     const corBorda  = ()  => window.ChartBase.cor('lime');
     const corCount  = (i) => destacado(i) ? 'rgba(236,58,139,0.95)' : BASE_CNT;
     const corCountB = ()  => window.ChartBase.cor('magenta');
-    _volumeChart = new Chart(canvas, {
+    _volumeChart = window.ChartBase.criar(canvas, {
       data: {
         labels: buckets.map(b => b.label),
         datasets: [
@@ -426,8 +415,6 @@
         ],
       },
       options: {
-        responsive: true,
-        maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
         plugins: {
           legend: { display: true, labels: { color: '#9299a8', boxWidth: 12, padding: 12, font: { size: 11 } } },
@@ -551,7 +538,7 @@
       // KPIs + Volume Mensal + lista: filtrados pelo ano (default = mais recente).
       _histAll = combined;
       const anos = [...new Set(combined.map(a => parseDT(a.inicio).getFullYear()))]
-        .filter(y => isFinite(y)).sort((a, b) => b - a);
+        .filter(y => Number.isFinite(y)).sort((a, b) => b - a);
       _histYear = anos[0] ?? 'all';
       _histMonth = 'all';        // o ano abre inteiro; o mês é escolha explícita
       renderYearChips();
@@ -604,10 +591,10 @@
           <div class="review-item-info">
             <div class="review-item-date">${esc(dataFmt)} <span class="source-badge source-${fonte}">${fonte}</span></div>
             <div class="review-item-metrics">
-              ${isFinite(b.km) && b.km > 0 ? `<span><strong>${b.km}</strong> km</span>` : ''}
-              ${isFinite(b.tempoMovS) && b.tempoMovS > 0 ? `<span><strong>${fmtTimeShort(b.tempoMovS)}</strong></span>` : ''}
-              ${isFinite(b.elevM) && b.elevM > 0 ? `<span><strong>${Math.round(b.elevM)}</strong> m</span>` : ''}
-              ${isFinite(b.fcMedia) && b.fcMedia > 0 ? `<span><strong>${Math.round(b.fcMedia)}</strong> bpm</span>` : ''}
+              ${Number.isFinite(b.km) && b.km > 0 ? `<span><strong>${b.km}</strong> km</span>` : ''}
+              ${Number.isFinite(b.tempoMovS) && b.tempoMovS > 0 ? `<span><strong>${fmtTimeShort(b.tempoMovS)}</strong></span>` : ''}
+              ${Number.isFinite(b.elevM) && b.elevM > 0 ? `<span><strong>${Math.round(b.elevM)}</strong> m</span>` : ''}
+              ${Number.isFinite(b.fcMedia) && b.fcMedia > 0 ? `<span><strong>${Math.round(b.fcMedia)}</strong> bpm</span>` : ''}
             </div>
           </div>
           <div class="review-item-actions">
@@ -721,7 +708,7 @@
     const kmCanvas = $('weeklyKmChart');
     if (kmCanvas) {
       window.ChartBase.destruirEm(kmCanvas);   // #206
-      _weeklyChart = new Chart(kmCanvas, {
+      _weeklyChart = window.ChartBase.criar(kmCanvas, {
         data: {
           labels: weeks.map(w => w.label),
           datasets: [
@@ -749,7 +736,6 @@
           ],
         },
         options: {
-          responsive: true, maintainAspectRatio: false,
           interaction: { mode: 'index', intersect: false },
           plugins: {
             legend: { display: true, labels: { color: '#9299a8', boxWidth: 12, padding: 12, font: { size: 11 } } },
@@ -817,14 +803,13 @@
 
     const data = seg.slice(0, 5);
     const COR_LEGENDA = window.ChartBase.cor('muted2');
-    _zoneChart = new Chart(zoneCanvas, {
+    _zoneChart = window.ChartBase.criar(zoneCanvas, {
       type: 'doughnut',
       data: {
         labels: ZONES.map(z => z.label),
         datasets: [{ data, backgroundColor: ZONES.map(z => z.color), borderWidth: 0 }],
       },
       options: {
-        responsive: true, maintainAspectRatio: false,
         // `cutout` igual ao das outras três roscas do app (#266): esta era a
         // única sem, e saía como pizza cheia no meio de um padrão de donut.
         cutout: '62%',
@@ -919,17 +904,17 @@
     return ` · <span class="last5-endurance ${cls}">${sign}${Math.abs(d)} Endurance${multiDia ? ' (dia)' : ''}</span>`;
   }
 
-  function l5Km(v)    { return (v == null || !isFinite(v)) ? '—' : v.toFixed(1).replace('.', ',') + ' km'; }
+  function l5Km(v)    { return (v == null || !Number.isFinite(v)) ? '—' : v.toFixed(1).replace('.', ',') + ' km'; }
   function l5Hm(s)    {
-    if (!s || !isFinite(s)) return '—';
+    if (!s || !Number.isFinite(s)) return '—';
     const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
     return h > 0 ? `${h}h${String(m).padStart(2, '0')}` : `${m}min`;
   }
-  function l5Elev(v)  { return (v == null || !isFinite(v)) ? '—' : Math.round(v) + ' m'; }
-  function l5Fc(v)    { return (v == null || !isFinite(v)) ? '—' : Math.round(v) + ' bpm'; }
-  function l5Kcal(v)  { return (v == null || !isFinite(v)) ? '—' : Math.round(v) + ' kcal'; }
-  function l5Rpm(v)   { return (v == null || !isFinite(v)) ? '—' : Math.round(v) + ' rpm'; }
-  function l5Watts(v) { return (v == null || !isFinite(v)) ? '—' : Math.round(v) + ' W'; }
+  function l5Elev(v)  { return (v == null || !Number.isFinite(v)) ? '—' : Math.round(v) + ' m'; }
+  function l5Fc(v)    { return (v == null || !Number.isFinite(v)) ? '—' : Math.round(v) + ' bpm'; }
+  function l5Kcal(v)  { return (v == null || !Number.isFinite(v)) ? '—' : Math.round(v) + ' kcal'; }
+  function l5Rpm(v)   { return (v == null || !Number.isFinite(v)) ? '—' : Math.round(v) + ' rpm'; }
+  function l5Watts(v) { return (v == null || !Number.isFinite(v)) ? '—' : Math.round(v) + ' W'; }
   function l5DataLong(iso) {
     try {
       const d = new Date(iso + (iso.includes('T') ? '' : 'T12:00:00'));

@@ -120,6 +120,30 @@ async function routes(fastify) {
        tela dizia verde enquanto o dado de saúde congelava.
        `erroDesde` é o que separa tropeço de problema instalado — um ciclo ruim
        acontece; três dias de ciclo ruim é outra conversa. */
+    /* Contagem de distância incoerente (#270, opção 1 — "só contar").
+       O invariante: `velocidade_avg` não pode ser maior que `velocidade_max`, e
+       quando é, a distância da Garmin está errada (foi o caso da atividade
+       21591570301, consertada à mão na v2.12.59 com a marca
+       `distancia_ignorada`). A guarda da rota de recordes (v2.12.58) já impede o
+       efeito visível, mas NADA avisava se uma segunda aparecesse — o sync grava
+       o que a Garmin mandar.
+       Escolhi a opção MENOS invasiva das três que a issue lista: contar e
+       mostrar. Marcar sozinho ou corrigir sozinho mexe no caminho quente do sync
+       para tratar um caso que aconteceu uma vez em 166 atividades, e
+       auto-conserto silencioso pode alterar dado bom se o invariante um dia
+       falhar por outro motivo.
+       `corrigidas` sai junto porque sem ele o número fica ambíguo: 1 incoerente
+       com 1 já marcada é "resolvido", não "pendente". */
+    try {
+      st.distanciaIncoerente = fastify.db.prepare(`
+        SELECT COUNT(*) AS n FROM garmin_activities
+        WHERE velocidade_max > 0 AND velocidade_avg > velocidade_max
+      `).get().n;
+      st.distanciaCorrigidas = fastify.db.prepare(
+        'SELECT COUNT(*) AS n FROM garmin_activities WHERE distancia_ignorada = 1'
+      ).get().n;
+    } catch (_) { /* schema antigo: diagnóstico não derruba o status */ }
+
     st.fontes = require('../utils/job-meta').lerTodos(fastify.db)
       .filter((r) => r.job.startsWith('sync-'))
       .map((r) => ({

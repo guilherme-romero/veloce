@@ -175,7 +175,7 @@ function renderMonthView() {
     // Atividades sincronizadas (Garmin/Strava) — badge suave com km
     const dayActs = actByDate[dateISO] || [];
     dayActs.slice(0, 2).forEach(a => {
-      const km  = isFinite(a.distanciaKm) ? a.distanciaKm.toFixed(1).replace('.', ',') + ' km' : '';
+      const km  = Number.isFinite(a.distanciaKm) ? a.distanciaKm.toFixed(1).replace('.', ',') + ' km' : '';
       const tip = `${a.nome || 'Atividade'}${km ? ' — ' + km : ''} (${a.fonte})`;
       html += `<span class="cal-act cal-act-${esc(a.fonte)}" title="${escAttr(tip)}">` +
               `<i class="fa-solid fa-bicycle"></i>` +
@@ -526,7 +526,7 @@ function saveRide(modal, rideId) {
   const v   = (id) => modal.querySelector('#' + id).value.trim();
   const num = (id) => {
     const x = parseFloat(modal.querySelector('#' + id).value);
-    return isFinite(x) ? x : 0;
+    return Number.isFinite(x) ? x : 0;
   };
 
   const data = {
@@ -672,7 +672,7 @@ function activitiesByDate() {
   const map = {};
   (_ridesActivities || []).forEach(a => {
     const d = (a.inicio || a.data || '').slice(0, 10);
-    if (!d || !isFinite(a.distanciaKm)) return;
+    if (!d || !Number.isFinite(a.distanciaKm)) return;
     (map[d] = map[d] || []).push(a);
   });
   Object.keys(map).forEach(d => {
@@ -685,7 +685,7 @@ function activitiesByDate() {
     const ts = (x) => {
       const raw = x && x.inicio ? String(x.inicio).replace('Z', '').replace(' ', 'T') : '';
       const t = Date.parse(raw);
-      return isFinite(t) ? t / 1000 : null;
+      return Number.isFinite(t) ? t / 1000 : null;
     };
     map[d].forEach(a => {
       const ta = ts(a);

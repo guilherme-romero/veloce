@@ -11,8 +11,8 @@
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;'));
 
-  function fmtKm(v)   { return (v == null || !isFinite(v)) ? '—' : v.toFixed(0); }
-  function fmtKg(v)   { return (v == null || !isFinite(v)) ? '—' : v.toFixed(1).replace('.', ','); }
+  function fmtKm(v)   { return (v == null || !Number.isFinite(v)) ? '—' : v.toFixed(0); }
+  function fmtKg(v)   { return (v == null || !Number.isFinite(v)) ? '—' : v.toFixed(1).replace('.', ','); }
   // parseLocalDT e weekStatsFromActivities moraram aqui até a UI mobile
   // precisar delas: agora vivem em js/core/activity-stats.js, consumido
   // pelas duas interfaces. O corpo é o mesmo — só mudou de arquivo.
@@ -91,10 +91,10 @@
         return;
       }
       list.innerHTML = items.slice(0, 5).map(a => {
-        const km    = isFinite(a.distanciaKm) ? a.distanciaKm.toFixed(1).replace('.', ',') : '—';
+        const km    = Number.isFinite(a.distanciaKm) ? a.distanciaKm.toFixed(1).replace('.', ',') : '—';
         const tempo = fmtDuracao(a.tempoMovS);
-        const vel   = isFinite(a.velMediaKmh) ? a.velMediaKmh.toFixed(1).replace('.', ',') : '—';
-        const elev  = isFinite(a.elevacaoM) ? Math.round(a.elevacaoM) : '—';
+        const vel   = Number.isFinite(a.velMediaKmh) ? a.velMediaKmh.toFixed(1).replace('.', ',') : '—';
+        const elev  = Number.isFinite(a.elevacaoM) ? Math.round(a.elevacaoM) : '—';
         const fonte = a.fonte ? `<span class="source-badge source-${esc(a.fonte)}">${esc(a.fonte)}</span>` : '';
         return `
           <div class="home-recent-item">

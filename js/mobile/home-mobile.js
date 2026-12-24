@@ -140,9 +140,9 @@
   }
 
   function actividadeHTML(a) {
-    const km    = isFinite(a.distanciaKm)  ? fmtNum(a.distanciaKm, 1)        : '—';
-    const vel   = isFinite(a.velMediaKmh)  ? fmtNum(a.velMediaKmh, 1)        : '—';
-    const elev  = isFinite(a.elevacaoM)    ? String(Math.round(a.elevacaoM)) : '—';
+    const km    = Number.isFinite(a.distanciaKm)  ? fmtNum(a.distanciaKm, 1)        : '—';
+    const vel   = Number.isFinite(a.velMediaKmh)  ? fmtNum(a.velMediaKmh, 1)        : '—';
+    const elev  = Number.isFinite(a.elevacaoM)    ? String(Math.round(a.elevacaoM)) : '—';
     return `<div class="m-act" data-src="${esc(a.fonte || '')}">
       <div class="m-act-head">
         <div class="m-act-icon"><i class="fa-solid fa-bicycle"></i></div>

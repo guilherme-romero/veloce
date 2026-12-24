@@ -320,7 +320,7 @@ function renderElevationChart(waypoints) {
 
   window.ChartBase.destruirEm(canvas); _elevationChart = null;   // #206
 
-  _elevationChart = new Chart(canvas.getContext('2d'), {
+  _elevationChart = window.ChartBase.criar(canvas, {
     type: 'line',
     plugins: [kmLinesPlugin],
     data: {
@@ -336,8 +336,6 @@ function renderElevationChart(waypoints) {
       }],
     },
     options: {
-      responsive: true,
-      maintainAspectRatio: false,
       plugins: {
         legend: { display: false },
         tooltip: {
@@ -354,7 +352,7 @@ function renderElevationChart(waypoints) {
         x: {
           ticks: {
             color: '#6b7280',
-            font: { size: 10, family: "'Outfit', sans-serif" },
+            font: { size: 10, family: "'Archivo', sans-serif" },
             maxRotation: 0,
           },
           grid: { display: false },
@@ -364,7 +362,7 @@ function renderElevationChart(waypoints) {
           ticks: {
             color: '#6b7280',
             callback: v => v + ' m',
-            font: { size: 10, family: "'Outfit', sans-serif" },
+            font: { size: 10, family: "'Archivo', sans-serif" },
           },
         },
       },
