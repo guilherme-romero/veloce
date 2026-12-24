@@ -96,13 +96,27 @@ function classificar(status, corpo) {
   return com(err);
 }
 
+/* Devolve `{ ok, status, texto }` — o CORPO é lido aqui dentro, de propósito (#350).
+   Antes isto devolvia o `Response` e cada chamador fazia `await resp.text()` por
+   fora. Duas consequências, e a segunda é a grave:
+     1. o `clearTimeout` do `finally` já tinha rodado quando os headers
+        chegaram, então o corpo ficava SEM prazo: um servidor que entrega header
+        e trava no corpo segurava a chamada pelo `bodyTimeout` do undici (~300 s),
+        atrasando análise, Treino IA, outbox e inbox do mesmo tick;
+     2. conexão caindo no meio do corpo virava `TypeError: terminated` CRU, sem
+        `.indisponivel` — e `_comFallback` trata erro sem essa marca como "bug
+        nosso", então NÃO caía para o Python, mesmo sendo falha de transporte.
+   É a armadilha do `AbortSignal.timeout` que o CLAUDE.md já registra no caso do
+   air-quality, reaparecida com controller manual. */
 async function _fetchComTimeout(url, opts) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
-    return await fetch(url, { ...opts, signal: ctrl.signal });
+    const resp = await fetch(url, { ...opts, signal: ctrl.signal });
+    const texto = await resp.text();
+    return { ok: resp.ok, status: resp.status, texto };
   } catch (e) {
-    // AbortError, ECONNREFUSED, DNS, TLS — tudo transporte.
+    // AbortError, ECONNREFUSED, DNS, TLS, corpo interrompido — tudo transporte.
     throw erroIndisponivel(`Personal API inalcançável: ${e.name === 'AbortError' ? 'timeout' : e.message}`, 'transporte');
   } finally {
     clearTimeout(t);
@@ -127,7 +141,7 @@ async function obterToken() {
     method: 'POST',
     headers: { Authorization: `ApiKey ${process.env.GARMIN_PERSONAL_API_KEY}` },
   });
-  const corpo = (await resp.text()).trim();
+  const corpo = resp.texto.trim();
   if (!resp.ok) throw classificar(resp.status, corpo);
   if (!corpo || corpo.split('.').length !== 3) {
     throw erroIndisponivel('Personal API devolveu token em formato inesperado', 'token');
@@ -144,7 +158,7 @@ async function get(caminho) {
   const resp = await _fetchComTimeout(BASE + caminho, {
     headers: { Authorization: `Bearer ${jwt}` },
   });
-  const texto = await resp.text();
+  const texto = resp.texto;
   if (!resp.ok) throw classificar(resp.status, texto);
   if (!texto) return null;
   try { return JSON.parse(texto); } catch (_) { return texto; }

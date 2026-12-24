@@ -164,6 +164,20 @@ const migrations = [
      cronometrado deu 1,5× mais rápido (0,0066 ms contra 0,0097 ms em 134 linhas).
      Derrubá-los seria regressão, não limpeza. */
   'DROP INDEX IF EXISTS idx_activity_links_strava',
+  /* #351/#353 — estado durável de JOB, por nome. Nasce aqui e não no schema
+     porque é tabela nova em banco que já existe.
+     `ultimo_ok` é carimbado SÓ em sucesso (lição da #228 e da v2.12.95): carimbo
+     otimista transforma "tentei" em "consegui", e foi assim que o relatório
+     mensal podia ficar um mês inteiro sem sair deixando só um log.error.
+     `erro_desde` guarda a PRIMEIRA falha da sequência — é o "desde quando" que a
+     tela precisa para distinguir tropeço de problema instalado. */
+  `CREATE TABLE IF NOT EXISTS job_meta (
+     job         TEXT PRIMARY KEY,
+     ultimo_ok   TEXT,
+     ultimo_erro TEXT,
+     erro_em     TEXT,
+     erro_desde  TEXT
+   )`,
 ];
 for (const sql of migrations) {
   try { db.exec(sql); }

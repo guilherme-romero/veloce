@@ -272,6 +272,15 @@ function vacuumBanco(db, { dbPath, fs = fsReal } = {}) {
  * `deps.garmin` existe para o teste não spawnar Python: é o único passo que
  * sai do processo.
  */
+/* Coleta os `{ erro }` que cada passo devolve (#352). `error` e não `warn`: um
+   passo que não rodou não é aviso, é trabalho que o ciclo afirma ter feito e não
+   fez. A chave é o nome do passo, para o log dizer QUAL falhou. */
+function errosDosPassos(r) {
+  return Object.entries(r)
+    .filter(([, v]) => v && typeof v === 'object' && v.erro)
+    .map(([passo, v]) => `${passo}: ${v.erro}`);
+}
+
 async function rodar(db, log, deps = {}) {
   const hoje = deps.hoje || new Date();
   const fs = deps.fs || fsReal;
@@ -314,20 +323,38 @@ async function rodar(db, log, deps = {}) {
       ridesExcluidos: r.excluidos.removidos,
       garminCacheRemovidas: (r.garminCache && r.garminCache.removidas) ?? null,
       vacuumLiberados: r.vacuum.liberados,
+      // Contadores zerados por FALHA ficavam indistinguíveis de "nada a fazer"
+      // (#352). `passosComErro` separa os dois no mesmo log.
+      passosComErro: errosDosPassos(r).length,
     }, '[manutencao] ciclo concluido');
   }
+
+  /* Nenhum `{ erro }` era lido (#352): `fecharPermissoes`, `podarPreRestore`,
+     `vacuumBanco` e `podarCache` devolviam o erro no objeto de retorno e o log
+     saía em `info` com contadores zerados. O cabeçalho deste arquivo diz
+     "expurgo que falha calado é o #194 outra vez" — era literalmente o que
+     acontecia.
+     Pesa mais porque um dos passos é de SEGURANÇA: o `chmod 600` dos ZIPs, que
+     carregam o banco inteiro. Falhar calado ali deixa o arquivo frouxo e o log
+     dizendo "ciclo concluído". */
+  const erros = errosDosPassos(r);
+  if (log && log.error && erros.length) {
+    log.error({ erros }, '[manutencao] PASSOS FALHARAM — o ciclo não fez tudo o que diz');
+  }
+
   // Permissão frouxa encontrada é achado de segurança, não rotina: fala alto.
   if (log && log.warn && r.permissoes.corrigidos.length) {
     log.warn({ corrigidos: r.permissoes.corrigidos },
       '[manutencao] backups com permissao frouxa foram fechados');
   }
+  r.erros = erros;
   return r;
 }
 
 module.exports = {
   rodar,
   podarPushSent, podarExcluidos, podarPreRestore, fecharPermissoes, vacuumBanco,
-  podarOutboxMorto, podarAvatarsRollback,
+  podarOutboxMorto, podarAvatarsRollback, errosDosPassos,
   diasAtras, tamanhoTotal,
   RETENCAO_PRE_RESTORE, PUSH_SENT_DIAS, RIDES_EXCLUIDOS_DIAS, MODO_SEGREDO,
 };

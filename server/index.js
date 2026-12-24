@@ -117,6 +117,19 @@ function buildApp(opts = {}) {
   const db = require('./db/init');
   fastify.decorate('db', db);
 
+  /* Traz a falha da Personal API do banco para a memória (#349). Sem isto, o
+     primeiro sync depois de cada deploy gravava NULL por cima do diagnóstico,
+     porque o Map de falhas nasce vazio — e o comentário da rota de status
+     prometia exatamente o contrário. */
+  try {
+    const hidratada = require('./services/garmin').hidratarFalhasPersonal(db);
+    if (hidratada) {
+      fastify.log.warn(hidratada, '[garmin] falha da Personal API recuperada do banco no boot');
+    }
+  } catch (err) {
+    fastify.log.warn({ err }, '[garmin] não foi possível hidratar a falha da Personal API');
+  }
+
   // Rotas
   fastify.register(require('./routes/auth'));
   fastify.register(require('./routes/profile'));
