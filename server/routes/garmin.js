@@ -343,11 +343,22 @@ async function routes(fastify) {
     try {
       const row = fastify.db.prepare('SELECT polyline FROM garmin_activities WHERE id_garmin = ?').get(id);
       if (!row) return reply.code(404).send({ error: 'atividade nao encontrada' });
-      if (row.polyline) return { id, polyline: row.polyline, cached: true };
+      /* `!= null` e não truthiness (#371): `''` é a SENTINELA de "a Garmin
+         afirmou que não há GPS" — atividade de esteira, por exemplo. Antes, só
+         polyline não-vazia era cacheada, então todo acesso a uma atividade sem
+         GPS repetia o spawn; medido: 4 de 134 atividades estão nesse estado, e o
+         custo real não é a chamada, é a espera atrás da fila global (#362).
+         O front recebe `''`, que é falsy, então nada muda para quem desenha o
+         mapa — a mudança é só não perguntar de novo. */
+      if (row.polyline != null) return { id, polyline: row.polyline, cached: true };
       const polyline = await garmin.getActivityPolyline(id, { log: req.log });
-      if (polyline) {
-        fastify.db.prepare('UPDATE garmin_activities SET polyline = ? WHERE id_garmin = ?').run(polyline, id);
-      }
+      /* Cacheia a AUSÊNCIA como `''`, mas só quando ela é uma afirmação da
+         Garmin. Falha de busca estoura no catch abaixo e não chega aqui — é a
+         distinção que a #299 estabeleceu entre "não tem GPS" e "não consegui
+         perguntar", e cachear a segunda seria apagar o mapa de uma atividade que
+         tem rota. */
+      fastify.db.prepare('UPDATE garmin_activities SET polyline = ? WHERE id_garmin = ?')
+        .run(polyline || '', id);
       return { id, polyline, cached: false };
     } catch (err) {
       req.log.warn({ err }, 'garmin polyline falhou');
@@ -391,12 +402,17 @@ async function routes(fastify) {
       const row = sel.get(id);
       if (!row) return { id, polyline: null, zones: [], error: 'not_found' };
 
-      let polyline = row.polyline || null;
+      // `??` e não `||`: com `||`, a sentinela `''` da #371 virava `null` aqui e o
+      // lote voltava a perguntar à Garmin a cada acesso — anulando a correção
+      // uma linha depois de ela ser escrita.
+      let polyline = row.polyline ?? null;
       let zones = null;
       if (row.hr_zones != null) {
         try { zones = JSON.parse(row.hr_zones); } catch (_) { zones = null; }
       }
-      const faltaPoly  = !polyline;
+      // `== null` e não truthiness: `''` é ausência JÁ CONFIRMADA (#371), então
+      // não falta nada a buscar.
+      const faltaPoly  = polyline == null;
       const faltaZonas = zones === null;
       if (!faltaPoly && !faltaZonas) return { id, polyline, zones, cached: true };
 
@@ -421,7 +437,9 @@ async function routes(fastify) {
       // atividades diferentes correm em paralelo pelo Promise.all de fora.
       await Promise.all([
         faltaPoly ? garmin.getActivityPolyline(id, { log: req.log })
-          .then((p) => { if (p) { polyline = p; updPoly.run(p, id); } })
+          // Mesma sentinela da rota unitária (#371): `''` grava "não há GPS".
+          // O `.catch` abaixo é quem separa isto de "não consegui perguntar".
+          .then((p) => { polyline = p; updPoly.run(p || '', id); })
           .catch((err) => { req.log.warn({ err, id }, 'garmin polyline em lote falhou'); polyErro = 'fetch_failed'; }) : null,
         faltaZonas ? garmin.getActivityHrZones(id)
           // Cacheia até vazio, para não repetir a ida à Garmin (igual à rota unitária).

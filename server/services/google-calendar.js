@@ -56,10 +56,30 @@ let _modoChave = null;     // permissão do arquivo, em octal (ex.: '600')
 let _token = null;         // { access_token, expMs }
 let _tokenEmVoo = null;    // Promise — single-flight (ver abaixo)
 
-/** Lê a chave 0600 uma vez. Ausente ou podre = integração desligada. */
+/* Lê a chave 0600. Ausente ou podre = integração desligada.
+ *
+ * O resultado POSITIVO é cacheado para sempre (a chave não muda em processo
+ * vivo); o NEGATIVO vale por TTL_NEGATIVO (#372).
+ *
+ * Antes, a primeira chamada marcava `_chaveLida = true` e cacheava tudo —
+ * inclusive o negativo. Corrigir o `chmod 600`, ou colocar o arquivo depois, NÃO
+ * religava a integração até o restart: `habilitado()` passava a devolver false e
+ * `enfileirar` respondia `motivo: 'desligado'` sem log, com o `console.error`
+ * saindo uma única vez. E a mensagem orienta "Corrija com: chmod 600" sem dizer
+ * que é preciso reiniciar — ou seja, mandava fazer algo que não resolvia.
+ *
+ * 60 s é curto o bastante para o conserto pegar no próximo tick do scheduler
+ * (que roda a cada 30 min) e longo o bastante para não transformar `habilitado()`
+ * — chamado em todo enfileiramento — num `statSync` por chamada. */
+const TTL_NEGATIVO_MS = 60 * 1000;
+let _chaveNegativaEm = 0;
+
 function lerChave() {
-  if (_chaveLida) return _chave;
+  if (_chave) return _chave;                       // positivo: vale para sempre
+  if (_chaveLida && (Date.now() - _chaveNegativaEm) < TTL_NEGATIVO_MS) return null;
   _chaveLida = true;
+  _chaveNegativaEm = Date.now();
+  _modoChave = null;
   try {
     _modoChave = (fs.statSync(config.GOOGLE_SA_KEY_FILE).mode & 0o777).toString(8);
     // ⚠️ FAIL-CLOSED por permissão, e não só um aviso. O arquivo mora em
@@ -72,8 +92,11 @@ function lerChave() {
     // O caminho em que isso acontece é banal: baixar o JSON do console do
     // Google e copiar com umask padrão dá 0644.
     if ((parseInt(_modoChave, 8) & 0o077) !== 0) {
+      // A orientação diz o que fazer E que o conserto pega sozinho — antes do
+      // TTL negativo, só reiniciando (#372).
       console.error('[calendar] google-sa.json legivel por outros usuarios — '
-        + 'integracao DESLIGADA. Corrija com: chmod 600 <arquivo>');
+        + 'integracao DESLIGADA. Corrija com: chmod 600 <arquivo>; '
+        + 'a integracao volta sozinha em ate 60s.');
       return (_chave = null);
     }
     const j = JSON.parse(fs.readFileSync(config.GOOGLE_SA_KEY_FILE, 'utf8'));

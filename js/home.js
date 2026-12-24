@@ -200,6 +200,14 @@
         try {
           await window.Api.del(`/activities/${fonte}/${id}`);
           window.UnifiedActivities?.invalidate();   // #52
+          /* E o cache de SEÇÃO também (#357). O router guarda
+             `secao:atividades`, `secao:insights` e `secao:bikes` no DataCache, e
+             o `Api.getCached` usa a mesma camada — então, sem isto, o usuário
+             apagava uma atividade e seguia vendo os totais antigos por até 5
+             min, incluindo `personal-records` e `zone-distribution`.
+             O `syncAll` logo abaixo já invalidava os dois; este ponto de mutação
+             é que tinha ficado de fora. */
+          window.DataCache?.invalidate();
           if (window.toast) window.toast('Atividade excluída', { kind: 'success' });
           loadLastActivities();
         } catch (err) {

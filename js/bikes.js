@@ -207,12 +207,22 @@
   /* ──────────────────────────────────────────────────────────────────
      Carregamento
   ─────────────────────────────────────────────────────────────────── */
+  /* Devolve `true` no sucesso e LANÇA quando a lista de bikes não veio (#356).
+     Antes isto fazia `catch { _bikes = [] }` e seguia: o mobile embrulha em
+     `MShell.cached('bikes', TTL, …)`, que só descarta a entrada quando a função
+     REJEITA — então uma rede ruim na primeira entrada pintava "Nenhuma bicicleta
+     cadastrada" com o botão "Nova bike", e voltar à aba não corrigia por 5 min.
+     Quem tentasse cadastrar ali podia DUPLICAR a bike.
+     ⚠️ O comentário do `bikes-mobile.js` dizia que pular o load é seguro porque
+     "o markup renderizado permanece no DOM escondido" — verdade no sucesso,
+     falso no vazio FALSO.
+     Os `/component-types` seguem tolerantes de propósito: sem eles a tela mostra
+     a chave crua do tipo, o que é degradação, não dado inventado. */
   async function load() {
-    try {
-      _bikes = await window.Api.get('/bikes');
-    } catch (e) {
-      console.warn('[Bikes] falha ao carregar', e);
+    _bikes = await window.Api.get('/bikes');
+    if (!Array.isArray(_bikes)) {
       _bikes = [];
+      throw new Error('[Bikes] resposta de /bikes não é uma lista');
     }
     loadBrands();   // fire-and-forget: alimenta o datalist de marcas/modelos
     try { _customTypes = await window.Api.get('/component-types') || []; }
@@ -222,6 +232,7 @@
     _componentsByBike.clear();
     _bikes.forEach(b => _componentsByBike.set(b.id, b.components || []));
     render();
+    return true;
   }
 
   /* ──────────────────────────────────────────────────────────────────

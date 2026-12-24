@@ -10,6 +10,17 @@
 ═══════════════════════════════════════════════════════════════════════ */
 (function () {
   const VIEW_ID = 'm-view-atividades';
+
+  /* Guarda de render (#376). Era a ÚNICA view mobile com gráfico sem guarda —
+     Insights, Perfil, Desempenho, Análise e Comparativo já tinham.
+     O que acontecia: se a primeira carga (1825 dias) demora e o usuário sai, o
+     `renderAll()` criava o Chart.js num canvas 0×0 com listener de resize. O
+     `onLeave` já rodou, então não destrói o que nasce DEPOIS; na próxima entrada
+     o `skeleton()` troca o canvas e o `destruirEm` por id acha o NOVO. O gráfico
+     antigo vaza — é o BUG-078 de volta, sem erro no console.
+     Também pega o alias: abrir `#/historico` com `#/atividades` já ativa
+     re-executa o `onEnter` SEM `onLeave` (`router-mobile.js:66-75`). */
+  const _guardaView = window.RenderGuard.criar('atividades-mobile');
   const { esc, fmtDateHora, fmtDuracao, fmtNum, mChart } = MShell;
 
   let _all = [];        // todas as atividades carregadas (5 anos, como o desktop)
@@ -325,6 +336,7 @@
   async function load() {
     const view = document.getElementById(VIEW_ID);
     if (!view) return;
+    const meu = _guardaView.novo();
     view.innerHTML = skeleton();
     MShell.wireSegment(view);
 
@@ -345,6 +357,10 @@
       return;
     }
     await chartReady;
+    /* Depois de DUAS esperas (dados e Chart.js) a view pode não ser mais a
+       atual. `valido(view)` confere também se o nó ainda está no DOM — sem isso
+       o Chart.js nasce num canvas 0×0 que ninguém destrói (#376). */
+    if (!meu.valido(view)) return;
 
     if (!_yearInited) {
       _yearInited = true;
