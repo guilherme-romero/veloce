@@ -28,8 +28,26 @@ function bmiInfo(imc) {
   return            { label: 'Obesidade',           color: 'var(--magenta)' };
 }
 
-function calcFCMax(age) {
-  return age > 0 ? 220 - age : 0;
+/* FC máxima EFETIVA — a mesma que gera TSS, CTL e a sugestão de treino (#348).
+   Delega a `Metrics.calcFCMax`, que respeita `user.fcMax` quando salvo e cai em
+   220−idade quando não.
+
+   Antes isto era `220 - age` aqui dentro, ignorando `user.fcMax` — e o servidor
+   ACEITA esse campo (`routes/profile.js:53`). Quem o tivesse salvo via os dois
+   Perfis mostrarem um número e o resto do app calcular com outro: as zonas
+   exibidas não eram as que geraram o TSS.
+
+   A assinatura mudou de `(age)` para `(user)` de propósito: a regra precisa do
+   `fcMax` salvo, e não dava para alcançá-lo a partir da idade. O mobile, que
+   reusa esta função (`js/mobile/profile-mobile.js`), foi atualizado junto. */
+function calcFCMax(user) {
+  if (window.Metrics && typeof window.Metrics.calcFCMax === 'function') {
+    return window.Metrics.calcFCMax(user) || 0;
+  }
+  // Sem o núcleo carregado a tela ainda tem de renderizar: mesma fórmula, e a
+  // ordem dos scripts garante que este caminho não acontece em produção.
+  const idade = calcAge(user && user.dataNascimento);
+  return idade > 0 ? 220 - idade : 0;
 }
 
 /* Zonas: Z1=<60% · Z2=60-70% · Z3=70-80% · Z4=80-90% · Z5=90-100% · Z6=neuromuscular (>FCM curto) */
@@ -54,7 +72,7 @@ function renderProfile(user) {
   const idade   = calcAge(user.dataNascimento);
   const imc     = calcBMI(user.pesoAtual, user.altura);
   const imcMeta = calcBMI(user.pesoMeta,  user.altura);
-  const fcm     = calcFCMax(idade);
+  const fcm     = calcFCMax(user);
   const perda   = +(((user.pesoAtual || 0) - (user.pesoMeta || 0)).toFixed(1));
   const info    = bmiInfo(imc);
 
@@ -130,7 +148,7 @@ function renderProfile(user) {
   // Render inicial com a FCM estimada (220 − idade); em seguida tenta refinar
   // com o pico real observado no Garmin (assíncrono, não bloqueia).
   updateFcmZones(fcm, idade, user.nome, false);
-  refineFcMaxFromGarmin(idade, user.nome);
+  refineFcMaxFromGarmin(user);
 }
 
 /* ── FC máxima + zonas (reutilizável p/ fórmula ou pico Garmin) ──────── */
@@ -162,19 +180,41 @@ function updateFcmZones(fcm, idade, nome, fromGarmin) {
   }
 }
 
-/* ── Refina a FC máxima a partir do maior fc_max observado no Garmin ─── */
-async function refineFcMaxFromGarmin(idade, nome) {
+/* Acrescenta o pico observado ao subtítulo das zonas (#348).
+   NÃO toca nas zonas: elas seguem a FC máxima efetiva, que é a que o resto do
+   app usa. Quando o pico é MAIOR que a efetiva, diz como adotá-lo — salvar no
+   campo `FC máx` do Perfil faz o núcleo inteiro passar a usá-lo. */
+function mostrarPicoObservado(pico, fcmEfetiva) {
+  const el = document.getElementById('zones-subtitle');
+  if (!el) return;
+  const maior = pico > (fcmEfetiva || 0);
+  const nota = maior
+    ? ` Seu maior pico registrado no Garmin é <strong>${pico} bpm</strong> — se quiser que as zonas e o TSS usem esse valor, salve-o no campo <strong>FC máx</strong> do Perfil.`
+    : ` Maior pico registrado no Garmin: <strong>${pico} bpm</strong>.`;
+  // `insertAdjacentHTML` em vez de reescrever: o subtítulo já traz nome e idade,
+  // montados com escape no updateFcmZones.
+  el.insertAdjacentHTML('beforeend', nota);
+}
+
+/* ── Lê o maior fc_max observado no Garmin (informativo — ver #348) ──── */
+async function refineFcMaxFromGarmin(user) {
   if (!window.Api) return;
   try {
     const resp = await window.Api.get('/activities/max-hr?days=365');
     const maxObs = (resp && typeof resp.maxHr === 'number' && isFinite(resp.maxHr)) ? resp.maxHr : 0;
-    // Usa o pico observado apenas se for plausível (descarta zeros/ruído).
-    // Faixa plausível: descarta zeros/ruído (piso 120) e artefatos de sensor (teto 230).
-    // NUNCA reduz a FCM estimada: um pico submáximo (quem nunca fez esforço
-    // máximo) subestima a FCM real, então usamos o MAIOR entre fórmula e pico.
+    /* O pico observado deixou de REESCREVER a FC máxima (#348).
+       Antes isto fazia `Math.max(fórmula, pico)` e recalculava as zonas: a tela
+       passava a mostrar zonas que NENHUM cálculo do app usava — TSS, CTL e a
+       sugestão de treino seguem `Metrics.calcFCMax`, que não conhece o pico.
+       Mostrar o pico como informação resolve a contradição sem mexer em métrica
+       nenhuma: usá-lo no cálculo mudaria TSS/CTL/TSB retroativamente, o que é
+       decisão de produto e não refactor.
+       A saída fica nas mãos do usuário, e é exata: salvar o pico no campo
+       `FC máx` do Perfil faz o app inteiro passar a usá-lo, porque o núcleo
+       respeita `user.fcMax`. Faixa plausível mantida (120–230: descarta zero,
+       ruído e artefato de sensor). */
     if (maxObs >= 120 && maxObs <= 230) {
-      const fcm = Math.max(calcFCMax(idade), Math.round(maxObs));
-      updateFcmZones(fcm, idade, nome, true);
+      mostrarPicoObservado(Math.round(maxObs), calcFCMax(user || {}));
     }
   } catch (_) { /* mantém a FCM estimada já renderizada */ }
 }

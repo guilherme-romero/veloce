@@ -220,8 +220,15 @@ async function fetchOpenMeteo(url, { staleMaxMs = STALE_MAX_MS } = {}) {
   _cache.set(url, { data, ts });
   // TTL só bloqueia leitura stale, não remove — sem isto o Map só cresce
   // (processo de vida longa, o scheduler roda no mesmo processo). Poda
-  // oportunista no escrever, não a cada leitura: barato e nunca deixa
-  // acumular além de ~1 ciclo de TTL de entradas mortas.
+  // oportunista no escrever, não a cada leitura: é barato e o teto de contagem
+  // abaixo é quem garante o limite.
+  // ⚠️ Esta frase terminava em "nunca deixa acumular além de ~1 ciclo de TTL de
+  // entradas mortas" — falsa, e era o enunciado da #363: a poda por idade usa
+  // 24h (STALE_MAX_MS), não o TTL de 1h, então num crescimento rápido ela não
+  // remove NADA. A v2.12.102 consertou o código e documentou a mentira no topo
+  // do arquivo, mas deixou a frase original aqui, 137 linhas depois — duas
+  // afirmações contraditórias no mesmo arquivo, e a falsa era a que estava no
+  // ponto do código. Corrigida na v2.12.108.
   if (_cache.size > CACHE_MAX_ENTRADAS) {
     for (const [k, v] of _cache) {
       // A poda por IDADE respeita o TETO do stale, não o TTL: apagar aos 30 min

@@ -4,4 +4,4 @@
    - O service-worker.js usa para invalidar cache offline.
    - Os imports do index.html usam ?v= para cache busting.
 ═══════════════════════════════════════════════════════════════════════ */
-window.APP_VERSION = '2.12.107';
+window.APP_VERSION = '2.12.108';

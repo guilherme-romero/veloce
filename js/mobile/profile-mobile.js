@@ -4,6 +4,7 @@
 
    Os números vêm dos MESMOS cálculos do desktop:
    - js/profile.js  → calcAge, calcBMI, bmiInfo, calcFCMax, calcZones
+     (calcFCMax recebe o USER desde a #348: a regra precisa de `user.fcMax`)
    - js/core/weight-stats.js → regressão da meta (extraída de app.js)
 
    A coleção `weights` NÃO entra no boot (ver COLECOES em boot.js): é
@@ -41,7 +42,7 @@
   function idCardHTML(user) {
     const idade = calcAge(user.dataNascimento);
     const imc   = calcBMI(user.pesoAtual, user.altura);
-    const fcm   = calcFCMax(idade);
+    const fcm   = calcFCMax(user);   // #348 — FC máx efetiva (respeita user.fcMax)
     const info  = bmiInfo(imc);
 
     const linha = (rotulo, valor, unidade, cor) => `
@@ -133,7 +134,7 @@
   }
 
   function zonasHTML(user) {
-    const fcm = calcFCMax(calcAge(user.dataNascimento));
+    const fcm = calcFCMax(user);   // #348 — a MESMA que gera o TSS
     const z   = calcZones(fcm);
 
     const faixa = (k) => {
