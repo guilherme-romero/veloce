@@ -566,16 +566,24 @@ window.renderMiniReport = renderMiniReport;
 // cenário são puros (WeightStats). Devolve a razão (0..1+) ou null (sem plano).
 async function gatherAdherence() {
   try {
+    /* Janela de `WeightStats.JANELA_ADERENCIA`, não `28`/`4` cravados (#378).
+       As outras quatro chamadas já liam a constante (`proximo-treino.js:63,154`
+       e `desempenho-mobile.js:221,317`); estes dois pontos do Perfil ficaram
+       para trás, e o comentário de `weight-stats.js:235-244` avisa justamente
+       que, ao subir a janela, o resto tem de acompanhar. Subir para 8 semanas
+       movia os dois anéis de Desempenho e deixava o cenário de meta do Perfil em
+       4 — em silêncio, nas duas superfícies. */
+    const janelaCfg = window.WeightStats.JANELA_ADERENCIA;
     const [planResp, acts] = await Promise.all([
       window.Api.get('/weekly-training-plan').catch(() => ({ ok: false })),
-      window.UnifiedActivities.get(28).catch(() => ({ items: [] })),
+      window.UnifiedActivities.get(janelaCfg.dias).catch(() => ({ items: [] })),
     ]);
     if (!planResp || !planResp.ok || !planResp.payload) return null;
     // #292 — as duas somas saíram daqui para WeightStats: estavam copiadas no
     // profile-mobile e a seção Desempenho ia virar a 3ª e a 4ª cópia.
     const planejado = WeightStats.plannedWeeklyMin(planResp.payload);
-    const items = (acts && acts.items) || [];   // já filtrados aos últimos 28d pelo backend
-    return WeightStats.adherence(planejado, WeightStats.realizedMin(items), 4);
+    const items = (acts && acts.items) || [];   // já filtrados à janela pelo backend
+    return WeightStats.adherence(planejado, WeightStats.realizedMin(items), janelaCfg.semanas);
   } catch (_) { return null; }
 }
 

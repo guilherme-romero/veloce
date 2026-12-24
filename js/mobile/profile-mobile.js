@@ -247,16 +247,18 @@
     if (!el || !analise || !analise.ok) return;
     let aderencia = null;
     try {
+      // Janela da constante, não cravada (#378) — ver a nota no `app.js`.
+      const janelaCfg = window.WeightStats.JANELA_ADERENCIA;
       const [planResp, acts] = await Promise.all([
         window.Api.get('/weekly-training-plan').catch(() => ({ ok: false })),
-        window.UnifiedActivities.get(28).catch(() => ({ items: [] })),
+        window.UnifiedActivities.get(janelaCfg.dias).catch(() => ({ items: [] })),
       ]);
       if (planResp && planResp.ok && planResp.payload) {
         // #292 — somas vindas de WeightStats, não mais copiadas do desktop.
         aderencia = WeightStats.adherence(
           WeightStats.plannedWeeklyMin(planResp.payload),
           WeightStats.realizedMin((acts && acts.items) || []),
-          4);
+          janelaCfg.semanas);
       }
     } catch (_) { /* silencioso — cenário é opcional */ }
 
