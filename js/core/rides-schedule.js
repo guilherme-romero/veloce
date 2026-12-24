@@ -65,8 +65,18 @@
 
   /**
    * Datas ISO das N semanas SEGUINTES a `baseISO` (exclui a base).
-   * Meio-dia local no construtor para o fuso não rolar o dia — a mesma
-   * precaução de Utils.dataLocalISO.
+   *
+   * Meio-dia local no construtor, e `Utils.dataLocalISO` na SAÍDA (#410).
+   *
+   * ⚠️ O comentário anterior dizia que o meio-dia era "a mesma precaução de
+   * Utils.dataLocalISO" — e não era. O `dataLocalISO` lê a data em hora LOCAL
+   * (`getFullYear/getMonth/getDate`); aqui a saída fazia `toISOString()`, que
+   * converte para UTC. O meio-dia protege contra fuso NEGATIVO (em São Paulo,
+   * -3, meio-dia vira 15h UTC do mesmo dia) e não protege contra POSITIVO: em
+   * +14, meio-dia local é 22h do dia ANTERIOR em UTC, e todas as datas semanais
+   * saíam um dia antes.
+   * Medido em `TZ=Pacific/Kiritimati`: `weeklyDates('2026-12-02', 3)` devolvia
+   * 08/15/22 de dezembro em vez de 09/16/23.
    */
   function weeklyDates(baseISO, n) {
     const base = new Date(baseISO + 'T12:00:00');
@@ -75,7 +85,7 @@
     for (let k = 1; k <= clampWeeks(n); k++) {
       const d = new Date(base);
       d.setDate(d.getDate() + 7 * k);
-      out.push(d.toISOString().slice(0, 10));
+      out.push(window.Utils.dataLocalISO(d));
     }
     return out;
   }
