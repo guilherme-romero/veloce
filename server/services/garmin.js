@@ -69,8 +69,49 @@ function providerInfo() {
   };
 }
 
+/* Rótulos que tiveram SUCESSO neste processo. Sem isto não dá para distinguir
+   "nenhuma rota falhou" de "nenhuma rota foi tentada" — e as duas coisas deixam
+   `_falhasPersonal` vazio (#349). */
+let _sucessosPersonal = new Set();
+
 /** Só para teste: zera o estado de provedor. */
-function _resetProvider() { _ultimoProvedor = null; _falhasPersonal = new Map(); }
+function _resetProvider() {
+  _ultimoProvedor = null;
+  _falhasPersonal = new Map();
+  _sucessosPersonal = new Set();
+}
+
+/* Hidrata a falha gravada no banco para dentro do Map (#349).
+ *
+ * O comentário em `routes/garmin.js:84` promete que o "desde quando" vem do
+ * BANCO e não da memória, justamente porque "um restart zeraria" — e o código
+ * fazia o oposto: todo deploy zerava `_falhasPersonal`, e o primeiro sync de
+ * saúde (≤30 min) gravava NULL por cima, porque `_falhaRepresentativa()` devolve
+ * null com o Map recém-criado. Com 20 releases em dois dias, isso apagava o
+ * registro quase toda vez — o cenário da #298 de volta: dias sem mapa novo com o
+ * status verde.
+ *
+ * O rótulo é recuperado do próprio texto gravado (`[rotulo] mensagem`, formato de
+ * `_falhaRepresentativa`), e é isso que faz a falha voltar para a rota CERTA: um
+ * `daily-health` bem-sucedido não diz nada sobre `activity-polyline`, e só a
+ * entrada da rota que teve sucesso sai do Map. */
+function hidratarFalhasPersonal(db) {
+  try {
+    const row = db.prepare(`SELECT personal_api_falha_desde AS desde,
+                                   personal_api_ultimo_erro AS erro,
+                                   personal_api_causa AS causa
+                            FROM garmin_sync_meta WHERE id = 1`).get();
+    if (!row || !row.desde) return null;
+    const m = /^\[([^\]]+)\]\s*([\s\S]*)$/.exec(row.erro || '');
+    const rotulo = m ? m[1] : 'desconhecido';
+    const erro = m ? m[2] : (row.erro || '');
+    _falhasPersonal.set(rotulo, { desde: row.desde, erro, causa: row.causa || null });
+    return { rotulo, desde: row.desde };
+  } catch (_) {
+    // Banco sem a tabela/colunas (schema antigo) não é falha de boot.
+    return null;
+  }
+}
 
 /**
  * Tenta a Personal API e cai para o CLI só em INDISPONIBILIDADE — timeout,
@@ -101,6 +142,7 @@ async function _comFallback(rotulo, viaApi, viaCli, log = console, { caiNo404 = 
       // Limpa só a falha DESTA rota: outra pode seguir fora (ver o bloco de
       // estado acima). Limpar tudo era o que fazia o sync de saúde apagar a
       // falha da polyline.
+      _sucessosPersonal.add(rotulo);   // #349 — prova de que esta rota FOI exercitada
       if (_falhasPersonal.delete(rotulo)) {
         log.warn?.(`[garmin] Personal API voltou em ${rotulo} — fallback encerrado`);
       }
@@ -756,6 +798,20 @@ function lerExtrasSync(db) {
 /** Grava em garmin_sync_meta quem atendeu e desde quando a API está fora. */
 function persistirProvedor(db) {
   const info = providerInfo();
+  /* Não apaga falha que este processo não tem como contradizer (#349).
+     Map vazio + nenhum sucesso = "ainda não tentei", e gravar NULL aí apaga o
+     diagnóstico de um problema que pode continuar de pé. A hidratação no boot
+     cobre o caso comum; isto é a segunda barreira, para quando ela não rodar
+     (teste, script, chamador que esqueceu). O `ultimo_provedor` continua sendo
+     gravado: esse é sobre o processo, não sobre a saúde da API. */
+  if (!info.personalApiFalha && _sucessosPersonal.size === 0) {
+    try {
+      db.prepare(`INSERT INTO garmin_sync_meta (id, ultimo_provedor) VALUES (1, ?)
+                  ON CONFLICT(id) DO UPDATE SET ultimo_provedor = excluded.ultimo_provedor`)
+        .run(info.ultimoProvedor);
+    } catch (_) { /* meta é diagnóstico: nunca derruba o sync */ }
+    return;
+  }
   try {
     /* Upsert, não UPDATE — a mesma correção que o `marcarExtrasSync` logo
        acima já tinha (#194), e que faltava aqui. A linha 1 nasce no primeiro
@@ -811,6 +867,7 @@ module.exports = {
   TRAINING_STATUS_UPSERT_SQL, bindTrainingStatus, TS_LABELS,
   PERSONAL_RECORD_UPSERT_SQL, bindPersonalRecord,
   FITNESS_SCORE_UPSERT_SQL, bindFitnessScore,
+  hidratarFalhasPersonal,
   listActivities, isBikeActivity, listWeighIns, listDailyHealth,
   listTrainingReadiness, listTrainingStatus, listPersonalRecords, listFitnessScores,
   getActivityPolyline, getActivityHrZones,
