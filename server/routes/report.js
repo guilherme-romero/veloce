@@ -21,6 +21,7 @@ const { requireAuth } = require('../middleware/auth');
 const reportRender = require('../services/report-render');
 const { lerCacheMensal, gerarEArmazenarMensal } = require('../services/monthly-analysis');
 const { Utils } = require('../utils/core-modules');
+const V = require('../utils/validar');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 
@@ -875,10 +876,13 @@ async function routes(fastify) {
   fastify.post('/api/report/monthly-analysis', {
     config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
   }, async (req, reply) => {
-    const { mes, dados } = req.body || {};
-    if (!mes || !/^\d{4}-\d{2}$/.test(String(mes))) {
+    const { mes: mesCru, dados } = req.body || {};
+    /* Mês que EXISTE (#367): a regex sozinha aceitava "9999-99" e "0000-00", e
+       cada `mes` novo gerava uma chamada de IA e uma linha de cache, sem teto. */
+    const mes = V.mesISO(typeof mesCru === 'string' ? mesCru : String(mesCru || ''));
+    if (!mes) {
       reply.code(400);
-      return { error: 'mes (YYYY-MM) é obrigatório' };
+      return { error: 'mes (YYYY-MM, mês de 01 a 12) é obrigatório' };
     }
     const cache = lerCacheMensal(fastify.db, mes);
     if (cache) {

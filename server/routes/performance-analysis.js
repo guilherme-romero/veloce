@@ -20,6 +20,7 @@
 const { requireAuth } = require('../middleware/auth');
 const { lerCache, gerarEArmazenarAnalise } = require('../services/performance-analysis');
 const { dataDeTimestampSqlite } = require('../utils/datas');
+const V = require('../utils/validar');
 
 const CACHE_VENCIDO_MS = 24 * 60 * 60 * 1000;
 
@@ -61,9 +62,22 @@ async function routes(fastify) {
     config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
   }, async (req, reply) => {
     const { referenciaId, deltas, grupoResumo } = req.body || {};
-    if (!referenciaId || !deltas || !grupoResumo) {
+    /* FORMA, não só truthiness (#367). `{"referenciaId":1,"deltas":{},
+       "grupoResumo":"x"}` passava, e dentro do serviço `deltas.velMediaKmh.join`
+       lançava TypeError — a rota então respondia 503 "Análise indisponível" e
+       logava "todos os provedores de IA falharam", quando o erro era de ENTRADA
+       e deveria ser 400. Pior: `deltas` e `grupoResumo` arbitrários (até 512 KB)
+       eram interpolados no PROMPT e gravados no cache. */
+    if (!referenciaId
+        || !deltas || typeof deltas !== 'object' || Array.isArray(deltas)
+        || !grupoResumo || typeof grupoResumo !== 'object' || Array.isArray(grupoResumo)) {
       reply.code(400);
-      return { ok: false, error: 'referenciaId, deltas e grupoResumo são obrigatórios' };
+      return { ok: false, error: 'referenciaId, deltas e grupoResumo (objetos) são obrigatórios' };
+    }
+    // Teto de tamanho: o payload legítimo da tela tem algumas centenas de bytes.
+    if (JSON.stringify({ deltas, grupoResumo }).length > 8192) {
+      reply.code(413);
+      return { ok: false, error: 'payload de análise grande demais' };
     }
 
     let row;
