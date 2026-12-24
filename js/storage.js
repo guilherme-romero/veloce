@@ -85,6 +85,26 @@ function _vencida(nome) {
 }
 
 /* ── Erro de API (fire-and-forget): log + toast se disponivel ───────── */
+/* Invalida o cache de SEÇÃO depois de uma mutação (#374).
+ *
+ * O router guarda cada seção no `DataCache` por 5 min (`router.js:78-83`), e as
+ * seções leem o Storage: `Insights.load` usa `getUser()` e `getWeights()`, o
+ * mini-relatório de Atividades usa a média de peso, o heatmap usa o training log.
+ * Sem isto, editar idade, peso ou meta no Perfil não mudava NADA em Insights,
+ * Atividades e Desempenho por até 5 minutos — o `app.js` só chamava `renderAll()`,
+ * que repinta com o resultado cacheado.
+ *
+ * Invalida tudo em vez de por chave: as seções se cruzam (peso entra em Insights,
+ * em Atividades e no Desempenho), e acertar a lista exata é o tipo de detalhe que
+ * envelhece errado — uma seção nova nasceria fora dela, em silêncio. O custo é
+ * recarregar ao entrar na próxima seção, que é o comportamento correto depois de
+ * mudar dado.
+ *
+ * Fica aqui, no Storage, e não em cada tela: é a mutação que sabe que mudou algo. */
+function _invalidarSecoes() {
+  try { window.DataCache?.invalidate(); } catch (_) { /* cache é otimização */ }
+}
+
 function _apiError(op, err) {
   console.error('[Storage.' + op + ']', err);
   if (typeof window.toast === 'function') {
@@ -249,6 +269,7 @@ const Storage = {
     _userCache = { ...DEFAULTS.user, ...u };
     // fire-and-forget; chamadores existentes nao esperam a resposta
     window.Api.put('/profile', _userCache).catch(e => console.error('[setUser]', e));
+    _invalidarSecoes();   // #374 — idade/peso/meta entram em Insights e Desempenho
     return _userCache;
   },
 
@@ -262,12 +283,14 @@ const Storage = {
     });
     _weightsCache.push(created);
     _weightsCache.sort((a, b) => a.data.localeCompare(b.data));
+    _invalidarSecoes();   // #374 — peso entra em Insights, Atividades e Desempenho
     return created;
   },
 
   deleteWeight: async (id) => {
     await window.Api.del('/weights/' + id);
     _weightsCache = _weightsCache.filter(w => w.id !== id);
+    _invalidarSecoes();   // #374
   },
 
   /* ── Rides ─────────────────────────────────────────────────────────── */
@@ -308,6 +331,7 @@ const Storage = {
     _trainingLogCache.push(body);
     _trainingLogCache.sort((a, b) => a.data.localeCompare(b.data));
     window.Api.post('/training-log', body).catch(e => _apiError('addTrainingEntry', e));
+    _invalidarSecoes();   // #374 — o heatmap e a ofensiva leem o training log
     return id;
   },
 
@@ -322,6 +346,7 @@ const Storage = {
     if (patch.payload !== undefined) body.payload = patch.payload;
     window.Api.put('/training-log/' + encodeURIComponent(id), body)
       .catch(e => _apiError('updateTrainingEntry', e));
+    _invalidarSecoes();   // #374
     return true;
   },
 
@@ -329,6 +354,7 @@ const Storage = {
     _trainingLogCache = _trainingLogCache.filter(e => e.id !== id);
     window.Api.del('/training-log/' + encodeURIComponent(id))
       .catch(e => _apiError('deleteTrainingEntry', e));
+    _invalidarSecoes();   // #374
   },
 
   /* ── Routes (GPX) ──────────────────────────────────────────────────── */
