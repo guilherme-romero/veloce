@@ -169,14 +169,85 @@ async function _comFallback(rotulo, viaApi, viaCli, log = console, { caiNo404 = 
 // tempo era só desperdício — upserts são idempotentes). Fila simples em
 // memória; status/login/logout NÃO usam exclusive e ficam sempre responsivos.
 let _cliChain = Promise.resolve();
-function _runExclusive(task) {
-  const run = _cliChain.then(task, task); // roda mesmo se a anterior falhou
-  _cliChain = run.then(() => {}, () => {});
-  return run;
+let _naFila = 0;   // quantos ESPERAM a vez (não conta quem já está rodando)
+
+/* Teto de espera para quem está na frente de um usuário (#362).
+ *
+ * A fila é global e compartilhada com o scheduler, e até aqui não havia limite
+ * de profundidade NEM prazo para quem espera — só para quem executa. A
+ * aritmética dos timeouts do próprio código: o ciclo de 30 min enfileira
+ * activities (120 s) + daily-health (120 s) + readiness (60 s) + weighins (60 s)
+ * = 360 s, e o job diário de extras soma outros 180 s. Pior caso: 540 s, nove
+ * minutos.
+ *
+ * `activity-polyline` e `hr-zones` — o mapa e o gráfico de zonas — esperavam
+ * atrás disso sem teto. O nginx desiste antes, o cliente vê erro sem explicação,
+ * e o pedido CONTINUA ocupando a fila depois de o cliente ter ido embora.
+ *
+ * Duas defesas, e nenhuma delas paraleliza nada (a Garmin aplica rate limit, e
+ * paralelizar seria trocar um problema por uma suspensão):
+ *   • teto de ESPERA: passou do prazo, desiste e devolve 503 — tela que avisa é
+ *     melhor que tela pendurada;
+ *   • teto de PROFUNDIDADE: fila cheia recusa de imediato, em vez de aceitar um
+ *     pedido que vai esperar nove minutos para ser atendido.
+ *
+ * ⚠️ Quem desiste marca `cancelado`, e a task NÃO roda quando a vez chega: sem
+ * isso, o spawn aconteceria para ninguém — gastando o recurso escasso (a janela
+ * de rate limit da Garmin) com um cliente que já foi embora. */
+const ESPERA_MAX_USUARIO_MS = 8000;
+const FILA_MAX_ESPERANDO = 4;
+
+function _erroFilaOcupada(detalhe) {
+  const err = new Error(`conector Garmin ocupado: ${detalhe}`);
+  err.filaOcupada = true;
+  // `indisponivel` para o `_comFallback` tratar como degradação de provedor, e
+  // não como bug nosso — é exatamente o que é: recurso ocupado.
+  err.indisponivel = true;
+  err.causa = 'fila';
+  return err;
 }
 
+function _runExclusive(task, { esperaMaxMs = 0, maxEsperando = 0 } = {}) {
+  if (maxEsperando && _naFila >= maxEsperando) {
+    return Promise.reject(_erroFilaOcupada(`${_naFila} na fila`));
+  }
+  let cancelado = false;
+  const executar = () => (cancelado
+    ? Promise.reject(_erroFilaOcupada('desistiu antes da vez'))
+    : task());
+
+  _naFila++;
+  const run = _cliChain.then(executar, executar)   // roda mesmo se a anterior falhou
+    .finally(() => { _naFila--; });
+  _cliChain = run.then(() => {}, () => {});
+  if (!esperaMaxMs) return run;
+
+  // Corrida entre a vez na fila e o prazo. Só o ESPERAR tem prazo; quem já está
+  // executando segue até o seu próprio timeout de spawn.
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => {
+      cancelado = true;
+      reject(_erroFilaOcupada(`espera passou de ${esperaMaxMs}ms`));
+    }, esperaMaxMs);
+    run.then(
+      (v) => { clearTimeout(t); resolve(v); },
+      (e) => { clearTimeout(t); reject(e); },
+    );
+  });
+}
+
+/** Quantos esperam a vez — só para teste e diagnóstico. */
+function _profundidadeDaFila() { return _naFila; }
+
 function runCli(args, opts = {}) {
-  return opts.exclusive ? _runExclusive(() => _spawnCli(args, opts)) : _spawnCli(args, opts);
+  if (!opts.exclusive) return _spawnCli(args, opts);
+  /* `deUsuario` é o que separa "tem alguém olhando a tela" de "é job de
+     background" (#362). Job espera o tempo que for — ele tem a noite inteira; a
+     tela, não. */
+  const limites = opts.deUsuario
+    ? { esperaMaxMs: ESPERA_MAX_USUARIO_MS, maxEsperando: FILA_MAX_ESPERANDO }
+    : {};
+  return _runExclusive(() => _spawnCli(args, opts), limites);
 }
 
 function _spawnCli(args, { timeoutMs = DEFAULT_TIMEOUT_MS, noCache = false } = {}) {
@@ -346,7 +417,11 @@ async function getActivityPolyline(activityId, { log } = {}) {
     'activity-polyline',
     () => personal.getActivityPolyline(activityId),
     async () => {
-      const res = await runCli(['activity-polyline', String(activityId)], { timeoutMs: 60_000, exclusive: true });
+      /* `deUsuario`: é o caminho do MAPA, com alguém olhando a tela (#362).
+         Ganha teto de espera de 8 s e recusa quando a fila está cheia, em vez de
+         ficar atrás de até nove minutos de sync. */
+      const res = await runCli(['activity-polyline', String(activityId)],
+        { timeoutMs: 60_000, exclusive: true, deUsuario: true });
       return res.polyline || null;
     },
     log,
@@ -357,7 +432,9 @@ async function getActivityPolyline(activityId, { log } = {}) {
 }
 
 async function getActivityHrZones(activityId) {
-  const res = await runCli(['hr-zones', String(activityId)], { timeoutMs: 60_000, exclusive: true });
+  // Caminho do gráfico de zonas — mesma razão da polyline acima (#362).
+  const res = await runCli(['hr-zones', String(activityId)],
+    { timeoutMs: 60_000, exclusive: true, deUsuario: true });
   return Array.isArray(res.zones) ? res.zones : [];
 }
 
@@ -888,6 +965,8 @@ module.exports = {
   PERSONAL_RECORD_UPSERT_SQL, bindPersonalRecord,
   FITNESS_SCORE_UPSERT_SQL, bindFitnessScore,
   hidratarFalhasPersonal,
+  // #362 — só para teste e diagnóstico.
+  _profundidadeDaFila, ESPERA_MAX_USUARIO_MS, FILA_MAX_ESPERANDO,
   listActivities, isBikeActivity, listWeighIns, listDailyHealth,
   listTrainingReadiness, listTrainingStatus, listPersonalRecords, listFitnessScores,
   getActivityPolyline, getActivityHrZones,

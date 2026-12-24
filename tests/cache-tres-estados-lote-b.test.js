@@ -74,7 +74,9 @@ test('falha de busca NÃO é cacheada como ausência', () => {
      perguntar", e cachear isso apagaria o mapa de uma atividade que TEM rota. */
   const src = codigo('server/routes/garmin.js');
   const lote = src.slice(src.indexOf('faltaPoly ? garmin.getActivityPolyline'), src.indexOf('faltaZonas ?'));
-  assert.match(lote, /polyErro = 'fetch_failed'/);
+  // Desde a #362 o erro é classificado: `busy` quando a FILA estava ocupada
+  // (a Garmin nem foi consultada), `fetch_failed` quando a busca falhou mesmo.
+  assert.match(lote, /'busy' : 'fetch_failed'/);
   assert.ok(!/catch[^}]*updPoly\.run/.test(lote), 'o catch não pode gravar sentinela');
 });
 

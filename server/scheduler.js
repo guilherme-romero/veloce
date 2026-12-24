@@ -73,6 +73,7 @@ async function syncGarminActivities(db, log) {
   const acts      = await garmin.listActivities(90);
   const bikeActs  = acts.filter(garmin.isBikeActivity);
   let imported = 0, updated = 0;
+  const novos = [];   // ids importados AGORA — ver preencherPolylines (#338)
 
   const trx = db.transaction((items) => {
     for (const a of items) {
@@ -111,6 +112,7 @@ async function syncGarminActivities(db, log) {
         payload:        JSON.stringify(a),
       });
       if (before) updated++; else imported++;
+      if (!before) novos.push(a.activityId);   // #338 — só o que chegou agora
       autoFillBike(db, dataIso, {
         km:        a.distance != null ? +(a.distance / 1000).toFixed(2) : null,
         tempoMovS: a.movingDuration != null ? Math.round(a.movingDuration) : null,
@@ -130,8 +132,63 @@ async function syncGarminActivities(db, log) {
       last_total_count=excluded.last_total_count
   `).run(nowIso, bikeActs.length, acts.length);
 
-  log.info({ imported, updated, total: bikeActs.length }, '[scheduler] garmin atividades');
-  return { imported, updated };
+  const polys = await preencherPolylines(db, novos, log);
+
+  log.info({ imported, updated, total: bikeActs.length, polylines: polys },
+           '[scheduler] garmin atividades');
+  return { imported, updated, polylines: polys };
+}
+
+/* Preenche a polyline das atividades RECÉM-IMPORTADAS (#338).
+ *
+ * Por que tirar isso do caminho do usuário: desde a #298 cada polyline é um
+ * SPAWN do conector Python, buscado sob demanda ao abrir o Histórico. Medido no
+ * journal de produção, três aberturas: 958 ms, 2.840 ms e 1.222 ms — sempre com
+ * `buscados=1`, porque o cache cobre as outras quatro. Tolerável hoje, e ruim em
+ * dois cenários que o número não mostra: cinco atividades novas (volta de
+ * viagem) serializam cinco spawns, e a abertura que cai numa virada de :00/:30
+ * espera o sync inteiro na frente — a fila é a mesma (#362).
+ *
+ * As decisões que a issue deixou em aberto, resolvidas aqui:
+ *   • FORA da transação — ela é síncrona e a busca é um spawn;
+ *   • só o que foi importado AGORA (`!before`), nunca varredura geral: a
+ *     `listActivities(90)` devolve 90 dias e isso seriam dezenas de spawns por
+ *     ciclo;
+ *   • TETO por ciclo, para um backlog não virar maratona de spawns — o resto cai
+ *     no ciclo seguinte, porque continua sem polyline no banco;
+ *   • falha NÃO carimba nada: a atividade segue com `polyline NULL` e a próxima
+ *     passada tenta de novo (a lição da #228);
+ *   • a rota sob demanda PERMANECE como rede — isto é o caminho rápido, não a
+ *     única porta.
+ *
+ * ⚠️ A issue listava "atividade sem GPS seria retentada para sempre" como ponto
+ * em aberto. A #371 (v2.12.114) resolveu isso antes: `''` é a sentinela de "a
+ * Garmin afirmou que não há GPS", e a gravação abaixo a usa — esteira entra uma
+ * vez e nunca mais. */
+const POLYLINES_POR_CICLO = 3;
+
+async function preencherPolylines(db, ids, log) {
+  if (!ids.length) return 0;
+  const alvo = ids.slice(0, POLYLINES_POR_CICLO);
+  const upd = db.prepare('UPDATE garmin_activities SET polyline = ? WHERE id_garmin = ?');
+  let feitas = 0;
+  for (const id of alvo) {
+    try {
+      const p = await garmin.getActivityPolyline(id, { log });
+      upd.run(p || '', id);   // `|| ''` grava a ausência confirmada (#371)
+      feitas++;
+    } catch (err) {
+      // Sem carimbo e sem sentinela: a atividade continua com `polyline NULL`, e
+      // é esse NULL que faz a próxima passada — ou a rota sob demanda — tentar de
+      // novo. Falha aqui não pode virar "sem mapa" permanente.
+      log.warn({ err, id }, '[scheduler] polyline do sync falhou — fica para a próxima passada');
+    }
+  }
+  if (ids.length > alvo.length) {
+    log.info({ pendentes: ids.length - alvo.length },
+      '[scheduler] polylines além do teto do ciclo — o próximo continua');
+  }
+  return feitas;
 }
 
 // ── Garmin: saúde diária ───────────────────────────────────────────────
