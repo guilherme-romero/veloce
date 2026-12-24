@@ -773,15 +773,35 @@ function marcarExtrasSync(db, quando = new Date().toISOString()) {
  * Vazio ≠ falha: `listPersonalRecords` devolvendo `[]` legitimamente (sem
  * recordes novos) não entra em `falhas`.
  *
+ * `falhas` é uma lista de OBJETOS desde a #358: antes era
+ * `` `${nome}: ${e.message}` ``, e a rota devolvia esse array CRU ao cliente —
+ * com `e.message` sendo o stderr do conector Python, ou seja, traceback com
+ * caminhos absolutos de `/home/prod/...`, URLs e eventual corpo da Garmin. Só
+ * aparecia em falha, mas o cenário é real: houve venv quebrado por três dias em
+ * dezembro. O BUG-062 consertou exatamente isto no `login`
+ * (`garminLoginMessage`, com o comentário "sem vazar stderr") e não propagou
+ * para cá.
+ * `mensagem` continua no objeto para o LOG; quem responde ao cliente envia
+ * `{ nome, causa }` e deixa a mensagem no journal.
+ *
  * @param {Record<string, () => Promise<any[]>>} chamadas
- * @returns {Promise<{ dados: Record<string, any[]>, falhas: string[] }>}
+ * @returns {Promise<{ dados: Record<string, any[]>, falhas: Array<{nome:string,causa:string,mensagem:string}> }>}
  */
 async function coletarExtras(chamadas) {
   const nomes  = Object.keys(chamadas);
   const falhas = [];
   const vals = await Promise.all(nomes.map(async (nome) => {
     try { return await chamadas[nome](); }
-    catch (e) { falhas.push(`${nome}: ${e.message}`); return []; }
+    catch (e) {
+      falhas.push({
+        nome,
+        // A causa já vem classificada quando o erro passou pelo fallback
+        // (`transporte`, `auth`, `servidor`…); senão é falha do CLI.
+        causa: e.causa || (e.indisponivel ? 'indisponivel' : 'conector'),
+        mensagem: String(e.message || e),
+      });
+      return [];
+    }
   }));
   const dados = {};
   nomes.forEach((n, i) => { dados[n] = vals[i]; });

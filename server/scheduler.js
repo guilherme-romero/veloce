@@ -213,7 +213,7 @@ async function syncGarminExtras(db, log) {
     prs:    () => garmin.listPersonalRecords(),
     scores: () => garmin.listFitnessScores(EXTRAS_DIAS, { datas: datasScores }),
   });
-  falhas.forEach(f => log.warn('[scheduler] extras ' + f));
+  falhas.forEach((f) => log.warn({ falha: f }, `[scheduler] extras ${f.nome} falhou`));
 
   const upStatus = db.prepare(garmin.TRAINING_STATUS_UPSERT_SQL);
   const upPR     = db.prepare(garmin.PERSONAL_RECORD_UPSERT_SQL);

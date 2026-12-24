@@ -22,6 +22,14 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { buildTestApp, cleanup } = require('./app-harness.js');
 
+/* ⚠️ Um IP por chamada: desde a #360 a rota `sync-extras` declara
+   `rateLimit max: 3/min`, e este arquivo faz 5 POSTs. Sem buckets distintos, a
+   quarta volta 429 e `body.completo` chega `undefined` — o teste leria "o dado
+   não chegou inteiro" onde o servidor nem processou. O `keyGenerator` de
+   `server/index.js:107` usa `cf-connecting-ip` quando é um IP válido. */
+let _seqIp = 0;
+const ipProprio = () => `10.9.${(++_seqIp >> 8) & 255}.${_seqIp & 255}`;
+
 let h, cookie, scheduler, garmin;
 const log = { info() {}, warn() {}, error() {} };
 
@@ -196,7 +204,7 @@ test('paridade: rota e scheduler escrevem linhas IDÊNTICAS', async () => {
   stubar(itens);
   const res = await h.app.inject({
     method: 'POST', url: '/api/garmin/sync-extras',
-    headers: { cookie }, payload: { days: 7 },
+    headers: { cookie, 'cf-connecting-ip': ipProprio() }, payload: { days: 7 },
   });
   assert.equal(res.statusCode, 200);
   const viaRota = SNAP();
@@ -287,7 +295,8 @@ test('falha parcial: grava o que veio E não carimba', async () => {
   assert.equal(db.prepare('SELECT COUNT(*) n FROM garmin_fitness_scores').get().n, 0);
   assert.equal(garmin.lerExtrasSync(db), null, 'incompleto não carimba');
   assert.equal(r.completo, false);
-  assert.deepEqual(r.falhas.map(f => f.split(':')[0]), ['scores'], 'a falha é NOMEADA');
+  // Objeto desde a #358 — a `mensagem` fica no log, não na resposta.
+  assert.deepEqual(r.falhas.map((f) => f.nome), ['scores'], 'a falha é NOMEADA');
 });
 
 test('falha NÃO avança um carimbo antigo (não basta "não gravar")', async () => {
@@ -333,7 +342,9 @@ test('coletarExtras: separa falha de vazio e nomeia a chave quebrada', async () 
   assert.deepEqual(dados.vazia, [], 'vazio legítimo passa como vazio');
   assert.deepEqual(dados.ruim, [], 'falha também devolve [] — a resiliência fica');
   assert.equal(falhas.length, 1, 'mas AGORA ela aparece');
-  assert.match(falhas[0], /^ruim: explodiu$/, 'com o nome da chamada e a mensagem');
+  assert.equal(falhas[0].nome, 'ruim', 'com o nome da chamada');
+  assert.equal(falhas[0].mensagem, 'explodiu', 'e a mensagem, que vai para o LOG');
+  assert.ok(falhas[0].causa, 'classificada, para a resposta poder dizer o tipo sem vazar o stderr');
 });
 
 /* ── A rota: mesma regra, mesmo motivo ────────────────────────────────── */
@@ -349,7 +360,7 @@ test('rota sync-extras: falha ⇒ completo:false, sem carimbo, ok ainda true', a
 
   const res = await h.app.inject({
     method: 'POST', url: '/api/garmin/sync-extras',
-    headers: { cookie }, payload: { days: 7 },
+    headers: { cookie, 'cf-connecting-ip': ipProprio() }, payload: { days: 7 },
   });
   const body = res.json();
 
@@ -357,7 +368,12 @@ test('rota sync-extras: falha ⇒ completo:false, sem carimbo, ok ainda true', a
   assert.equal(body.ok, true,
     'a REQUISIÇÃO funcionou — js/garmin.js:340 e js/backup.js:477 julgam o passo por .error');
   assert.equal(body.completo, false, 'quem quer saber se o dado chegou inteiro lê isto');
-  assert.deepEqual(body.falhas.map(f => f.split(':')[0]), ['scores']);
+  /* A resposta traz `{ nome, causa }` e NÃO a mensagem: era por ela que o
+     stderr do Python — traceback com caminhos de /home/prod — chegava ao
+     navegador (#358). */
+  assert.deepEqual(body.falhas.map((f) => f.nome), ['scores']);
+  assert.ok(body.falhas.every((f) => f.mensagem === undefined),
+    'a mensagem crua não pode voltar ao cliente');
   assert.equal(body.status, 1, 'o que veio foi gravado e contado');
   assert.equal(garmin.lerExtrasSync(db), null, 'e não carimbou');
 });
@@ -369,7 +385,7 @@ test('rota sync-extras: tudo OK ⇒ completo:true e carimba', async () => {
 
   const body = (await h.app.inject({
     method: 'POST', url: '/api/garmin/sync-extras',
-    headers: { cookie }, payload: { days: 7 },
+    headers: { cookie, 'cf-connecting-ip': ipProprio() }, payload: { days: 7 },
   })).json();
 
   assert.equal(body.completo, true);
@@ -393,7 +409,7 @@ test('paridade do TRATAMENTO DE ERRO: rota e job decidem o carimbo igual', async
   stubar({ ...cenario, readiness: [] });
   const viaRota = (await h.app.inject({
     method: 'POST', url: '/api/garmin/sync-extras',
-    headers: { cookie }, payload: { days: 7 },
+    headers: { cookie, 'cf-connecting-ip': ipProprio() }, payload: { days: 7 },
   })).json();
   const carimboRota = garmin.lerExtrasSync(db);
 
