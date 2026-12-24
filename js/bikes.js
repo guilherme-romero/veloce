@@ -53,9 +53,14 @@
     return tipo;
   }
 
-  function todayISO() {
-    return new Date().toISOString().slice(0, 10);
-  }
+  // `todayISO()` NÃO é definida aqui de propósito (#347): a função vive em
+  // `storage.js:558` (exposta também como `window.tbToday`) e resolve pela
+  // fonte única `Utils.dataLocalISO` desde a #151. Este arquivo tinha uma
+  // homônima LOCAL que resolvia em UTC e SOMBREAVA a global — os 14 usos abaixo
+  // chamavam o nome certo e recebiam a implementação errada, anulando a #151
+  // sem deixar rastro. Das 21h à meia-noite em São Paulo, `activeSince` e
+  // `dataInstall` nasciam no dia seguinte, em silêncio: aqui não há validação
+  // que rejeite data futura, como havia no "Marcar treino" (#346).
 
   function fmtKm(v) {
     if (v == null || !isFinite(v)) return '—';
