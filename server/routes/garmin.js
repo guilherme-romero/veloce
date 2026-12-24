@@ -361,6 +361,15 @@ async function routes(fastify) {
         .run(polyline || '', id);
       return { id, polyline, cached: false };
     } catch (err) {
+      /* Fila ocupada é 'busy', não 'fetch_failed' (#362): o dado existe e a
+         Garmin não foi sequer consultada — foi o conector que estava tomado pelo
+         sync. A distinção importa para a tela, que com `busy` pode convidar a
+         tentar de novo em vez de dizer que o mapa não existe, e para o
+         diagnóstico: 'fetch_failed' significa que a Garmin falhou. */
+      if (err && err.filaOcupada) {
+        req.log.info({ id }, 'garmin polyline: conector ocupado — pedido devolvido rápido');
+        return { id, polyline: null, error: 'busy' };
+      }
       req.log.warn({ err }, 'garmin polyline falhou');
       return { id, polyline: null, error: 'fetch_failed' };
     }
@@ -440,7 +449,12 @@ async function routes(fastify) {
           // Mesma sentinela da rota unitária (#371): `''` grava "não há GPS".
           // O `.catch` abaixo é quem separa isto de "não consegui perguntar".
           .then((p) => { polyline = p; updPoly.run(p || '', id); })
-          .catch((err) => { req.log.warn({ err, id }, 'garmin polyline em lote falhou'); polyErro = 'fetch_failed'; }) : null,
+          .catch((err) => {
+            // Mesma distinção da rota unitária (#362).
+            polyErro = (err && err.filaOcupada) ? 'busy' : 'fetch_failed';
+            if (polyErro === 'busy') req.log.info({ id }, 'garmin polyline em lote: conector ocupado');
+            else req.log.warn({ err, id }, 'garmin polyline em lote falhou');
+          }) : null,
         faltaZonas ? garmin.getActivityHrZones(id)
           // Cacheia até vazio, para não repetir a ida à Garmin (igual à rota unitária).
           .then((z) => { zones = z || []; updZonas.run(JSON.stringify(zones), id); })

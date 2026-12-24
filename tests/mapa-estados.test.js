@@ -70,6 +70,12 @@ test('falha de busca não entra no cache de sessão dos detalhes', () => {
      muda — verdade para um resultado, falso para um erro. Cachear a falha
      faria o id ser pulado pelo resto da sessão, e nem trocar de seção
      traria o mapa de volta. */
-  assert.match(JS, /if \(it\.error === 'fetch_failed'\) _falhasDetalhes\.add/,
-    'falha tem de ir para o Set de falhas, não para _detalhes');
+  /* Desde a #362 há DOIS erros transitórios: `fetch_failed` (a Garmin falhou) e
+     `busy` (o conector estava tomado pelo sync e a Garmin nem foi consultada).
+     Os dois têm de ir para o Set de falhas — tratar `busy` como dado gravaria
+     "sem mapa" para uma atividade que tem rota, e a próxima abertura da tela nem
+     tentaria de novo. */
+  assert.match(JS, /it\.error === 'fetch_failed' \|\| it\.error === 'busy'/,
+    'os dois erros transitórios vão para o Set de falhas, não para _detalhes');
+  assert.match(JS, /_falhasDetalhes\.add\(String\(it\.id\)\)/);
 });

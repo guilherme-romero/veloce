@@ -476,9 +476,13 @@
     try {
       const r = await window.Api.get(`/garmin/activities/details?ids=${faltam.join(',')}`);
       (r?.items || []).forEach((it) => {
-        // `not_found` é estável (a atividade não está no banco) e pode ser
-        // cacheado; `fetch_failed` é transitório e não pode.
-        if (it.error === 'fetch_failed') _falhasDetalhes.add(String(it.id));
+        /* `not_found` é estável (a atividade não está no banco) e pode ser
+           cacheado; `fetch_failed` e `busy` são TRANSITÓRIOS e não podem.
+           `busy` entrou na #362: o conector estava tomado pelo sync e a Garmin
+           nem foi consultada — tratar isso como dado seria gravar "sem mapa"
+           para uma atividade que tem rota, e a próxima abertura da tela nem
+           tentaria de novo. */
+        if (it.error === 'fetch_failed' || it.error === 'busy') _falhasDetalhes.add(String(it.id));
         else _detalhes.set(String(it.id), it);
       });
     } catch (err) {
