@@ -36,20 +36,50 @@ const { semComentarios } = require('./sem-comentarios.js');
 const { loadCore, loadUtils } = require('./core-load.js');
 loadUtils();
 
-test('weeklyDates e calcTSBMetrics leem o dia em hora LOCAL', () => {
-  /* Guarda de classe: nenhum módulo do núcleo pode derivar um DIA de um
-     `Date` com `toISOString()`. A conversão é legítima para INSTANTE (um
-     carimbo de tempo); o que não pode é virar chave de dia, porque aí o
-     resultado passa a depender de onde o processo está. */
+test('nenhum módulo compartilhado deriva o DIA em UTC', () => {
+  /* Guarda de classe: ninguém pode derivar um DIA de um `Date` com
+     `toISOString()`. A conversão é legítima para INSTANTE (um carimbo de tempo);
+     o que não pode é virar chave de dia, porque aí o resultado passa a depender
+     de onde o processo está.
+
+     ⚠️ Até a #412 esta guarda varria SÓ `js/core/` — e foi por isso que o
+     `segundaDaSemanaISO` de `js/utils.js` passou, com o mesmo defeito, enquanto
+     eu declarava a #410 resolvida. O recorte de uma guarda é parte do que ela
+     promete: varrer menos do que a classe abrange é dar por coberto o que não
+     está. `js/utils.js` entrou porque é onde mora a `dataLocalISO` — a fonte
+     única — e porque é carregado pelo servidor via `core-modules.js`. */
+  const alvos = [
+    ...fs.readdirSync(path.join(RAIZ, 'js', 'core'))
+      .filter((f) => f.endsWith('.js'))
+      .map((f) => path.join('js', 'core', f)),
+    path.join('js', 'utils.js'),
+  ];
   const suspeitos = [];
-  for (const arq of fs.readdirSync(path.join(RAIZ, 'js', 'core')).filter((f) => f.endsWith('.js'))) {
-    const src = semComentarios(fs.readFileSync(path.join(RAIZ, 'js', 'core', arq), 'utf8'));
+  for (const rel of alvos) {
+    const src = semComentarios(fs.readFileSync(path.join(RAIZ, rel), 'utf8'));
     // `toISOString().slice(0, 10)` é exatamente "me dê o DIA em UTC".
     const n = (src.match(/toISOString\(\)\s*\.slice\(0,\s*10\)/g) || []).length;
-    if (n) suspeitos.push(`${arq} (${n})`);
+    if (n) suspeitos.push(`${rel} (${n})`);
   }
   assert.deepStrictEqual(suspeitos, [],
-    `módulo do núcleo derivando dia em UTC — use Utils.dataLocalISO: ${suspeitos.join(', ')}`);
+    `derivando dia em UTC — use Utils.dataLocalISO: ${suspeitos.join(', ')}`);
+});
+
+test('segundaDaSemanaISO devolve SEGUNDA, inclusive acima de +12', () => {
+  /* O comentário da função declarava a própria condição de segurança — "coincide
+     com a local em qualquer fuso de ±12h" — e o código rodava fora dela: Chatham
+     (+12:45) e Kiritimati (+14) existem. Em ambos a função devolvia DOMINGO.
+     Valores absolutos, nunca derivados de `toISOString`: é a tautologia que a
+     #410 expôs. */
+  const U = global.window.Utils;
+  // 2026-12-09 é quarta; a segunda da semana é 07.
+  assert.strictEqual(U.segundaDaSemanaISO('2026-12-09T10:00:00'), '2026-12-07');
+  // Domingo pertence à semana que COMEÇOU na segunda anterior (ISO-8601).
+  assert.strictEqual(U.segundaDaSemanaISO('2026-12-13T23:30:00'), '2026-12-07');
+  // A própria segunda devolve ela mesma.
+  assert.strictEqual(U.segundaDaSemanaISO('2026-12-07T00:30:00'), '2026-12-07');
+  // Virada de ano: 2027-01-01 é sexta, a segunda é 2026-12-28.
+  assert.strictEqual(U.segundaDaSemanaISO('2027-01-01T12:00:00'), '2026-12-28');
 });
 
 test('o caso do weeklyDates deixou de ser tautológico', () => {
