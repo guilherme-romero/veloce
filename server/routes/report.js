@@ -562,16 +562,16 @@ function reportResumoClient() {
     // sem a data o número exibido poderia ser posterior ao mês do relatório).
     // HRV noturno: média do mês. Cada métrica é calculada DUAS vezes, para o
     // mês fechado e para o anterior, de onde sai a nota de variação.
-    // fcMax: usa o salvo; senão estima 220 − idade (mesma regra de
-    // Profile.calcFCMax, que não está inlinado aqui). dataNascimento é ISO.
-    const _idade = (iso) => {
-      if (!iso) return 0;
-      const [y, m, dd] = iso.split('-').map(Number);
-      const t = new Date(); let a = t.getFullYear() - y;
-      if (t.getMonth() + 1 < m || (t.getMonth() + 1 === m && t.getDate() < dd)) a--;
-      return a > 0 ? a : 0;
-    };
-    const fcMax = u.fcMax || (_idade(u.dataNascimento) > 0 ? 220 - _idade(u.dataNascimento) : null);
+    /* fcMax vem do NÚCLEO (#348), não de uma quarta cópia da regra.
+       O comentário que estava aqui dizia seguir "a mesma regra de
+       Profile.calcFCMax" — e isso era falso nos dois sentidos: o
+       `Profile.calcFCMax` de então ignorava `user.fcMax`, enquanto esta conta o
+       respeitava. Eram implementações DIFERENTES com um comentário afirmando
+       que eram a mesma.
+       `window.Metrics` está disponível aqui porque o relatório é renderizado no
+       Chromium pelo Playwright com `js/core/metrics.js` carregado (ver a lista de
+       scripts no topo deste arquivo) — é o mesmo núcleo que calcula o TSS. */
+    const fcMax = (window.Metrics && window.Metrics.calcFCMax(u)) || null;
     // Pico de CTL/ATL de um mês: série EMA fechada no último dia dele, máximo
     // restrito aos seus dias. Extraído para rodar nos dois meses sem duplicar.
     const picosDoMes = (fimDoMes, dias) => {
