@@ -15,6 +15,20 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { buildTestApp, cleanup } = require('./app-harness.js');
 
+/* ⚠️ Quatro casos aqui precisam do binário `zip` para montar os ZIPs de ataque
+   (o `-y`, que preserva o symlink COMO symlink, é o ponto do caso A1).
+   A LXC de produção não tem o `zip` instalado — medido em 24/12/2026 —, então
+   esses casos FALHAVAM com `spawnSync zip ENOENT` ao rodar a suíte lá depois do
+   deploy. Falha ambiental lida como falha de código estraga justamente a
+   verificação que importa: quatro vermelhos permanentes treinam o olho a ignorar
+   vermelho. Pular é a leitura honesta — e o teste diz que pulou.
+   Os outros 12 casos (fail-closed do avatar, rate limit, CSP, tetos de IA) não
+   dependem do binário e continuam rodando em todo lugar. */
+let TEM_ZIP = false;
+try { require('node:child_process').execFileSync('zip', ['-v'], { stdio: 'ignore' }); TEM_ZIP = true; }
+catch (_) { TEM_ZIP = false; }
+const PRECISA_ZIP = { skip: TEM_ZIP ? false : 'binário `zip` ausente neste host (ver nota no topo)' };
+
 let h, cookie;
 test.before(() => { h = buildTestApp(); cookie = h.authCookie(); });
 test.after(() => cleanup(h));
@@ -50,7 +64,7 @@ const enviarRestore = (payload, ip) => h.app.inject({
 
 /* ── A1: symlink no restore ──────────────────────────────────────────── */
 
-test('A1: ZIP com symlink é recusado com 400, e o alvo NÃO vaza pelo avatar', async () => {
+test('A1: ZIP com symlink é recusado com 400, e o alvo NÃO vaza pelo avatar', PRECISA_ZIP, async () => {
   const segredo = path.join(TMP, 'env-ficticio');
   fs.writeFileSync(segredo, 'JWT_SECRET=valor-que-nao-pode-sair-daqui');
 
@@ -70,7 +84,7 @@ test('A1: ZIP com symlink é recusado com 400, e o alvo NÃO vaza pelo avatar', 
     'o conteudo do arquivo apontado nunca pode ser servido');
 });
 
-test('A1: ZIP só com arquivos regulares passa da checagem de entradas', async () => {
+test('A1: ZIP só com arquivos regulares passa da checagem de entradas', PRECISA_ZIP, async () => {
   // Não vai até o fim (o training.db é falso), mas tem de FALHAR DEPOIS, na
   // validação do banco — provando que a barreira nova não rejeita backup bom.
   const res = await enviarRestore(montarZip('normal.zip'), '10.20.0.2');
@@ -99,7 +113,7 @@ test('A1: a leitura do avatar é fail-closed — symlink plantado não é servid
 
 /* ── A6: zip bomb ───────────────────────────────────────────────────── */
 
-test('A6: ZIP que DECLARA tamanho descomprimido acima do teto é recusado com 413', async () => {
+test('A6: ZIP que DECLARA tamanho descomprimido acima do teto é recusado com 413', PRECISA_ZIP, async () => {
   // Em vez de gerar centenas de MB, remendo o tamanho declarado no diretório
   // central — que é exatamente o campo que o `unzip -Z -t` lê e o que uma bomba
   // de verdade também declararia.
@@ -117,7 +131,7 @@ test('A6: ZIP que DECLARA tamanho descomprimido acima do teto é recusado com 41
   assert.match(res.json().error, /descomprimido|limite/i);
 });
 
-test('A6: ZIP de tamanho normal não é afetado pelo teto', async () => {
+test('A6: ZIP de tamanho normal não é afetado pelo teto', PRECISA_ZIP, async () => {
   const res = await enviarRestore(montarZip('pequeno.zip'), '10.20.0.4');
   assert.notEqual(res.statusCode, 413);
 });
