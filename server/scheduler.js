@@ -12,6 +12,7 @@ const pushDigest = require('./services/push-digest');
 const calendarOutbox = require('./services/calendar-outbox');
 const calendarInbox = require('./services/calendar-inbox');
 const manutencao = require('./services/manutencao');
+const jobMeta = require('./utils/job-meta');
 const treinoIa = require('./services/weekly-training-plan');
 const { diaLocalKey } = require('./utils/datas');
 const { Utils } = require('./utils/core-modules');
@@ -50,8 +51,9 @@ const MANUTENCAO_MIN  = 30;
 const _synced = new Set();
 // Evita disparo duplo da Análise de Performance no mesmo dia (chave = "YYYY-MM-DD")
 const _analisadoHoje = new Set();
-// Evita disparo duplo do relatório mensal no mesmo mês (chave = "YYYY-MM")
-const _relatorioEnviado = new Set();
+/* O relatório mensal NÃO usa Set de memória (#351) — a dedup vive em `job_meta`,
+   carimbada só em sucesso. Ver o bloco do job, no fim do arquivo. */
+const JOB_RELATORIO = 'relatorio-mensal';
 
 // diaLocalKey vem de ./utils/datas — extraído daqui quando o job do Treino
 // IA (#136) passou a precisar da mesma chave de dia local no service.
@@ -422,18 +424,38 @@ async function runFullSync(db, log) {
   const garminOk = garmin.isConfigured() && syncAutoLigado(db, 'garminSyncAuto');
   const results = { garmin: {}, strava: {}, errors: [] };
 
+  /* Cada fonte carimba o PRÓPRIO resultado em `job_meta` (#353).
+     Antes, só `syncGarminActivities` tocava o `last_sync` que o status exibe. Se
+     saúde, readiness ou pesos falhassem em TODO ciclo, as atividades seguiam
+     entrando, o carimbo continuava fresco e a tela ficava verde enquanto o dado
+     de saúde congelava — com um `warn` a cada 30 min no journal, que o próprio
+     `services/garmin.js:40` já diz que ninguém lê ("log sem tela ninguém lê").
+     Carimbo só em sucesso é seguro aqui: nenhum destes é guard de execução, ao
+     contrário do `extras_last_sync`. */
+  const porFonte = async (fonte, fn) => {
+    try {
+      const r = await fn();
+      jobMeta.marcarOk(db, `sync-${fonte}`);
+      return r;
+    } catch (e) {
+      jobMeta.marcarErro(db, `sync-${fonte}`, e && e.message);
+      results.errors.push(`${fonte}: ${e.message}`);
+      return undefined;
+    }
+  };
+
   if (garminOk) {
-    try { results.garmin.acts     = await syncGarminActivities(db, log); } catch (e) { results.errors.push('garmin-acts: ' + e.message); }
-    try { await syncGarminHealth(db, log);     } catch (e) { results.errors.push('garmin-health: ' + e.message); }
-    try { await syncGarminReadiness(db, log);  } catch (e) { results.errors.push('garmin-readiness: ' + e.message); }
-    try { await syncGarminWeights(db, log);    } catch (e) { results.errors.push('garmin-weights: ' + e.message); }
+    results.garmin.acts = await porFonte('garmin-acts', () => syncGarminActivities(db, log));
+    await porFonte('garmin-health', () => syncGarminHealth(db, log));
+    await porFonte('garmin-readiness', () => syncGarminReadiness(db, log));
+    await porFonte('garmin-weights', () => syncGarminWeights(db, log));
   } else if (!garmin.isConfigured()) {
     log.info('[scheduler] garmin sem sessão — pulando');
   } else {
     log.info('[scheduler] garmin: toggle de Conexões desligado — pulando');
   }
 
-  try { await syncStravaActivities(db, log); } catch (e) { results.errors.push('strava: ' + e.message); }
+  await porFonte('strava', () => syncStravaActivities(db, log));
 
   if (results.errors.length) log.warn({ errors: results.errors }, '[scheduler] sync com erros');
   else log.info('[scheduler] sync automático concluído');
@@ -656,17 +678,28 @@ function setup(db, log) {
     // Relatório mensal pelo Telegram: dia 1º, às RELATORIO_HORA:00 (slot de
     // sync), uma vez por mês. Encadeado no fim pra rodar depois do sync (dados
     // já atualizados). Dedup por "YYYY-MM".
-    if (now.getDate() === 1 && now.getHours() === RELATORIO_HORA) {
+    /* Dedup PERSISTENTE e carimbo só em sucesso (#351). O `Set` de memória que
+       estava aqui tinha três modos de falha, todos vistos no projeto:
+         1. restart entre 8:00 e 8:30 do dia 1º → o Set zerava e o PNG saía DUAS
+            vezes;
+         2. falha de `renderPng`/`sendPhoto` → o Set já tinha o mês, o slot de
+            8:30 não retentava, e ficava só um `log.error`: mês sem relatório;
+         3. servidor fora das 8:00 às 8:59 do dia 1º → nunca enviava, sem
+            catch-up.
+       Por isso a condição é `>= RELATORIO_HORA` e não `===`: a partir da hora,
+       TODO tick reavalia, e quem decide se já foi é o banco. A memória do projeto
+       registra que o deploy exige `playwright install`, então falha de render não
+       é hipótese remota. */
+    if (now.getDate() === 1 && now.getHours() >= RELATORIO_HORA) {
       const mesKey = Utils.mesLocalISO(now);   // #151 — fonte única
-      if (!_relatorioEnviado.has(mesKey)) {
-        _relatorioEnviado.add(mesKey);
-        if (_relatorioEnviado.size > 3) {
-          const oldest = [..._relatorioEnviado][0];
-          _relatorioEnviado.delete(oldest);
-        }
+      if (!jobMeta.jaFez(db, JOB_RELATORIO, mesKey)) {
         chain = chain
           .then(() => runRelatorioMensal(db, log))
-          .catch(e => log.error({ err: e }, '[scheduler] erro no relatório mensal'));
+          .then(() => { jobMeta.marcarOk(db, JOB_RELATORIO, mesKey); })
+          .catch((e) => {
+            jobMeta.marcarErro(db, JOB_RELATORIO, e && e.message);
+            log.error({ err: e }, '[scheduler] erro no relatório mensal — será retentado no próximo tick');
+          });
       }
     }
 
