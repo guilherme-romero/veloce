@@ -79,7 +79,26 @@ function buildAirUrl({ lat, lon, days = 5 }) {
 // servidor era o único fora de passo. Alinhar corta metade das requisições
 // ao upstream sem perder nada de frescor.
 const CACHE_TTL_MS = 60 * 60 * 1000;
-const _cache = new Map();   // url -> { data, ts }
+const _cache = new Map();   // url -> { data, ts } — ordem de inserção = ordem de USO (ver poda)
+
+/* Teto DURO por contagem (#363). A poda por idade sozinha não limita nada: ela
+   só remove entradas com ≥ STALE_MAX_MS, então basta a mais nova chegar antes de
+   a mais velha completar 24h para a varredura não apagar NADA e o Map crescer.
+   O comentário antigo prometia "nunca deixa acumular além de ~1 ciclo de TTL" —
+   o código usava 24h, não o TTL de 1h.
+
+   Medido em 23/12/2026: o payload de `/point` com `hourly` tem 23,1 KB de JSON e
+   custa 51,8 KB de heap V8 já parseado (média sobre 2.000 entradas, com
+   --expose-gc). Daí os números que importam:
+     - 300 entradas ...... ~15 MB  (este teto)
+     - uso normal ........ dezenas de chaves, porque lat/lon vêm arredondados a
+                           2 casas (~1 km) — o teto nunca é tocado no uso real
+     - pior caso SEM teto, e dentro do próprio rate limit (LIMITE_CLIMA, 20/min),
+       com células de 1 km distintas por 24h: 20 × 60 × 24 = 28.800 entradas,
+       ~1,42 GB — OOM muito antes de a primeira entrada ficar podável por idade.
+   `/point` é a mais abusável das três rotas justamente porque lat/lon vêm do
+   cliente: cada par novo é uma chave nova. */
+const CACHE_MAX_ENTRADAS = 300;
 
 /* Teto do `stale-if-error`: até 24h devolvemos previsão velha quando o
    upstream cai; além disso, o 502. O número vem do que o dado É — uma
@@ -164,6 +183,13 @@ const LIMITE_CLIMA = { config: { rateLimit: { max: 20, timeWindow: '1 minute' } 
 async function fetchOpenMeteo(url, { staleMaxMs = STALE_MAX_MS } = {}) {
   const hit = _cache.get(url);
   if (hit && (Date.now() - hit.ts) < CACHE_TTL_MS) {
+    /* Promove a entrada para o fim do Map: é o que faz a poda por contagem
+       descartar o MENOS USADO em vez do mais antigo por inserção. Sem isto, um
+       ponto consultado toda hora seria despejado por uma rajada de coordenadas
+       novas. `ts` NÃO é tocado — ele é a idade do DADO, de que dependem o TTL e
+       o teto do stale-if-error; mexer nele daria previsão velha como fresca. */
+    _cache.delete(url);
+    _cache.set(url, hit);
     return { data: hit.data, fetchedAt: new Date(hit.ts).toISOString(), stale: false };
   }
   /* UM try para as TRÊS formas de o upstream falhar — transporte, status e
@@ -196,13 +222,24 @@ async function fetchOpenMeteo(url, { staleMaxMs = STALE_MAX_MS } = {}) {
   // (processo de vida longa, o scheduler roda no mesmo processo). Poda
   // oportunista no escrever, não a cada leitura: barato e nunca deixa
   // acumular além de ~1 ciclo de TTL de entradas mortas.
-  if (_cache.size > 200) {
+  if (_cache.size > CACHE_MAX_ENTRADAS) {
     for (const [k, v] of _cache) {
-      // A poda respeita o TETO do stale, não o TTL: apagar aos 30 min
+      // A poda por IDADE respeita o TETO do stale, não o TTL: apagar aos 30 min
       // destruiria justamente o que o `stale-if-error` serve numa queda. Usa o
       // teto MAIOR dos dois: podar pelo do ar (6h) jogaria fora previsão que
       // ainda serviria por 18h.
       if (Date.now() - v.ts >= STALE_MAX_MS) _cache.delete(k);
+    }
+    /* E então o teto DURO: idade não basta como critério (#363), porque num
+       crescimento rápido nenhuma entrada chega aos 24h. Aqui a remoção é
+       incondicional, do menos usado para o mais usado — a ordem do iterador do
+       Map, que o `delete`+`set` da leitura mantém como ordem de uso.
+       ⚠️ Isto PODE descartar uma entrada que ainda serviria de stale numa queda
+       do upstream. É a troca aceita: perder o fallback de um ponto pouco usado
+       custa um 502 naquele ponto; não ter teto custa o processo inteiro. */
+    for (const k of _cache.keys()) {
+      if (_cache.size <= CACHE_MAX_ENTRADAS) break;
+      _cache.delete(k);
     }
   }
   return { data, fetchedAt: new Date(ts).toISOString(), stale: false };
