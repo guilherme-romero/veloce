@@ -256,7 +256,10 @@ async function routes(fastify) {
   );
 
   // Download imediato (já existia)
-  fastify.get('/api/backup/data-zip', async (req, reply) => {
+  /* Teto (#360): `VACUUM INTO` + ZIP nível 9 do banco inteiro, num processo
+     ÚNICO compartilhado com o scheduler. Sem limite, um laço no front satura o
+     event loop e cala o sync. */
+  fastify.get('/api/backup/data-zip', { config: { rateLimit: { max: 3, timeWindow: '1 minute' } } }, async (req, reply) => {
     /* Mesmo snapshot transacional do snapshot em disco (#354) — este caminho
        tinha o defeito idêntico. ⚠️ O diretório precisa existir: aqui ninguém
        chamava `ensureBackupsDir`, porque nada era escrito em disco. */
@@ -335,7 +338,23 @@ async function routes(fastify) {
     if (!full.startsWith(BACKUPS_DIR + path.sep)) {
       return reply.code(400).send({ error: 'path traversal' });
     }
-    if (!fs.existsSync(full)) return reply.code(404).send({ error: 'não encontrado' });
+    /* `lstatSync().isFile()` e não `existsSync` (#381): o `existsSync` SEGUE
+       symlink, então um link em `data/backups/` cujo nome casasse com
+       `SNAP_NAME_RE` (ex.: `veloce-data-2026-12-21.zip → ../../server/.env`)
+       seria entregue como `application/zip`.
+       A #243 A1 fez exatamente esta troca no avatar (`profile.js:144-152`) e não
+       propagou para o irmão; o JSDoc de lá descreve o ataque em detalhe.
+       ⚠️ Não há caminho conhecido para plantar o link hoje — o restore recusa
+       symlink e o diretório nasce 0700 —, então isto é defesa em profundidade.
+       É barata, e o custo de não ter é entregar o `.env` pela internet. */
+    let st;
+    try { st = fs.lstatSync(full); } catch (_) {
+      return reply.code(404).send({ error: 'não encontrado' });
+    }
+    if (!st.isFile()) {
+      req.log.warn({ name }, 'backup/file: caminho não é arquivo comum (symlink?) — recusado');
+      return reply.code(404).send({ error: 'não encontrado' });
+    }
     return reply
       .type('application/zip')
       .header('Content-Disposition', `attachment; filename="${name}"`)

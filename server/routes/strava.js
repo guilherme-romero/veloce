@@ -83,7 +83,10 @@ async function routes(fastify) {
   });
 
   // ── POST /api/strava/sync ────────────────────────────────────────
-  fastify.post('/api/strava/sync', async (req, reply) => {
+  /* Teto (#360): a API do Strava tem quota de 100 req/15 min, e um laço no front
+     a esgota sem precisar de ataque. 3/min é generoso para uso humano — o sync
+     manual é clique, não polling. */
+  fastify.post('/api/strava/sync', { config: { rateLimit: { max: 3, timeWindow: '1 minute' } } }, async (req, reply) => {
     if (!strava.isConfigured()) {
       return reply.code(400).send({ error: 'Strava nao configurado' });
     }

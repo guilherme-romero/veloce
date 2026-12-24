@@ -4,6 +4,7 @@
    Modelo "bike ativa": apenas 1 bike acumula km de cada vez.
 ═══════════════════════════════════════════════════════════════════════ */
 const { requireAuth } = require('../middleware/auth');
+const V = require('../utils/validar');
 
 const TIPOS_BIKE = ['Fixa', 'Gravel', 'MTB', 'Speed'];
 const TIPOS_EVENTO = ['substituicao', 'limpeza', 'revisao_completa'];
@@ -550,7 +551,11 @@ async function routes(fastify) {
   // ── Editar componente ────────────────────────────────────────────────
   fastify.put('/api/bikes/:id/components/:cid', async (req, reply) => {
     const { cid } = req.params;
-    const cur = fastify.db.prepare('SELECT * FROM bike_components WHERE id = ?').get(cid);
+    /* O `:id` da bike ENTRA no WHERE (#366). Sem ele, `PUT /bikes/:id/components/:cid`
+       aceitava qualquer `cid` de qualquer bike: um id velho em cache depois de
+       trocar de bike corrompia o componente da bike errada, sem erro nenhum. */
+    const cur = fastify.db.prepare('SELECT * FROM bike_components WHERE id = ? AND bike_id = ?')
+      .get(cid, req.params.id);
     if (!cur) return reply.code(404).send({ error: 'componente nao encontrado' });
     const merged = { ...rowToComponent(cur), ...(req.body || {}) };
     const n = normalizeComponent(merged);
@@ -568,7 +573,9 @@ async function routes(fastify) {
 
   // ── Deletar componente ───────────────────────────────────────────────
   fastify.delete('/api/bikes/:id/components/:cid', async (req, reply) => {
-    const info = fastify.db.prepare('DELETE FROM bike_components WHERE id = ?').run(req.params.cid);
+    // Escopo no DELETE também (#366): apagar componente de outra bike era 200.
+    const info = fastify.db.prepare('DELETE FROM bike_components WHERE id = ? AND bike_id = ?')
+      .run(req.params.cid, req.params.id);
     if (info.changes === 0) return reply.code(404).send({ error: 'componente nao encontrado' });
     return { ok: true };
   });
@@ -578,12 +585,21 @@ async function routes(fastify) {
     const { id, cid } = req.params;
     const bike = fastify.db.prepare('SELECT * FROM bikes WHERE id = ?').get(id);
     if (!bike) return reply.code(404).send({ error: 'bike nao encontrada' });
-    const comp = fastify.db.prepare('SELECT * FROM bike_components WHERE id = ?').get(cid);
+    // #366 — componente tem de pertencer à bike da URL; o `kmBike` abaixo é da
+    // bike A e era gravado no componente da bike B.
+    const comp = fastify.db.prepare('SELECT * FROM bike_components WHERE id = ? AND bike_id = ?').get(cid, id);
     if (!comp) return reply.code(404).send({ error: 'componente nao encontrado' });
     if (!comp.tem_limpeza) return reply.code(400).send({ error: 'componente nao tem ciclo de limpeza' });
 
     const kmBike = calcBikeKm(fastify.db, bike);
-    const data = (req.body && req.body.data) ? String(req.body.data).slice(0, 10) : todayISO();
+    /* Data VALIDADA (#366). `String(body.data).slice(0,10)` deixava "banana" virar
+       `data` do log e `data_install` do componente; `ORDER BY l.data DESC` e o
+       filtro do relatório então ordenam e filtram errado, e um `activeSince`
+       inválido faz `data_inicio >= ?` comparar por string e ZERAR o km da bike
+       sem aviso. `activate`/`deactivate` já validavam (BUG-013); estes ficaram
+       de fora. */
+    const data = (req.body && req.body.data !== undefined) ? V.dataISO(String(req.body.data)) : todayISO();
+    if (!data) return reply.code(400).send({ error: 'data invalida (use YYYY-MM-DD)' });
     const notas = String((req.body && req.body.notas) || '');
     const logId = `bml_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -607,12 +623,15 @@ async function routes(fastify) {
     const { id, cid } = req.params;
     const bike = fastify.db.prepare('SELECT * FROM bikes WHERE id = ?').get(id);
     if (!bike) return reply.code(404).send({ error: 'bike nao encontrada' });
-    const comp = fastify.db.prepare('SELECT * FROM bike_components WHERE id = ?').get(cid);
+    // #366 — componente tem de pertencer à bike da URL; o `kmBike` abaixo é da
+    // bike A e era gravado no componente da bike B.
+    const comp = fastify.db.prepare('SELECT * FROM bike_components WHERE id = ? AND bike_id = ?').get(cid, id);
     if (!comp) return reply.code(404).send({ error: 'componente nao encontrado' });
 
     const body = req.body || {};
     const kmBike = calcBikeKm(fastify.db, bike);
-    const data = body.data ? String(body.data).slice(0, 10) : todayISO();
+    const data = (body.data !== undefined) ? V.dataISO(String(body.data)) : todayISO();
+    if (!data) return reply.code(400).send({ error: 'data invalida (use YYYY-MM-DD)' });
     const notas = String(body.notas || '');
 
     // Dados do NOVO item (fallback para os do item que sai)
@@ -713,7 +732,9 @@ async function routes(fastify) {
     const { id, cid } = req.params;
     const bike = fastify.db.prepare('SELECT * FROM bikes WHERE id = ?').get(id);
     if (!bike) return reply.code(404).send({ error: 'bike nao encontrada' });
-    const comp = fastify.db.prepare('SELECT * FROM bike_components WHERE id = ?').get(cid);
+    // #366 — componente tem de pertencer à bike da URL; o `kmBike` abaixo é da
+    // bike A e era gravado no componente da bike B.
+    const comp = fastify.db.prepare('SELECT * FROM bike_components WHERE id = ? AND bike_id = ?').get(cid, id);
     if (!comp) return reply.code(404).send({ error: 'componente nao encontrado' });
     const body = req.body || {};
     const nome = String(body.nome || '').trim();
@@ -768,7 +789,8 @@ async function routes(fastify) {
     if (!interval) return reply.code(404).send({ error: 'intervalo nao encontrado' });
 
     const kmBike = calcBikeKm(fastify.db, bike);
-    const data   = (req.body && req.body.data) ? String(req.body.data).slice(0, 10) : todayISO();
+    const data   = (req.body && req.body.data !== undefined) ? V.dataISO(String(req.body.data)) : todayISO();
+    if (!data) return reply.code(400).send({ error: 'data invalida (use YYYY-MM-DD)' });
     const notas  = String((req.body && req.body.notas) || `Serviço: ${interval.nome}`);
     const logId  = `bml_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -791,7 +813,8 @@ async function routes(fastify) {
     if (!bike) return reply.code(404).send({ error: 'bike nao encontrada' });
 
     const kmBike = calcBikeKm(fastify.db, bike);
-    const data = (req.body && req.body.data) ? String(req.body.data).slice(0, 10) : todayISO();
+    const data = (req.body && req.body.data !== undefined) ? V.dataISO(String(req.body.data)) : todayISO();
+    if (!data) return reply.code(400).send({ error: 'data invalida (use YYYY-MM-DD)' });
     const notas = String((req.body && req.body.notas) || '');
     const logId = `bml_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 

@@ -6,6 +6,7 @@
    DELETE /api/component-types/:id     remove
 ═══════════════════════════════════════════════════════════════════════ */
 const { requireAuth } = require('../middleware/auth');
+const V = require('../utils/validar');
 
 const NOME_MAX = 60;
 
@@ -34,16 +35,23 @@ async function routes(fastify) {
   fastify.post('/api/component-types', async (req, reply) => {
     const body = req.body || {};
     const nome = cleanNome(body.nome);
-    if (!body.id || !nome) return reply.code(400).send({ error: 'id e nome obrigatorios' });
+    /* `id` normalizado UMA vez e usado nos dois lugares (#367). Antes o INSERT
+       usava `String(body.id)` e o SELECT seguinte usava `body.id` CRU: com `id`
+       objeto, o INSERT gravava "[object Object]" e o `.get({})` lançava
+       RangeError — 500 com o registro JÁ CRIADO. */
+    const id = V.texto(body.id, 64);
+    if (!id || !nome) return reply.code(400).send({ error: 'id e nome obrigatorios' });
     try {
       fastify.db.prepare(
         'INSERT INTO custom_component_types (id, nome, vida_util_km) VALUES (?, ?, ?)'
-      ).run(String(body.id), nome, cleanVida(body.vidaUtilKm));
+      ).run(id, nome, cleanVida(body.vidaUtilKm));
     } catch (e) {
-      return reply.code(409).send({ error: 'tipo ja existe' });
+      // Só conflito de chave vira 409 (#368); o resto é falha nossa e sobe.
+      if (V.ehConflitoDeChave(e)) return reply.code(409).send({ error: 'tipo ja existe' });
+      throw e;
     }
     return reply.code(201).send(rowToType(
-      fastify.db.prepare('SELECT * FROM custom_component_types WHERE id = ?').get(body.id)
+      fastify.db.prepare('SELECT * FROM custom_component_types WHERE id = ?').get(id)
     ));
   });
 
