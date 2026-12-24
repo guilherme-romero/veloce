@@ -24,7 +24,11 @@ async function routes(fastify) {
     config: { rateLimit: { max: 5, timeWindow: '1 minute' } },
   }, async (req, reply) => {
     const { user, pass } = req.body || {};
-    if (!user || !pass) {
+    /* `typeof` e não só truthiness (#368): `pass: 123` fazia o `bcrypt.compare`
+       rejeitar com "data and hash must be strings", que o Fastify devolvia como
+       500 COM a mensagem — numa rota pública. O handler global agora esconde a
+       mensagem, mas o certo aqui é 400: o pedido é que está malformado. */
+    if (typeof user !== 'string' || typeof pass !== 'string' || !user || !pass) {
       return reply.code(400).send({ error: 'Usuario e senha sao obrigatorios' });
     }
 

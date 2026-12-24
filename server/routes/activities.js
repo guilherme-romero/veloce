@@ -241,8 +241,12 @@ async function routes(fastify) {
   // Remove atividade do banco local. O próximo sync re-importará se ainda existir na fonte.
   fastify.delete('/api/activities/:fonte/:id', async (req, reply) => {
     const { fonte, id } = req.params;
-    const numId = parseInt(id, 10);
-    if (!isFinite(numId)) return reply.code(400).send({ error: 'id inválido' });
+    /* `parseInt` frouxo numa rota DESTRUTIVA (#368): `parseInt('12abc')` devolve
+       12, então `/api/activities/garmin/12abc` apagava a atividade 12. Aqui a
+       string tem de ser só dígitos. */
+    if (!/^\d+$/.test(String(id))) return reply.code(400).send({ error: 'id inválido' });
+    const numId = Number(id);
+    if (!Number.isSafeInteger(numId)) return reply.code(400).send({ error: 'id inválido' });
 
     let result;
     if (fonte === 'garmin') {

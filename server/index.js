@@ -217,6 +217,30 @@ function buildApp(opts = {}) {
   });
 
   // 404 generico para /api/*
+  /* Handler global de erro (#368). O Fastify 5 serializa `message: error.message`
+     TAMBÉM em 500 — medido: `POST /api/auth/login` com `{"user":"x","pass":123}`
+     respondia 500 com "data and hash must be strings", numa rota PÚBLICA.
+     Outros casos confirmados: JPEG truncado em `profile.js` (RangeError) e
+     `report: asset ausente /home/prod/...`, que vaza caminho absoluto.
+
+     A regra: ≥ 500 é falha NOSSA — loga inteiro (com stack) e responde uma frase
+     genérica. Abaixo de 500 é resposta de contrato (400, 401, 404, 409, 413,
+     429), e aí a mensagem é informação legítima para o cliente, então passa.
+
+     ⚠️ `reply.sent` não existe no Fastify 5; o guard é `reply.raw.headersSent`,
+     para não tentar responder duas vezes num erro ocorrido durante o stream de
+     um arquivo (o `data-zip` manda o ZIP como stream). */
+  fastify.setErrorHandler((err, req, reply) => {
+    const status = err.statusCode || 500;
+    if (status >= 500) {
+      req.log.error({ err, url: req.url, method: req.method }, 'erro nao tratado');
+      if (reply.raw.headersSent) return;
+      return reply.code(status).send({ error: 'Erro interno' });
+    }
+    if (reply.raw.headersSent) return;
+    return reply.code(status).send({ error: err.message || 'Requisicao invalida' });
+  });
+
   fastify.setNotFoundHandler((req, reply) => {
     if (req.url.startsWith('/api/')) {
       reply.code(404).send({ error: 'Rota nao encontrada' });
