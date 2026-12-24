@@ -33,8 +33,13 @@
       //
       // Pular o load inteiro e seguro nesta view: ela nao tem grafico nem
       // onLeave, e o markup renderizado permanece no DOM escondido.
+      // ⚠️ Isso vale no SUCESSO. No vazio falso — rede ruim na primeira entrada —
+      // o que fica no DOM é "Nenhuma bicicleta cadastrada" (#356).
       if (window.Bikes && Bikes.load) {
-        MShell.cached('bikes', MShell.TTL_DADOS, async () => { await Bikes.load(); return true; });
+        // Sem `try/catch` e sem engolir: `Bikes.load()` LANÇA quando a lista não
+        // veio, e é a rejeição que faz o `MShell.cached` descartar a entrada em
+        // vez de guardar o vazio por 5 min.
+        MShell.cached('bikes', MShell.TTL_DADOS, () => Bikes.load());
       }
     },
   });
