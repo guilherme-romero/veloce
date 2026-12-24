@@ -8,6 +8,49 @@ const { requireAuth } = require('../middleware/auth');
 const config = require('../config');
 const push = require('../services/push');
 
+/* Serviços de push aceitos (#345). A lista é dos quatro provedores que os
+   navegadores usam, e um host fora dela significa uma de duas coisas num app
+   single-user: o navegador mudou de serviço — e aí a lista precisa de manutenção
+   — ou alguém está plantando um alvo de SSRF.
+
+   Medido em produção em 23/12/2026 antes de endurecer: as 2 subscriptions vivas
+   usam `fcm.googleapis.com` na porta padrão. Endurecer sem conferir isso
+   quebraria o push do device real no próximo re-subscribe, em silêncio.
+
+   `android.googleapis.com` está aqui porque é o host do FCM legado, que o Chrome
+   ainda emitiu até pouco tempo atrás; tirá-lo exigiria saber que nenhum device
+   antigo volta a se inscrever. */
+const PUSH_HOSTS_EXATOS = new Set([
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'web.push.apple.com',
+]);
+const PUSH_SUFIXOS = [
+  '.push.services.mozilla.com',    // updates.push.services.mozilla.com
+  '.notify.windows.com',           // wns2-*.notify.windows.com
+];
+
+/** IPv4/IPv6 literal — o alvo clássico de SSRF (169.254.169.254, ::1, 10.x). */
+function ehIpLiteral(hostname) {
+  // `new URL` entrega IPv6 entre colchetes: [::1] → hostname "[::1]".
+  if (hostname.startsWith('[') || hostname.includes(':')) return true;
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname);
+}
+
+function enderecoDePushPermitido(url) {
+  const host = url.hostname.toLowerCase();
+  // Porta explícita não aparece em endpoint de serviço de push, e é a forma mais
+  // curta de alcançar um serviço interno num host que por acaso resolva.
+  if (url.port) return false;
+  // Credencial embutida (user:pass@) confunde leitura humana da URL gravada.
+  if (url.username || url.password) return false;
+  if (ehIpLiteral(host)) return false;
+  if (PUSH_HOSTS_EXATOS.has(host)) return true;
+  // Sufixo com o ponto incluído: "evil-notify.windows.com" NÃO casa com
+  // ".notify.windows.com", mas "wns2-ln2p.notify.windows.com" casa.
+  return PUSH_SUFIXOS.some((sufixo) => host.endsWith(sufixo));
+}
+
 async function routes(fastify) {
   fastify.addHook('preHandler', requireAuth);
 
@@ -37,13 +80,31 @@ async function routes(fastify) {
     if (typeof sub.endpoint !== 'string' || typeof keys.p256dh !== 'string' || typeof keys.auth !== 'string') {
       return reply.code(400).send({ error: 'subscription inválida (endpoint/keys obrigatórios)' });
     }
-    // Valida o endpoint como URL https do serviço de push. Fecha SSRF: sem
-    // isso, um endpoint apontando para host interno (ex.: 169.254.169.254)
-    // seria alvo do POST que o web-push dispara no envio do digest.
+    /* Valida o DESTINO, não só o esquema (#345).
+       O comentário que estava aqui afirmava "Fecha SSRF: sem isso, um endpoint
+       apontando para host interno (ex.: 169.254.169.254) seria alvo do POST" —
+       e descrevia exatamente o ataque que o código NÃO impedia:
+       `https://169.254.169.254/x` passa em `new URL()` e em `protocol ===
+       'https:'`. Esquema não é destino.
+
+       O que eleva isto é a PERSISTÊNCIA: o endpoint é gravado logo abaixo, e
+       quem dispara a saída não é esta rota — é o scheduler, às 18h, todo dia,
+       sem usuário na frente (`scheduler.js` → `push-digest.js` →
+       `push.sendToAll`). Um POST autenticado planta o alvo e a requisição passa
+       a sair sozinha, sobrevivendo ao fim da sessão de quem plantou. É a peça
+       que converteria uma XSS autenticada ou um cookie exfiltrado em acesso à
+       rede interna da LXC. */
     let url;
     try { url = new URL(sub.endpoint); } catch { return reply.code(400).send({ error: 'endpoint inválido' }); }
     if (url.protocol !== 'https:') {
       return reply.code(400).send({ error: 'endpoint deve ser https' });
+    }
+    if (!enderecoDePushPermitido(url)) {
+      // Log em warn: endpoint fora da allowlist em app single-user não é engano
+      // de digitação — ou o navegador mudou de serviço (e a lista precisa de
+      // manutenção), ou alguém está tentando plantar um alvo.
+      req.log.warn({ host: url.hostname }, 'push subscribe recusado: destino fora da allowlist (#345)');
+      return reply.code(400).send({ error: 'endpoint não é de um serviço de push conhecido' });
     }
     // Carimba a chave pública vigente (#181/#198): é ela que diz, no envio, se
     // esta subscription ainda vale. O re-subscribe do device depois de uma
