@@ -87,7 +87,14 @@
     const hoje = new Date(refDate); hoje.setHours(12, 0, 0, 0);
     for (let i = 59; i >= 0; i--) {
       const d = new Date(hoje); d.setDate(d.getDate() - i);
-      serie.push(tssDia[d.toISOString().slice(0, 10)] || 0);
+      /* `Utils.dataLocalISO`, não `toISOString()` (#410). O `setHours(12)` acima
+         é hora LOCAL; converter a chave para UTC faz as duas pontas falarem
+         fusos diferentes. Em fuso positivo isso é grave: medido em +14, a chave
+         saía um dia antes, `tssDia[...]` NUNCA casava, e CTL/ATL ficavam ZERADOS
+         para qualquer histórico — o mesmo sintoma da #377, por outra causa.
+         `a.data` já é dia local (vem de `data_inicio`), então o lado da chave
+         sempre esteve certo; era a busca que olhava para o dia errado. */
+      serie.push(tssDia[window.Utils.dataLocalISO(d)] || 0);
     }
     const ctlSerie = emaSeries(serie, 42);
     const atlSerie = emaSeries(serie, 7);

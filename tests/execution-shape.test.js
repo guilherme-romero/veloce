@@ -19,7 +19,15 @@ const { executionShape } = ActivityStats;
 
 const DIA_MS = 86400000;
 const AGORA = new Date('2026-12-16T10:00:00');
-const diasAtras = (n) => new Date(AGORA.getTime() - n * DIA_MS).toISOString().slice(0, 10);
+/* `Utils.dataLocalISO`, não `toISOString()` (#410). `executionShape` corta a
+   janela com `dataLocalISO`, e o helper cortava com UTC: em fuso +14 os dois
+   divergem um dia, o `ride(7)` caía fora da janela de 1 semana, sobravam 3
+   sessões (menos que o mínimo de 4), a função devolvia `null` e o caso estourava
+   com `Cannot read properties of null`.
+   Aqui o defeito era do TESTE, não do código — ao contrário dos outros três da
+   #410. Dado de teste tem de ser construído com a MESMA regra que a função usa
+   para lê-lo, senão o teste mede a diferença entre as duas. */
+const diasAtras = (n) => window.Utils.dataLocalISO(new Date(AGORA.getTime() - n * DIA_MS));
 const ride = (atras, min) => ({ data: diasAtras(atras), tempoMovS: min * 60 });
 
 test('amostra curta demais devolve null — melhor nada que um hábito inventado', () => {

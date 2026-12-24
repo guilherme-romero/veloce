@@ -3,7 +3,10 @@
 // diária e análise de peso (regressão linear + previsão da meta). Lógica pura.
 const test = require('node:test');
 const assert = require('node:assert');
-const { loadCore } = require('./core-load.js');
+const { loadCore, loadUtils } = require('./core-load.js');
+// `weightAnalysis` usa `Utils.dataLocalISO` nos cortes de 180/90 dias desde a
+// #410 — sem o shim, o módulo lança em vez de calcular.
+loadUtils();
 
 const { WeightStats } = loadCore('weight-stats.js');
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;

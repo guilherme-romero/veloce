@@ -57,8 +57,13 @@
     if (allWeights.length < 2 || !u.pesoMeta) return { ok: false };
 
     const planStart = u.dataInicioPlano || null;
-    const cutoff180 = new Date(Date.now() - 180 * DIA_MS).toISOString().slice(0, 10);
-    const cutoff90  = new Date(Date.now() - 90 * DIA_MS).toISOString().slice(0, 10);
+    /* `Utils.dataLocalISO` (#410). Os dois cortes são comparados com `w.data`,
+       que é dia LOCAL — derivá-los em UTC faz as duas pontas falarem fusos
+       diferentes, e na borda da noite a janela ganha ou perde um dia de pesagem.
+       Achado pela guarda de classe da própria #410, não pelos quatro testes que
+       falhavam: nenhum deles exercitava este caminho. */
+    const cutoff180 = window.Utils.dataLocalISO(new Date(Date.now() - 180 * DIA_MS));
+    const cutoff90  = window.Utils.dataLocalISO(new Date(Date.now() - 90 * DIA_MS));
 
     let janela = planStart ? allWeights.filter(w => w.data >= planStart) : [];
     const planPts = janela.length;   // pesagens desde o início do plano
