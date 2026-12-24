@@ -138,6 +138,21 @@ const migrations = [
   'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_excluidos INTEGER',
   'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_excluidos_total INTEGER',
   'ALTER TABLE calendar_sync_meta ADD COLUMN inbox_quarentena TEXT',
+  /* #379 — a única das 20 queries quentes medidas que não encostava em índice:
+     `SELECT peso FROM weights WHERE fonte='garmin' ORDER BY data DESC LIMIT 1`
+     (`routes/garmin.js:246` e `scheduler.js:257`, roda em todo sync de pesagem).
+     `idx_weights_data` cobre só `(data)`, então o plano era `SCAN weights` +
+     `USE TEMP B-TREE FOR ORDER BY`.
+     Igualdade (`fonte`) antes da ordenação (`data DESC`): assim o LIMIT 1 vira a
+     primeira entrada do índice e o temp B-tree some.
+     ⚠️ Medido em 23/12/2026, e o ganho de HOJE é pequeno em absoluto: com as 75
+     linhas de produção (todas `fonte='garmin'`) são 0,0058 ms → 0,0011 ms, 5×
+     sobre microssegundos. O que justifica o índice é a ESCALA: num banco inflado
+     para 10 anos de pesagem diária (3.721 linhas) o mesmo SELECT vai a 0,1086 ms
+     e o ganho é 101×, porque o SCAN cresce linear e a busca por índice não.
+     Com 100% das linhas em `fonte='garmin'`, note que quem paga o ganho de hoje é
+     a ORDENAÇÃO evitada, não a seletividade do predicado. */
+  'CREATE INDEX IF NOT EXISTS idx_weights_fonte_data ON weights(fonte, data DESC)',
 ];
 for (const sql of migrations) {
   try { db.exec(sql); }
