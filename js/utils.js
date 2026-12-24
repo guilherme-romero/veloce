@@ -325,9 +325,28 @@ function fmtDataHoraLocal(ts) {
    plano válido apareceria como vencido (ou pior, o contrário) nas viradas
    de ano e de mês.
 
-   O `setHours(12)` é o que torna o `toISOString()` seguro aqui: ancorada ao
-   meio-dia local, a data UTC coincide com a local em qualquer fuso de ±12h.
-   Não é o caso proibido pelo BUG-#88 (que é formatar "agora" em UTC).
+   ⚠️ O comentário anterior dizia: "O `setHours(12)` é o que torna o
+   `toISOString()` seguro aqui: ancorada ao meio-dia local, a data UTC coincide
+   com a local em qualquer fuso de ±12h."
+
+   A frase estava CERTA e o código estava ERRADO (#412). Fusos acima de +12
+   existem — Chatham (+12:45), Kiritimati (+14), Line Islands — e ficam fora do
+   intervalo que o próprio comentário declarava como condição de segurança.
+   Medido: `segundaDaSemanaISO('2026-12-09T10:00:00')` devolvia **2026-12-06**,
+   um DOMINGO, em +14 e em +12:45.
+
+   É o mesmo defeito da #410 (corrigido em `rides-schedule`, `metrics` e
+   `weight-stats`), e esta função passou porque a guarda de lá varre `js/core/` —
+   e isto aqui é `js/utils.js`. A guarda foi estendida junto com o conserto.
+
+   O conserto não é um teto maior de fuso: é NÃO converter para UTC. A
+   `dataLocalISO` logo acima lê a data em hora local (`getFullYear/getMonth/
+   getDate`) e por isso vale em qualquer fuso, inclusive nos de offset
+   fracionário.
+
+   Era latente: a função é fonte única entre backend e frontend, então os dois
+   lados erravam JUNTO e concordavam — o sintoma só apareceria se um deles fosse
+   corrigido isolado, ou com o app rodando de um fuso acima de +12.
 ═════════════════════════════════════════════════════════════════════════ */
 function segundaDaSemanaISO(entrada) {
   const d = (entrada instanceof Date) ? new Date(entrada)
@@ -336,8 +355,11 @@ function segundaDaSemanaISO(entrada) {
   if (isNaN(d.getTime())) return null;
   const dow = d.getDay();                       // 0=domingo..6=sábado
   d.setDate(d.getDate() + (dow === 0 ? -6 : 1 - dow));
+  /* `setHours(12)` continua, mas não é mais ele que garante nada: serve só para
+     a aritmética de dias não tropeçar em horário de verão. Quem devolve o DIA é
+     a `dataLocalISO`, que lê em hora local (#412). */
   d.setHours(12, 0, 0, 0);
-  return d.toISOString().slice(0, 10);
+  return dataLocalISO(d);
 }
 
 /**
