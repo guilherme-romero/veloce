@@ -22,6 +22,14 @@
    carrega: planoCobreSemanaAtual no backend e a mesma conta aqui (#160).
 ═══════════════════════════════════════════════════════════════════════ */
 (function () {
+
+  /* Guarda de render (#376). O router chama `load()` a cada entrada na seção, SEM
+     cache — duas entradas rápidas deixam duas cargas em voo e quem termina por
+     último pinta. O caso concreto que a revisão achou é pior: o GET do `load()`
+     pode chegar DEPOIS de `gerar()` ter mostrado o plano recém-gerado, e o PLANO
+     VELHO COBRE O NOVO. O usuário clica em Gerar, vê o plano novo, e ele some
+     sozinho — sem erro no console. */
+  const _guardaPlano = window.RenderGuard.criar('weekly-training-plan');
   const $ = (id) => document.getElementById(id);
   // O fallback nunca escapa menos — mesma regra e mesmo corpo do
   // js/mobile/shell.js:7-11, que é o gêmeo desta tela. Aqui o fallback
@@ -367,6 +375,9 @@
   }
 
   async function gerar() {
+    // Assume a geração: um `load()` em voo que chegar depois NÃO pode pintar por
+    // cima do plano novo (#376).
+    _guardaPlano.novo();
     const btn = $('treino-ia-btn-gerar');
     if (!btn || btn.disabled) return;
     const u = window.Storage.getUser();
@@ -587,8 +598,12 @@
       document.addEventListener('keydown', onKeydown);
     }
 
+    const meu = _guardaPlano.novo();
     try {
       const resp = await window.Api.get('/weekly-training-plan').catch(() => ({ ok: false }));
+      // Um render mais novo assumiu (outra entrada na seção, ou um `gerar()` que
+      // já pintou): descartar é a única resposta certa (#376).
+      if (!meu.valido()) return;
       if (resp && resp.ok) {
         mostrarResultado(resp.payload, resp.geradoEm);
       } else {
