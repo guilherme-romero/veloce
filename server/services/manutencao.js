@@ -66,6 +66,24 @@ const MODO_SEGREDO = 0o600;
 // filtro da listagem (backup.js:27) casa só `*-data-*.zip`. Não é decisão, é
 // omissão — daí a poda morar aqui.
 const RE_PRE_RESTORE = /^pre-restore-.+\.db$/;
+
+/* Diretórios de rollback de avatar, criados pelo restore desde a v2.12.97
+   (#344): o swap RENOMEIA `data/avatars` para `avatars.rollback-<ts>` em vez de
+   apagar, para que a falha seja reversível. Funciona — mas nada os removia
+   depois, e cada um é uma cópia integral do diretório de avatares. Dívida criada
+   pela própria correção, e esta é a poda que faltava.
+   Retenção 1 porque o único uso é desfazer o restore que ACABOU de falhar; o
+   anterior não serve para nada. */
+const RE_AVATARS_ROLLBACK = /^avatars\.rollback-.+$/;
+const RETENCAO_AVATARS_ROLLBACK = 1;
+
+/* Linha de fila do Calendar que morreu (esgotou MAX_TENTATIVAS). O
+   `calendar-outbox.js` só faz DELETE no SUCESSO, então `status='morto'` fica
+   para sempre. Crescimento lento e quase limitado (a PK é `ride_id`), mas sem
+   teto em princípio — e a tabela está VAZIA em produção hoje, então isto é
+   prevenção, não limpeza. 30 dias dá tempo de sobra para alguém investigar a
+   causa da morte antes de o registro sumir. */
+const CALENDAR_OUTBOX_MORTO_DIAS = 30;
 const RE_SNAPSHOT = /^(?:veloce|treino-bike)-data-.+\.zip$/;
 
 /** Soma dias a uma data local 'YYYY-MM-DD' sem passar por UTC (BUG-#88). */
@@ -117,6 +135,47 @@ function podarExcluidos(db, hoje = new Date()) {
   } catch (err) {
     // Banco anterior à #248 não tem a tabela — não é falha do ciclo.
     return { erro: String(err && err.message || err), removidos: 0, corte };
+  }
+}
+
+/**
+ * Expurga da fila do Calendar o que morreu há mais de CALENDAR_OUTBOX_MORTO_DIAS.
+ *
+ * Mesmo molde do `podarPushSent`. `updated_at` é ISO completo (o instante em que
+ * a linha foi marcada), então o corte é o início do dia-limite em ISO — igual ao
+ * `podarExcluidos`, e pelo mesmo motivo (BUG-#88).
+ */
+function podarOutboxMorto(db, hoje = new Date()) {
+  const corte = `${diasAtras(CALENDAR_OUTBOX_MORTO_DIAS, hoje)}T00:00:00.000Z`;
+  try {
+    const info = db.prepare("DELETE FROM calendar_outbox WHERE status = 'morto' AND updated_at < ?").run(corte);
+    return { removidas: info.changes, corte };
+  } catch (err) {
+    // Banco anterior ao Calendar não tem a tabela — não é falha do ciclo.
+    return { erro: String(err && err.message || err), removidas: 0, corte };
+  }
+}
+
+/** Mantém só os RETENCAO_AVATARS_ROLLBACK diretórios de rollback mais recentes. */
+function podarAvatarsRollback({ dir, fs = fsReal } = {}) {
+  const alvo = dir || config.DATA_DIR;
+  try {
+    const nomes = fs.readdirSync(alvo)
+      .filter((n) => RE_AVATARS_ROLLBACK.test(n))
+      // O nome carrega o timestamp (backup.js), então ordem lexicográfica
+      // decrescente = mais novo primeiro — mesma regra do pre-restore.
+      .sort((a, b) => b.localeCompare(a));
+    const sobrando = nomes.slice(RETENCAO_AVATARS_ROLLBACK);
+    const apagados = [];
+    for (const nome of sobrando) {
+      try {
+        fs.rmSync(path.join(alvo, nome), { recursive: true, force: true });
+        apagados.push(nome);
+      } catch (_) { /* um diretório preso não impede os outros */ }
+    }
+    return { apagados, mantidos: nomes.length - apagados.length };
+  } catch (err) {
+    return { erro: String(err && err.message || err), apagados: [], mantidos: 0 };
   }
 }
 
@@ -224,8 +283,10 @@ async function rodar(db, log, deps = {}) {
   // primeiro, permissão depois.
   r.preRestore = podarPreRestore({ dir: dirBackups, fs });
   r.permissoes = fecharPermissoes({ dir: dirBackups, fs });
+  r.avatarsRollback = podarAvatarsRollback({ dir: config.DATA_DIR, fs });
   r.pushSent = podarPushSent(db, hoje);
   r.excluidos = podarExcluidos(db, hoje);
+  r.outboxMorto = podarOutboxMorto(db, hoje);
 
   // O cache do Garmin é outro processo (Python) e é o passo mais demorado.
   try {
@@ -266,6 +327,7 @@ async function rodar(db, log, deps = {}) {
 module.exports = {
   rodar,
   podarPushSent, podarExcluidos, podarPreRestore, fecharPermissoes, vacuumBanco,
+  podarOutboxMorto, podarAvatarsRollback,
   diasAtras, tamanhoTotal,
   RETENCAO_PRE_RESTORE, PUSH_SENT_DIAS, RIDES_EXCLUIDOS_DIAS, MODO_SEGREDO,
 };

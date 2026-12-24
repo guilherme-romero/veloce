@@ -61,7 +61,25 @@ async function routes(fastify) {
   });
 
   fastify.delete('/api/component-types/:id', async (req, reply) => {
-    const info = fastify.db.prepare('DELETE FROM custom_component_types WHERE id = ?').run(req.params.id);
+    /* Checa USO antes de apagar (#382). Sem isto, o componente ficava com a
+       chave crua `custom:<id>` na coluna `tipo` e a UI passava a exibir o id em
+       vez do nome — o próprio `routes/report.js:114` registra esse sintoma.
+       Medido em produção em 23/12/2026: há 1 componente com tipo `custom:`, ou
+       seja, o caso não é hipotético.
+       409 e não 400: o pedido está correto, o estado é que impede. A resposta diz
+       QUANTOS componentes usam, para a UI poder explicar em vez de só recusar. */
+    const id = req.params.id;
+    const emUso = fastify.db
+      .prepare('SELECT COUNT(*) c FROM bike_components WHERE tipo = ?')
+      .get(`custom:${id}`).c;
+    if (emUso > 0) {
+      return reply.code(409).send({
+        error: 'tipo em uso',
+        emUso,
+        detalhe: `${emUso} componente(s) usam este tipo. Troque o tipo deles antes de excluir.`,
+      });
+    }
+    const info = fastify.db.prepare('DELETE FROM custom_component_types WHERE id = ?').run(id);
     if (info.changes === 0) return reply.code(404).send({ error: 'tipo nao encontrado' });
     return { ok: true };
   });
