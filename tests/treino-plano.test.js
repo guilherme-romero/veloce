@@ -14,7 +14,9 @@
  */
 const test = require('node:test');
 const assert = require('node:assert');
-const { loadCore } = require('./core-load.js');
+const { loadCore, loadUtils } = require('./core-load.js');
+// `weeklyDates` usa `Utils.dataLocalISO` na saída desde a #410.
+loadUtils();
 
 const w = loadCore('treino-plano.js', 'rides-schedule.js');
 const TP = w.TreinoPlano;
@@ -152,15 +154,18 @@ test('weeklyDates atravessa virada de mês e de ano', () => {
   assert.deepEqual(RS.weeklyDates('2026-12-28', 2), ['2027-01-04', '2027-01-11']);
 });
 
-test('weeklyDates usa meio-dia local — o fuso não rola o dia', () => {
-  // A precaução que o comentário da função registra: com 'T00:00:00' um fuso
-  // negativo joga a data para o dia anterior no toISOString.
-  for (const base of ['2026-01-01', '2026-06-15', '2026-12-31']) {
-    const [primeira] = RS.weeklyDates(base, 1);
-    const esperado = new Date(base + 'T12:00:00');
-    esperado.setDate(esperado.getDate() + 7);
-    assert.equal(primeira, esperado.toISOString().slice(0, 10), base);
-  }
+test('weeklyDates devolve o dia LOCAL, em qualquer fuso', () => {
+  /* ⚠️ Este caso era TAUTOLÓGICO até a #410: ele comparava a saída da função com
+     `esperado.toISOString().slice(0,10)` — a MESMA expressão que a função usava
+     para produzi-la. Passava em todo fuso, inclusive naqueles em que a função
+     devolvia o dia errado, e foi por isso que o defeito de +14 sobreviveu a ele.
+     Agora as datas esperadas são ABSOLUTAS: 7, 14 e 21 dias de calendário depois
+     da base, escritas à mão. Se a função voltar a converter para UTC, estes
+     números não batem em fuso positivo. */
+  assert.deepEqual(RS.weeklyDates('2026-01-01', 3), ['2026-01-08', '2026-01-15', '2026-01-22']);
+  assert.deepEqual(RS.weeklyDates('2026-06-15', 2), ['2026-06-22', '2026-06-29']);
+  // Virada de ano, que é onde um dia a menos muda até o ano.
+  assert.deepEqual(RS.weeklyDates('2026-12-31', 2), ['2027-01-07', '2027-01-14']);
 });
 
 test('weeklyDates com data inválida devolve lista vazia, não lança', () => {

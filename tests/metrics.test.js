@@ -3,7 +3,10 @@
 // TSS, EMA, média móvel, CTL/ATL/TSB e classificação de TSB. Lógica pura.
 const test = require('node:test');
 const assert = require('node:assert');
-const { loadCore } = require('./core-load.js');
+const { loadCore, loadUtils } = require('./core-load.js');
+// `calcTSBMetrics` usa `Utils.dataLocalISO` para a chave do dia desde a #410 —
+// sem o shim, o módulo lança TypeError em vez de calcular.
+loadUtils();
 
 const { Metrics } = loadCore('metrics.js');
 const near = (a, b, eps = 0.05) => Math.abs(a - b) <= eps;
