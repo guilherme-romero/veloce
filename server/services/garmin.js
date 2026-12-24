@@ -243,13 +243,23 @@ function isBikeActivity(a) {
  *   banco. O endpoint é por dia, então quem chama diz o que falta; sem isso
  *   o scheduler (30 dias a cada 30 min) faria 1.440 chamadas/dia. Ignorado
  *   pelo CLI, que não busca idade fitness.
+ * @param {string[]} [opts.datas] — datas que o CLI deve buscar (#359), de
+ *   `DATAS_DAILY_HEALTH_PENDENTES_SQL`. Cada data custa SEIS requisições no
+ *   conector Python, então pedir a janela inteira refaz dezenas de dias
+ *   imutáveis. Lista vazia ou ausente mantém o contrato antigo (`--days`), que é
+ *   o que faz esta mudança ser compatível com chamador que não migrou.
+ *   ⚠️ Não vale para a Personal API: lá são 3 chamadas por INTERVALO, não por
+ *   dia, então a janela cheia é barata e continua sendo pedida inteira.
  */
-async function listDailyHealth(days = 30, { noCache = false, datasIdadeFitness = [], log } = {}) {
+async function listDailyHealth(days = 30, { noCache = false, datasIdadeFitness = [], datas = [], log } = {}) {
   return _comFallback(
     'daily-health',
     () => personal.listDailyHealth(days, { datasIdadeFitness }),
     async () => {
-      const res = await runCli(['daily-health', '--days', String(days)], { timeoutMs: 120_000, noCache, exclusive: true });
+      const args = Array.isArray(datas) && datas.length
+        ? ['daily-health', '--datas', datas.join(',')]
+        : ['daily-health', '--days', String(days)];
+      const res = await runCli(args, { timeoutMs: 120_000, noCache, exclusive: true });
       return res.items || [];
     },
     log,
@@ -443,6 +453,49 @@ const DATAS_SEM_IDADE_FITNESS_SQL = `
   LEFT JOIN garmin_daily_health g ON g.data = dias.data
   WHERE g.idade_fitness IS NULL
 `;
+
+/* #359 — quais datas o CLI precisa buscar de fato.
+
+   Cada data custa SEIS requisições HTTP sequenciais no conector Python (stats,
+   FC, sono, stress, body battery, HRV). Com a janela de 30 dias são 180 por
+   invocação, refazendo 29 datas que já estão gravadas e não mudam mais. O padrão
+   de "pedir só o que falta" já existia no projeto — `DATAS_SEM_IDADE_FITNESS_SQL`
+   acima — e estava aplicado a 1 dos 7 endpoints.
+
+   "Falta" aqui tem TRÊS formas, e as três importam:
+
+   1. `g.data IS NULL` — não há linha nenhuma para o dia.
+   2. A janela de refetch (@refetch dias, contando hoje). Dado recente AINDA MUDA:
+      o sono da noite é consolidado de madrugada, body battery e passos correm o
+      dia inteiro. Sem isto, o primeiro sync do dia gravaria uma linha pela metade
+      e ela nunca mais seria revisitada — trocaríamos custo por dado errado.
+   3. Linha que existe mas está VAZIA nos seis campos que o CLI preenche. É a
+      marca do sync degradado da #343: o `cmd_daily_health` tem seis
+      `except Exception: pass` e emite linha só com `{"data"}` saindo com código
+      0; depois do COALESCE da v2.12.95 isso vira uma linha de NULLs que, sem esta
+      cláusula, contaria como preenchida para sempre.
+
+   Ordem crescente porque o CLI itera na ordem recebida e o log fica legível. */
+const DATAS_DAILY_HEALTH_PENDENTES_SQL = `
+  WITH RECURSIVE dias(data) AS (
+    SELECT date('now','localtime', '-' || (@days - 1) || ' days')
+    UNION ALL SELECT date(data, '+1 day') FROM dias
+    WHERE data < date('now','localtime')
+  )
+  SELECT dias.data FROM dias
+  LEFT JOIN garmin_daily_health g ON g.data = dias.data
+  WHERE g.data IS NULL
+     OR dias.data >= date('now','localtime', '-' || (@refetch - 1) || ' days')
+     OR (g.passos IS NULL AND g.fc_repouso IS NULL AND g.sono_total_s IS NULL
+         AND g.stress_avg IS NULL AND g.body_battery_max IS NULL
+         AND g.hrv_noite_avg IS NULL)
+  ORDER BY dias.data
+`;
+
+/* Dias que são sempre rebuscados, contando hoje. Três porque é o que cobre o
+   consolidado do sono: a Garmin fecha a noite de madrugada e corrige até o fim
+   do dia seguinte. Dois deixaria a borda apertada num sync que rode 23h59. */
+const DAILY_HEALTH_REFETCH_DIAS = 3;
 
 /** Normaliza uma linha de daily-health para o bind do upsert acima. */
 function bindDailyHealth(r) {
@@ -696,6 +749,7 @@ module.exports = {
   providerInfo, persistirProvedor, _resetProvider,
   marcarExtrasSync, lerExtrasSync, coletarExtras,
   DAILY_HEALTH_UPSERT_SQL, DATAS_SEM_IDADE_FITNESS_SQL, bindDailyHealth,
+  DATAS_DAILY_HEALTH_PENDENTES_SQL, DAILY_HEALTH_REFETCH_DIAS,
   READINESS_UPSERT_SQL, bindReadiness,
   TRAINING_STATUS_UPSERT_SQL, bindTrainingStatus, TS_LABELS,
   PERSONAL_RECORD_UPSERT_SQL, bindPersonalRecord,

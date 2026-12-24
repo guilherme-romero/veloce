@@ -258,14 +258,48 @@ def cmd_activity(args):
     emit(det)
 
 
+def datas_alvo(args):
+    """Datas que este comando vai buscar, em ordem crescente.
+
+    Com --datas, usa a lista explicita; sem ela, a janela de --days (contrato
+    antigo, preservado). Quem decide O QUE FALTA e o chamador, que tem o banco:
+    aqui nao ha como saber. Esta funcao e PURA de proposito — nao toca rede nem
+    sessao —, porque e a parte testavel do #359.
+
+    Cada data custa SEIS requisicoes HTTP sequenciais (stats, FC, sono, stress,
+    body battery, HRV). Com --days 30 sao 180 por invocacao; com a lista de
+    pendentes, em regime permanente sao ~3 datas = 18.
+    """
+    if getattr(args, "datas", None):
+        vistas, out = set(), []
+        for d in str(args.datas).split(","):
+            d = d.strip()
+            if not d:
+                continue
+            try:
+                date.fromisoformat(d)
+            except ValueError:
+                die(f"BAD_ARGS: data invalida em --datas: {d}")
+            if d not in vistas:
+                vistas.add(d)
+                out.append(d)
+        if not out:
+            die("BAD_ARGS: --datas veio vazio")
+        # Mesmo teto do --days: lista grande demais nao vira rajada de 365x6.
+        if len(out) > 365:
+            die(f"BAD_ARGS: --datas com {len(out)} datas, teto e 365")
+        return sorted(out)
+    days = max(1, min(int(args.days or 30), 365))
+    return [(date.today() - timedelta(days=i)).isoformat() for i in range(days - 1, -1, -1)]
+
+
 def cmd_daily_health(args):
     """Busca dados diarios de saude: steps, sleep, stress, body battery, HRV, FC repouso, SpO2."""
+    alvos = datas_alvo(args)
     client, _ = make_client()
     authenticate(client)
-    days = max(1, min(int(args.days or 30), 365))
     results = []
-    for i in range(days - 1, -1, -1):
-        cdate = (date.today() - timedelta(days=i)).isoformat()
+    for cdate in alvos:
         row = {"data": cdate}
         # Stats diarios (steps, calorias, distancia)
         try:
@@ -311,7 +345,9 @@ def cmd_daily_health(args):
             row["hrv_status"]      = hrv.get("status")
         except Exception: pass
         results.append(row)
-    emit({"days": days, "count": len(results), "items": results})
+    # `days` continua no payload por compatibilidade do contrato; com --datas ele
+    # descreve quantas datas foram pedidas, que e o numero que importa no log.
+    emit({"days": len(alvos), "count": len(results), "items": results})
 
 
 def cmd_weighins(args):
@@ -573,6 +609,8 @@ def main():
 
     pdh = sub.add_parser("daily-health")
     pdh.add_argument("--days", type=int, default=30)
+    pdh.add_argument("--datas", default=None,
+                     help="datas ISO separadas por virgula (YYYY-MM-DD,...); substitui --days (#359)")
 
     ptr = sub.add_parser("training-readiness")
     ptr.add_argument("--days", type=int, default=7)
