@@ -196,11 +196,15 @@ test('personalRecords: tema+janela saem no contrato, para o render poder agrupar
   assert.equal(r.total, 2, 'MESMO tema, janelas diferentes: não é duplicata, as duas ficam');
 });
 
-test('precedência (#275): com tema E janela iguais, a nativa vence e a calculada some', () => {
-  // Colisão FABRICADA: hoje nenhuma calculada cobre distância-por-passeio, que
-  // é o que a nativa type 8 mede. O teste força o caso para provar que a guarda
-  // existe — sem ela, o card mostraria o mesmo recorde duas vezes, com números
-  // diferentes, que é pior do que não mostrar.
+test('colisão de tema+janela (#414): vence o MELHOR VALOR, não a origem', () => {
+  /* ⚠️ Este caso mudou de significado na v2.12.121. Antes afirmava "a nativa
+     vence e a calculada some", e a colisão que ele dizia fabricar NÃO existia:
+     passava a distância por `weeklyRec`, cuja janela é 'semana' e por isso nunca
+     colidiu com a nativa de passeio. A primeira colisão real nasceu quando a
+     distância por passeio passou a ser calculada (#414) — e a regra antiga daria
+     o PIOR resultado: a nativa da Garmin sincroniza 1x/dia às 7h, a calculada vem
+     do banco local atualizado a cada 30 min, então a nativa velha suprimiria a
+     calculada correta. */
   const nativa8 = { type_id: 8, valor: 182000, activity_type: 'cycling', activity_name: 'Longão', pr_date: daysAgo(5) };
   const semNativa = Records.personalRecords([], null, null, RIDE_REC);
   const comNativa = Records.personalRecords([nativa8], null, null, RIDE_REC);
@@ -210,13 +214,30 @@ test('precedência (#275): com tema E janela iguais, a nativa vence e a calculad
   assert.ok(por0(comNativa, 'Mês recorde de distância'), 'janela diferente: segue aparecendo');
   assert.equal(comNativa.total, semNativa.total + 1, 'a nativa SOMA quando não há colisão');
 
-  // Agora a colisão de verdade: uma calculada de distância por PASSEIO.
-  const Records2 = require('./core-load.js').loadCore('records.js').Records;
-  const r = Records2.personalRecords([nativa8], null,
-    { distancia: { value: 999000, weekStart: '2026-01-05' } }, RIDE_REC);
-  const distPasseio = r.linhas.filter(l => l.tema === 'distancia' && l.janela === 'passeio');
-  assert.equal(distPasseio.length, 1, 'uma só linha para distância por passeio');
-  assert.equal(distPasseio[0].sintetica, false, 'e é a NATIVA que fica');
+  const distPasseio = (r) => r.linhas.filter(l => l.tema === 'distancia' && l.janela === 'passeio');
+  const comDist = (m) => Object.assign({}, RIDE_REC, { distancia: { value: m, nome: 'Century', data: daysAgo(1) } });
+
+  // 1. Nativa MAIOR: ela fica, e a calculada some — o recorde é o da nativa.
+  const rNativaMaior = Records.personalRecords([nativa8], null, null, comDist(100200));
+  assert.equal(distPasseio(rNativaMaior).length, 1, 'uma só linha');
+  assert.equal(distPasseio(rNativaMaior)[0].sintetica, false, 'nativa de 182 km fica');
+
+  /* 2. O CASO MEDIDO em 25/12/2026: nativa de 82,51 km (sync das 7h) contra um
+        passeio de 100,2 km do mesmo dia, que terminou depois. A calculada tem de
+        vencer — era exatamente o recorde que não aparecia. */
+  const nativaVelha = { type_id: 8, valor: 82512.92, activity_type: 'cycling', activity_name: 'Antigo', pr_date: daysAgo(30) };
+  const rCalcMaior = Records.personalRecords([nativaVelha], null, null, comDist(100200));
+  const linhas = distPasseio(rCalcMaior);
+  assert.equal(linhas.length, 1, 'uma só linha, nunca o mesmo recorde duas vezes');
+  assert.equal(linhas[0].sintetica, true, 'a CALCULADA de 100,2 km vence a nativa velha');
+  assert.match(linhas[0].valor, /100,2 km/, 'e mostra o número certo');
+
+  // 3. Empate mantém a nativa: ela carrega o selo de ESPORTE, a calculada não.
+  const rEmpate = Records.personalRecords([nativaVelha], null, null, comDist(82512.92));
+  assert.equal(distPasseio(rEmpate)[0].sintetica, false, 'empate fica com a nativa');
+
+  // 4. O contador acompanha: colisão resolvida nunca soma duas linhas.
+  assert.equal(rCalcMaior.total, rCalcMaior.linhas.length, 'total == linhas exibidas');
 });
 
 /* ── Teto de idade dos temas de dispositivo (#277) ───────────────────── */

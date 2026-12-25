@@ -242,7 +242,8 @@
     const temSint = (weeklyRec && (weeklyRec.elevacao || weeklyRec.distancia))
                  || (vo2max && vo2max.max)
                  || (rideRec && (rideRec.velMedia || rideRec.duracao || rideRec.potencia
-                              || rideRec.calorias || rideRec.mesDistancia));
+                              || rideRec.calorias || rideRec.mesDistancia
+                              || rideRec.distancia));
     if (!items.length && !temSint) return { ok: false, linhas: [], total: 0, temNovo: false };
 
     const visible = items.filter(p =>
@@ -275,6 +276,23 @@
         // tela de atividades, pra o recorde não contradizer o passeio.
         valor: (rr.velMedia.value * 3.6).toFixed(1).replace('.', ',') + ' km/h',
         meta: metaDoPasseio(rr.velMedia),
+        sport: '', sintetica: true,
+      });
+    }
+    /* Maior distância num passeio (#414). Até a v2.12.120 só existia como PR
+       NATIVO da Garmin (type 8), que sincroniza 1x/dia às 7h — um passeio que
+       terminasse depois disso só era reconhecido no dia seguinte. Agora sai do
+       banco local, que o sync de atividades atualiza a cada 30 min, como já
+       faziam duração, velocidade e potência.
+       `bruto` em METROS, mesma unidade do type 8 nativo: é o que permite a
+       resolução de colisão comparar os dois números (ver `_resolverColisao`). */
+    if (rr.distancia && rr.distancia.value != null) {
+      sinteticas.push({
+        tema: 'distancia', janela: 'passeio', dataRef: rr.distancia.data,
+        label: 'Maior distância num passeio',
+        valor: (rr.distancia.value / 1000).toFixed(1).replace('.', ',') + ' km',
+        meta: metaDoPasseio(rr.distancia),
+        bruto: rr.distancia.value, melhor: 'maior',
         sport: '', sintetica: true,
       });
     }
@@ -394,16 +412,47 @@
       const troca = menorEhMelhor ? (l.bruto < atual.bruto) : (l.bruto > atual.bruto);
       if (troca) melhorPorChave.set(chave, l);
     }
-    const nativasUnicas = nativas.filter(l => !l.tema || melhorPorChave.get(`${l.tema}:${l.janela}`) === l);
+    let nativasUnicas = nativas.filter(l => !l.tema || melhorPorChave.get(`${l.tema}:${l.janela}`) === l);
 
-    // 1. Precedência (#275): com `tema` E `janela` iguais, a nativa vence.
-    //    Hoje não há colisão — as nativas exibidas são distância/elevação por
-    //    passeio e 40 km, e nenhuma calculada cobre essas três. A guarda existe
-    //    para a próxima linha calculada que colidir, e tem teste que fabrica a
-    //    colisão: sem isso, a tela mostraria o mesmo recorde duas vezes com
-    //    números diferentes, que é pior que não mostrar.
-    const chavesNativas = new Set(nativasUnicas.map(l => `${l.tema}:${l.janela}`));
-    const calculadas = sinteticas.filter(l => !chavesNativas.has(`${l.tema}:${l.janela}`));
+    /* 1. Colisão de `tema`+`janela`: vence o MELHOR VALOR, não a origem (#414).
+     *
+     * ⚠️ Até a v2.12.120 a regra era "a nativa vence e a calculada some", e o
+     * comentário dizia que não havia colisão porque nenhuma calculada cobria
+     * distância/elevação/40 km. A distância por passeio passou a ser calculada
+     * e criou a PRIMEIRA colisão real — e a regra antiga daria o pior resultado
+     * possível: a nativa da Garmin sincroniza 1x/dia às 7h, a calculada vem do
+     * banco local atualizado a cada 30 min, então a nativa VELHA suprimiria a
+     * calculada CORRETA. Medido em 25/12/2026: nativa 82,51 km contra passeio de
+     * 100,2 km do mesmo dia.
+     *
+     * A premissa "nativa é mais confiável" não se sustenta quando a diferença
+     * entre as duas é a IDADE do dado. Entre duas leituras do mesmo recorde,
+     * quem decide é o valor.
+     *
+     * Conservador de propósito: só compara quando as duas têm `bruto` numérico
+     * na MESMA unidade e a mesma direção. Faltando qualquer coisa, cai na regra
+     * antiga (nativa vence) em vez de comparar número com significado diferente
+     * — que é como "maior elevação" viraria comparação de metros com segundos. */
+    const _direcao = (l) => l.melhor || MELHOR_NATIVO[l.typeId] || 'maior';
+    const _comparavel = (a, b) => Number.isFinite(a.bruto) && Number.isFinite(b.bruto)
+                              && _direcao(a) === _direcao(b);
+
+    const porChave = new Map();
+    for (const l of nativasUnicas) porChave.set(`${l.tema}:${l.janela}`, l);
+
+    const calculadas = sinteticas.filter((l) => {
+      const chave = `${l.tema}:${l.janela}`;
+      const nativa = porChave.get(chave);
+      if (!nativa) return true;                 // sem colisão: entra
+      if (!_comparavel(l, nativa)) return false; // não dá para comparar: nativa vence
+      const menorEhMelhor = _direcao(l) === 'menor';
+      const calculadaGanha = menorEhMelhor ? (l.bruto < nativa.bruto) : (l.bruto > nativa.bruto);
+      // Empate mantém a nativa: ela carrega o selo de ESPORTE, que a calculada
+      // não tem. Mesmo recorde, a leitura mais informativa.
+      if (calculadaGanha) porChave.delete(chave);
+      return calculadaGanha;
+    });
+    nativasUnicas = nativasUnicas.filter(l => !l.tema || porChave.get(`${l.tema}:${l.janela}`) === l);
 
     // 2. Teto de idade dos temas de dispositivo (#277).
     const limite = MESES_VALIDADE_DISPOSITIVO * 30.44 * 86400000;

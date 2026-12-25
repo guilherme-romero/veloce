@@ -101,7 +101,13 @@ async function routes(fastify) {
   // entrava nesse cálculo. Corrigido usando o vocabulário certo de cada fonte.
   const weeklyRecordsStmt = fastify.db.prepare(`
     WITH combined AS (
-      SELECT data_inicio AS d, distancia_m AS dist, elevacao_m AS elev
+      -- distancia_ignorada zera a DISTANCIA, nao a linha (#414): a atividade
+      -- corrompida tem elevacao e tempo bons, e descarta-la inteira tiraria do
+      -- recorde de elevacao um passeio legitimo. A coluna so existe em
+      -- garmin_activities; o ramo Strava entra sem ela.
+      SELECT data_inicio AS d,
+             CASE WHEN COALESCE(distancia_ignorada,0)=1 THEN NULL ELSE distancia_m END AS dist,
+             elevacao_m AS elev
         FROM garmin_activities
        WHERE tipo IS NULL OR tipo NOT IN (${EXCLUDED_GARMIN_TYPES.map(() => '?').join(',')})
       UNION ALL
@@ -160,7 +166,13 @@ async function routes(fastify) {
   // que some sozinho quando não há dado.
   const rideRecordsStmt = fastify.db.prepare(`
     WITH combined AS (
-      SELECT data_inicio AS d, nome, distancia_m AS dist, tempo_mov_s AS mov,
+      -- Mesma regra do weekly-records: a marca zera a DISTANCIA, nao a linha
+      -- (#414). Sem isto, a atividade 21591570301 — cuja distancia a Garmin
+      -- repete errada nos dois resumos — viraria "maior distancia" assim que
+      -- esse recorde passou a ser calculado aqui.
+      SELECT data_inicio AS d, nome,
+             CASE WHEN COALESCE(distancia_ignorada,0)=1 THEN NULL ELSE distancia_m END AS dist,
+             tempo_mov_s AS mov,
              velocidade_avg AS vel, velocidade_max AS vmax, watts_avg AS watts,
              calorias AS cal
         FROM garmin_activities
@@ -193,6 +205,15 @@ async function routes(fastify) {
       (SELECT nome FROM combined WHERE vel > 0 AND dist >= ? AND vel <= ? AND (vmax IS NULL OR vmax <= 0 OR vel <= vmax) ORDER BY vel DESC LIMIT 1) AS vel_nome,
       (SELECT d    FROM combined WHERE vel > 0 AND dist >= ? AND vel <= ? AND (vmax IS NULL OR vmax <= 0 OR vel <= vmax) ORDER BY vel DESC LIMIT 1) AS vel_data,
 
+      -- Maior distancia num passeio (#414). Ate a v2.12.120 este recorde vinha
+      -- SO do PR nativo da Garmin (type 8), que sincroniza 1x/dia as 7h: um
+      -- passeio que termina depois disso so era reconhecido no dia seguinte.
+      -- Calculado aqui, acompanha o sync de atividades (30 min) como ja faziam
+      -- duracao, velocidade e potencia.
+      (SELECT dist FROM combined WHERE dist > 0 ORDER BY dist DESC LIMIT 1) AS dist_value,
+      (SELECT nome FROM combined WHERE dist > 0 ORDER BY dist DESC LIMIT 1) AS dist_nome,
+      (SELECT d    FROM combined WHERE dist > 0 ORDER BY dist DESC LIMIT 1) AS dist_data,
+
       (SELECT mov  FROM combined WHERE mov > 0 ORDER BY mov DESC LIMIT 1) AS mov_value,
       (SELECT nome FROM combined WHERE mov > 0 ORDER BY mov DESC LIMIT 1) AS mov_nome,
       (SELECT d    FROM combined WHERE mov > 0 ORDER BY mov DESC LIMIT 1) AS mov_data,
@@ -221,6 +242,7 @@ async function routes(fastify) {
     const linha = (v, n, d) => (v != null ? { value: v, nome: n, data: d } : null);
     return {
       velMedia:     linha(row.vel_value, row.vel_nome, row.vel_data),
+      distancia:    linha(row.dist_value, row.dist_nome, row.dist_data),
       duracao:      linha(row.mov_value, row.mov_nome, row.mov_data),
       potencia:     linha(row.pot_value, row.pot_nome, row.pot_data),
       calorias:     linha(row.cal_value, row.cal_nome, row.cal_data),

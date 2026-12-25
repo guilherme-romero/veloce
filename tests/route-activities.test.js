@@ -35,14 +35,14 @@ let seqG = 0, seqS = 0;
 function garmin(over = {}) {
   const a = Object.assign({
     nome: 'Pedal', tipo: 'cycling', data: '2026-06-01', dist: 30000,
-    mov: 3600, vel: 8.0, vmax: null, watts: null, cal: null,
+    mov: 3600, vel: 8.0, vmax: null, watts: null, cal: null, ignorada: 0,
   }, over);
   h.app.db.prepare(`INSERT INTO garmin_activities
       (id_garmin, nome, tipo, data_inicio, inicio_local, distancia_m, tempo_mov_s,
-       velocidade_avg, velocidade_max, watts_avg, calorias)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+       velocidade_avg, velocidade_max, watts_avg, calorias, distancia_ignorada)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(++seqG, a.nome, a.tipo, a.data, a.data + 'T07:00:00',
-         a.dist, a.mov, a.vel, a.vmax, a.watts, a.cal);
+         a.dist, a.mov, a.vel, a.vmax, a.watts, a.cal, a.ignorada);
   return seqG;
 }
 
@@ -72,7 +72,7 @@ test.beforeEach(limpar);
 
 test('banco sem atividade: todas as chaves null, sem exceção', async () => {
   const r = await json('/api/activities/ride-records');
-  for (const k of ['velMedia', 'duracao', 'potencia', 'calorias', 'mesDistancia']) {
+  for (const k of ['velMedia', 'distancia', 'duracao', 'potencia', 'calorias', 'mesDistancia']) {
     assert.strictEqual(r[k], null, `${k} deveria ser null`);
   }
   assert.strictEqual(r.pisoKm, 10, 'o piso vai na resposta pra o rótulo citá-lo');
@@ -243,4 +243,62 @@ test('a guarda de sanidade NÃO vaza para os outros recordes', async () => {
   assert.strictEqual(r.calorias.nome, 'Dado podre', 'calorias: idem');
   assert.strictEqual(r.potencia.nome, 'Dado podre',
     'potência: só tem piso — não há invariante equivalente para watts');
+});
+
+
+/* ── Maior distância num passeio, e a marca de distância corrompida (#414) ── */
+
+test('maior distância num passeio sai do banco, sem piso de distância', async () => {
+  /* Este recorde vinha SÓ do PR nativo da Garmin (type 8), que sincroniza 1x/dia
+     às 7h — um passeio que terminasse depois disso só era reconhecido no dia
+     seguinte. Medido em 25/12/2026: century de 100,2 km não apareceu. */
+  garmin({ nome: 'Century',   dist: 100200, mov: 17344 });
+  garmin({ nome: 'Habitual',  dist: 82510,  mov: 15839 });
+
+  const r = await json('/api/activities/ride-records');
+  assert.strictEqual(r.distancia.nome, 'Century');
+  assert.strictEqual(r.distancia.value, 100200);
+  assert.strictEqual(r.distancia.data, '2026-06-01', 'data vem junto, pro meta do card');
+
+  /* Sem piso, ao contrário de velocidade e potência: ali o piso existe porque a
+     MÉDIA de um trecho curto em descida trava o recorde para sempre. Distância
+     não tem esse problema — a maior é a maior. */
+  garmin({ nome: 'Volta no quarteirão', dist: 1200, mov: 300 });
+  assert.strictEqual((await json('/api/activities/ride-records')).distancia.nome, 'Century',
+    'passeio curto não desloca o recorde de distância');
+});
+
+test('distancia_ignorada tira a DISTÂNCIA do recorde, não a atividade inteira', async () => {
+  /* A marca existe para a atividade 21591570301, cuja distância a Garmin repete
+     errada nos dois resumos. Antes da #414 nenhuma query de recorde a filtrava —
+     inofensivo enquanto a distância não era calculada aqui, e o caminho por onde
+     um dado corrompido viraria recorde assim que passou a ser. */
+  garmin({ nome: 'Corrompida', dist: 999000, mov: 18000, elev: 500, ignorada: 1 });
+  garmin({ nome: 'Legítima',   dist: 100200, mov: 17344 });
+
+  const r = await json('/api/activities/ride-records');
+  assert.strictEqual(r.distancia.nome, 'Legítima',
+    '999 km marcados como corrompidos não podem virar recorde');
+  assert.strictEqual(r.distancia.value, 100200);
+
+  /* Mas a atividade NÃO sai inteira: o tempo dela é bom. Descartar a linha toda
+     tiraria do recorde de duração um passeio legítimo — a marca é sobre a
+     distância, e só. */
+  assert.strictEqual(r.duracao.nome, 'Corrompida',
+    'o tempo da atividade corrompida continua disputando duração');
+
+  // E o mesmo vale para o acumulado mensal, que soma distância.
+  assert.strictEqual(r.mesDistancia.value, 100200,
+    'o mês não pode somar a distância corrompida');
+});
+
+test('weekly-records também ignora a distância corrompida, mas mantém a elevação', async () => {
+  garmin({ nome: 'Corrompida', dist: 999000, mov: 18000, ignorada: 1 });
+  h.app.db.prepare('UPDATE garmin_activities SET elevacao_m = 1500 WHERE nome = ?').run('Corrompida');
+  garmin({ nome: 'Legítima', dist: 100200, mov: 17344 });
+
+  const w = await json('/api/activities/weekly-records');
+  assert.strictEqual(w.distancia.value, 100200, 'a semana não soma a distância corrompida');
+  assert.strictEqual(w.elevacao.value, 1500,
+    'a elevação da mesma atividade continua valendo — a marca é só da distância');
 });
