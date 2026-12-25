@@ -63,12 +63,22 @@ module.exports = {
   VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY || '',
   // VAPID_SUBJECT e' o contato que o servico de push usa para falar com quem
   // envia (spec exige mailto: ou https:). O default era o e-mail PESSOAL do
-  // dono — num repositorio PUBLICO e num arquivo que o nginx serve
-  // (/server/config.js responde 200). Endereco pessoal em pagina publica e'
-  // alvo de spam e de credential stuffing, e nao ha ganho nenhum: a URL do
-  // proprio site identifica o remetente igual. Quem quiser um contato real
-  // poe no .env, que nao e' publico.
-  // ⚠️ Trocar aqui NAO apaga o endereco do historico do git.
+  // dono, num repositorio PUBLICO — endereco pessoal em pagina publica e' alvo
+  // de spam e de credential stuffing, e nao ha ganho nenhum: a URL do proprio
+  // site identifica o remetente igual. Quem quiser um contato real poe no .env,
+  // que nao e' publico.
+  //
+  // ⚠️ Trocar aqui NAO apaga o endereco do historico do git — e e' por isso que
+  // a razao acima continua valendo: o repositorio segue publico.
+  //
+  // ⚠️ Este comentario dizia "num arquivo que o nginx serve (/server/config.js
+  // responde 200)". Isso deixou de ser verdade na #294, que aplicou
+  // `deny ^~ /server` — e a frase envelhecida ja produziu UM falso-positivo de
+  // revisao (o de numero 10 em BUGS.md), porque e' lida como estado atual.
+  // Medido pela internet em 25/12/2026, que e' o unico metodo que vale para
+  // exposicao: /server/config.js 404, /server/package.json 404, /server/.env e
+  // /.env 403. Ler a config do nginx nao serve — foi assim que o furo de 08/12
+  // passou batido.
   VAPID_SUBJECT:     process.env.VAPID_SUBJECT     || 'https://veloce.arkhamcloud.net',
 
   // Google Calendar (opcional — reflete os passeios num calendario dedicado).
