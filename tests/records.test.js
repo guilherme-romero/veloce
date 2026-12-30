@@ -240,6 +240,25 @@ test('colisão de tema+janela (#414): vence o MELHOR VALOR, não a origem', () =
   assert.equal(rCalcMaior.total, rCalcMaior.linhas.length, 'total == linhas exibidas');
 });
 
+test('elevação por passeio (#418) colide com o type 9 e resolve pelo valor', () => {
+  /* A segunda colisão real do card. A primeira (distância) provou a regra; esta
+     prova que ela vale para OUTRO tema — se a resolução tivesse sido escrita
+     grudada no type 8, passaria aqui. */
+  const nativa9 = (m) => ({ type_id: 9, valor: m, activity_type: 'road_biking', activity_name: 'Jaraguá', pr_date: daysAgo(40) });
+  const comElev = (m) => Object.assign({}, RIDE_REC, { elevacao: { value: m, nome: 'Serra', data: daysAgo(1) } });
+  const elevPasseio = (r) => r.linhas.filter(l => l.tema === 'elevacao' && l.janela === 'passeio');
+
+  // Nativa maior: fica a nativa.
+  const rNativa = Records.personalRecords([nativa9(1251)], null, null, comElev(423));
+  assert.equal(elevPasseio(rNativa).length, 1, 'uma só linha');
+  assert.equal(elevPasseio(rNativa)[0].sintetica, false, 'nativa de 1.251 m fica');
+
+  // Calculada maior (o caso que a issue existe para evitar): vence a calculada.
+  const rCalc = Records.personalRecords([nativa9(1108)], null, null, comElev(1400));
+  assert.equal(elevPasseio(rCalc)[0].sintetica, true, 'a calculada de 1.400 m vence a nativa velha');
+  assert.match(elevPasseio(rCalc)[0].valor, /1\.400 m/, 'e mostra o número certo, com separador pt-BR');
+});
+
 /* ── Teto de idade dos temas de dispositivo (#277) ───────────────────── */
 
 test('VO2máx e potência somem quando passam de 6 meses', () => {
