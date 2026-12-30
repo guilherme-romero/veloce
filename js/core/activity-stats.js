@@ -34,10 +34,16 @@
     (items || []).forEach(a => {
       /* `Number.isFinite`, não `isFinite` (#408). `isFinite(null)` é TRUE, porque
          `Number(null)` é 0 — e `distanciaKm` é explicitamente `null` quando a
-         fonte não tem distância (`server/routes/garmin.js:42`), o que acontece em
-         2 atividades hoje. Com o `isFinite` cru elas não eram puladas: entravam
-         na contagem somando 0, aparecendo como passeio sem distância em vez de
-         ficarem de fora. As linhas 52/78/102 escapam por usarem `|| 0`. */
+         fonte não tem distância (`server/routes/garmin.js:42`), e com o
+         `isFinite` cru essa atividade não era pulada: entrava na contagem somando
+         0, em vez de ficar de fora. As linhas 52/78/102 escapam por usarem `|| 0`.
+
+         ⚠️ LATENTE, não ativo. Medido em 30/12/2026: `typeof(distancia_m)` é `real`
+         nas 171 atividades da Garmin e nas 107 do Strava — NENHUMA nula. Eu afirmei
+         "2 atividades hoje" no commit que trouxe esta correção; era erro de leitura
+         meu, de uma saída que juntava duas queries — os 2 nulos são de `elevacao_m`.
+         A guarda continua certa porque o `null` é possível POR CONSTRUÇÃO do
+         mapeamento, não porque exista hoje. */
       if (!Number.isFinite(a.distanciaKm)) return;
       const d = parseLocalDT(a.inicio || a.data);
       if (!d) return;

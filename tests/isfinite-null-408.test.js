@@ -37,8 +37,12 @@ test('a premissa: isFinite(null) é true e Number.isFinite(null) é false', () =
 
 test('atividade sem distância é PULADA, não contada com zero', () => {
   /* O defeito real. `distanciaKm` vem `null` quando a fonte não tem distância
-     (`server/routes/garmin.js:42`) — 2 atividades em produção hoje. Com o
-     `isFinite` cru elas não eram puladas: entravam somando 0. */
+     (`server/routes/garmin.js:42`); com o `isFinite` cru a atividade não era
+     pulada, entrava somando 0.
+     ⚠️ LATENTE: medido em 30/12/2026, nenhuma atividade tem `distancia_m` nula em
+     produção (171 Garmin + 107 Strava, todas `real`). Eu havia escrito "2 atividades
+     em produção hoje" — erro de leitura meu; os 2 nulos são de `elevacao_m`. O caso
+     vale pelo que é POSSÍVEL no mapeamento, não pelo que existe hoje. */
   const { ActivityStats } = loadCore('activity-stats.js');
   const hoje = new Date();
   const iso = (d) => window.Utils.dataLocalISO(d);
