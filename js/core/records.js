@@ -243,7 +243,7 @@
                  || (vo2max && vo2max.max)
                  || (rideRec && (rideRec.velMedia || rideRec.duracao || rideRec.potencia
                               || rideRec.calorias || rideRec.mesDistancia
-                              || rideRec.distancia));
+                              || rideRec.distancia || rideRec.elevacao));
     if (!items.length && !temSint) return { ok: false, linhas: [], total: 0, temNovo: false };
 
     const visible = items.filter(p =>
@@ -293,6 +293,20 @@
         valor: (rr.distancia.value / 1000).toFixed(1).replace('.', ',') + ' km',
         meta: metaDoPasseio(rr.distancia),
         bruto: rr.distancia.value, melhor: 'maior',
+        sport: '', sintetica: true,
+      });
+    }
+    /* Maior elevação num passeio (#418). Mesma causa e mesmo remédio da
+       distância: vinha só do type 9 nativo, com a latência do job diário.
+       A colisão com a nativa é resolvida pela precedência por VALOR (#414) logo
+       abaixo — sem ela, a nativa velha venceria esta aqui. */
+    if (rr.elevacao && rr.elevacao.value != null) {
+      sinteticas.push({
+        tema: 'elevacao', janela: 'passeio', dataRef: rr.elevacao.data,
+        label: 'Maior elevação num passeio',
+        valor: Math.round(rr.elevacao.value).toLocaleString('pt-BR') + ' m',
+        meta: metaDoPasseio(rr.elevacao),
+        bruto: rr.elevacao.value, melhor: 'maior',
         sport: '', sintetica: true,
       });
     }

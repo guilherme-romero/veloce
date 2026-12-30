@@ -172,13 +172,14 @@ async function routes(fastify) {
       -- esse recorde passou a ser calculado aqui.
       SELECT data_inicio AS d, nome,
              CASE WHEN COALESCE(distancia_ignorada,0)=1 THEN NULL ELSE distancia_m END AS dist,
-             tempo_mov_s AS mov,
+             tempo_mov_s AS mov, elevacao_m AS elev,
              velocidade_avg AS vel, velocidade_max AS vmax, watts_avg AS watts,
              calorias AS cal
         FROM garmin_activities
        WHERE tipo IS NULL OR tipo NOT IN (${EXCLUDED_GARMIN_TYPES.map(() => '?').join(',')})
       UNION ALL
       SELECT s.data_inicio AS d, s.nome, s.distancia_m AS dist, s.tempo_mov_s AS mov,
+             s.elevacao_m AS elev,
              s.velocidade_avg AS vel, s.velocidade_max AS vmax, s.watts_avg AS watts,
              NULL AS cal
         FROM strava_activities s
@@ -214,6 +215,16 @@ async function routes(fastify) {
       (SELECT nome FROM combined WHERE dist > 0 ORDER BY dist DESC LIMIT 1) AS dist_nome,
       (SELECT d    FROM combined WHERE dist > 0 ORDER BY dist DESC LIMIT 1) AS dist_data,
 
+      -- Maior elevacao num passeio (#418). Mesma causa da #414: vinha so do PR
+      -- nativo da Garmin (type 9), que sincroniza 1x/dia as 7h.
+      -- SEM piso de distancia, ao contrario de velocidade e potencia: o piso
+      -- existe para MEDIA, que um trecho curto em descida trava para sempre.
+      -- Elevacao e ACUMULADA — subir 800 m em 15 km e mais dificil que em 80 km,
+      -- nao menos, e por um piso o passeio curto e ingreme nunca seria recorde.
+      (SELECT elev FROM combined WHERE elev > 0 ORDER BY elev DESC LIMIT 1) AS elev_value,
+      (SELECT nome FROM combined WHERE elev > 0 ORDER BY elev DESC LIMIT 1) AS elev_nome,
+      (SELECT d    FROM combined WHERE elev > 0 ORDER BY elev DESC LIMIT 1) AS elev_data,
+
       (SELECT mov  FROM combined WHERE mov > 0 ORDER BY mov DESC LIMIT 1) AS mov_value,
       (SELECT nome FROM combined WHERE mov > 0 ORDER BY mov DESC LIMIT 1) AS mov_nome,
       (SELECT d    FROM combined WHERE mov > 0 ORDER BY mov DESC LIMIT 1) AS mov_data,
@@ -243,6 +254,7 @@ async function routes(fastify) {
     return {
       velMedia:     linha(row.vel_value, row.vel_nome, row.vel_data),
       distancia:    linha(row.dist_value, row.dist_nome, row.dist_data),
+      elevacao:     linha(row.elev_value, row.elev_nome, row.elev_data),
       duracao:      linha(row.mov_value, row.mov_nome, row.mov_data),
       potencia:     linha(row.pot_value, row.pot_nome, row.pot_data),
       calorias:     linha(row.cal_value, row.cal_nome, row.cal_data),
