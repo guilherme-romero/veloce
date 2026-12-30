@@ -107,10 +107,26 @@ async function abrirApp({ mobile = false, pagina, semear } = {}) {
   await pg.route(/\/api\//, async (route) => {
     const req = route.request();
     const u = new URL(req.url());
+    /* ⚠️ `content-type` SÓ quando há corpo. Até 30/12/2026 ele ia em toda
+       requisição, e o Fastify rejeita corpo vazio com esse header:
+
+         400 {"error":"Body cannot be empty when content-type is set to
+              'application/json'"}
+
+       Ou seja: NENHUM DELETE e nenhum POST sem body chegava à rota — todos
+       morriam no parser. O sintoma mente de forma perigosa: a tela mostra
+       "Falha ao excluir", parece defeito do app, e foi o que derrubou
+       `browser-treino-ia-mobile.js` ("apaga depois de confirmar"). Pior que o
+       falso-negativo é o falso-POSITIVO que isto produz: toda asserção do tipo
+       "a escrita NÃO aconteceu" passava por acidente, porque escrita sem corpo
+       nunca acontecia. O mesmo DELETE injetado sem o header responde 200. */
+    const payload = req.postData() || undefined;
+    const headers = { cookie };
+    if (payload !== undefined) {
+      headers['content-type'] = req.headers()['content-type'] || 'application/json';
+    }
     const r = await H.app.inject({
-      method: req.method(), url: u.pathname + u.search,
-      headers: { cookie, 'content-type': 'application/json' },
-      payload: req.postData() || undefined,
+      method: req.method(), url: u.pathname + u.search, headers, payload,
     });
     return route.fulfill({ status: r.statusCode, contentType: 'application/json', body: r.body });
   });
