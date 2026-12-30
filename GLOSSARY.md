@@ -257,3 +257,42 @@ morte dela aparece como 401, o fallback assume e o app segue funcionando. Mesma 
 de IA ("a cascata é resiliente e isso esconde provedor morto", #163).
 _Avoid_: "offline" (o app não fica offline — o sync continua certo, pelo outro provedor), "erro de
 sync" (não há erro: há credencial morta).
+
+**marca** (recorde, no sentido do mundo):
+O melhor valor já atingido para um par **tema** + **janela** — "a maior distância que ele já pedalou
+num passeio". Existe independentemente do app: é um fato sobre o ciclista, não um registro. Uma
+marca é identificada pelo par, nunca por quem a reporta.
+_Avoid_: usar "recorde" sozinho quando o que importa é distinguir o fato da afirmação sobre ele.
+
+**leitura** (de uma marca):
+Uma afirmação sobre uma marca, com **origem** e **idade**. A mesma marca pode ter várias leituras
+que discordam, e discordar não as torna marcas diferentes — torna uma delas desatualizada. Esta é a
+distinção que faltava quando a regra de exibição era "a nativa vence": ela comparava duas leituras
+como se fossem duas marcas, e por isso deixava a leitura velha calar a nova (#414).
+_Avoid_: tratar divergência entre leituras como duplicata a esconder; a pergunta certa é qual delas
+está certa, não qual tem procedência melhor.
+
+**recorde nativo**:
+Leitura de uma marca que vem pronta da Garmin, com o esporte em que foi feita. Chega uma vez por dia
+e por isso pode estar atrasada em relação ao que já aconteceu. Carrega informação que a leitura
+calculada não tem — o selo de esporte —, e é por isso que ela vence o empate.
+_Avoid_: "recorde oficial" (não há oficialidade; há procedência), "recorde da Garmin" quando se fala
+da marca e não da leitura.
+
+**recorde calculado**:
+Leitura da mesma marca derivada das atividades já guardadas. Acompanha o ritmo do sync de atividades,
+então costuma ser a leitura mais recente, e não tem o esporte. Nem toda marca é calculável: o "40 km
+mais rápido" precisa do melhor trecho dentro do passeio, e só há agregados por atividade (#419).
+_Avoid_: "recorde sintético" (diz como foi produzido, não o que é — o termo sobrevive no código por
+história, não por preferência).
+
+**tema**:
+O que a marca mede — distância, elevação, duração, velocidade, potência, calorias, VO2. Metade da
+identidade de uma marca.
+_Avoid_: "tipo de recorde", que no código já nomeia o identificador numérico da Garmin.
+
+**janela**:
+Sobre quanto a marca é medida — um passeio, 40 km, uma semana, um mês, todo o histórico. A outra
+metade da identidade. "Maior elevação num passeio" e "maior elevação numa semana" têm o mesmo tema e
+**não** são a mesma marca: o que as separa é a janela.
+_Avoid_: "período" (sugere só tempo; "40 km" é uma janela de distância).

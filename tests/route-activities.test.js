@@ -72,7 +72,7 @@ test.beforeEach(limpar);
 
 test('banco sem atividade: todas as chaves null, sem exceção', async () => {
   const r = await json('/api/activities/ride-records');
-  for (const k of ['velMedia', 'distancia', 'duracao', 'potencia', 'calorias', 'mesDistancia']) {
+  for (const k of ['velMedia', 'distancia', 'elevacao', 'duracao', 'potencia', 'calorias', 'mesDistancia']) {
     assert.strictEqual(r[k], null, `${k} deveria ser null`);
   }
   assert.strictEqual(r.pisoKm, 10, 'o piso vai na resposta pra o rótulo citá-lo');
@@ -301,4 +301,35 @@ test('weekly-records também ignora a distância corrompida, mas mantém a eleva
   assert.strictEqual(w.distancia.value, 100200, 'a semana não soma a distância corrompida');
   assert.strictEqual(w.elevacao.value, 1500,
     'a elevação da mesma atividade continua valendo — a marca é só da distância');
+});
+
+
+/* ── Maior elevação num passeio (#418) ───────────────────────────────── */
+
+test('maior elevação num passeio sai do banco, SEM piso de distância', async () => {
+  /* Mesma causa da #414: vinha só do type 9 nativo, com a latência do job diário
+     das 7h. Sem piso de propósito — o piso de 10 km existe para MÉDIA, que um
+     trecho curto em descida trava para sempre. Elevação é acumulada. */
+  const curto = garmin({ nome: 'Serra curta', dist: 15000, mov: 3600 });
+  const longo = garmin({ nome: 'Plano longo', dist: 80000, mov: 10800 });
+  h.app.db.prepare('UPDATE garmin_activities SET elevacao_m = ? WHERE id_garmin = ?').run(800, curto);
+  h.app.db.prepare('UPDATE garmin_activities SET elevacao_m = ? WHERE id_garmin = ?').run(420, longo);
+
+  const r = await json('/api/activities/ride-records');
+  assert.strictEqual(r.elevacao.nome, 'Serra curta',
+    'subir 800 m em 15 km é mais difícil que 420 m em 80 km — o piso não pode excluí-lo');
+  assert.strictEqual(r.elevacao.value, 800);
+  assert.strictEqual(r.elevacao.data, '2026-06-01', 'data vem junto, pro meta do card');
+});
+
+test('a elevação da atividade de distância corrompida continua valendo', async () => {
+  /* A marca zera a DISTÂNCIA, não a linha: a atividade 21591570301 tem elevação e
+     tempo bons. Já valia para o weekly-records; agora vale também por passeio. */
+  const ruim = garmin({ nome: 'Corrompida', dist: 999000, mov: 18000, ignorada: 1 });
+  h.app.db.prepare('UPDATE garmin_activities SET elevacao_m = ? WHERE id_garmin = ?').run(1500, ruim);
+  garmin({ nome: 'Legítima', dist: 100200, mov: 17344 });
+
+  const r = await json('/api/activities/ride-records');
+  assert.strictEqual(r.distancia.nome, 'Legítima', 'a distância corrompida segue fora');
+  assert.strictEqual(r.elevacao.value, 1500, 'mas a elevação dela disputa normalmente');
 });
