@@ -63,30 +63,10 @@
     return date;
   }
 
-  function bucketByWeek(activities) {
-    const now = new Date();
-    const thisWeekStart = weekStart(now);
-    const lastWeekStart = new Date(thisWeekStart); lastWeekStart.setDate(lastWeekStart.getDate() - 7);
-    const acc = (start, end) => {
-      const r = activities.reduce((a, x) => {
-        const d = parseDT(x.inicio);
-        if (d >= start && d < end) {
-          a.km       += (x.distanciaKm || 0);
-          a.time     += (x.tempoMovS   || 0);
-          a.elev     += (x.elevacaoM   || 0);
-          a.calorias += (x.calorias    || 0);
-          a.count    += 1;
-        }
-        return a;
-      }, { km: 0, time: 0, elev: 0, calorias: 0, count: 0 });
-      r.velMedia = r.time > 0 ? r.km / (r.time / 3600) : 0;
-      return r;
-    };
-    return {
-      curr: acc(thisWeekStart, new Date(thisWeekStart.getTime() + 7 * 86400_000)),
-      prev: acc(lastWeekStart, thisWeekStart),
-    };
-  }
+  // Mora em js/core/activity-stats.js, como o `delta` logo acima e pelo mesmo
+  // motivo: é regra, não desenho, e de lá o mobile consome a MESMA soma. O
+  // corpo saiu daqui verbatim quando o Histórico mobile ganhou este card.
+  const bucketByWeek = (activities) => window.ActivityStats.weekBuckets(activities);
 
   // 12 meses (Jan–Dez) somando TODOS os anos: jan/2026 + jan/2024 = jan total.
   // Usado no filtro "Tudo" para consolidar o histórico inteiro por mês do calendário.
