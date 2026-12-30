@@ -37,3 +37,40 @@ jobs:
         working-directory: server
       - name: Suíte de testes (assets + unit js/core + integração de rotas)
         run: node --test tests/*.test.js
+
+  # ── Suítes de NAVEGADOR ───────────────────────────────────────────────
+  # Separadas do job `tests` porque precisam de Chromium (~40 s de instalação)
+  # e porque uma falha aqui tem natureza diferente: não é sintaxe nem lógica
+  # pura, é a tela.
+  #
+  # Por que existe: as três suítes abaixo rodavam SÓ à mão, quando alguém
+  # lembrava. Em 30/12/2026, ao automatizá-las, a `browser-treino-ia-mobile`
+  # falhou de cara — e a causa era um defeito no PRÓPRIO harness
+  # (`content-type: application/json` em requisição sem corpo faz o Fastify
+  # devolver 400 antes de chegar à rota). Ficou meses invisível porque ninguém
+  # rodava. Uma verificação que só existe quando alguém se lembra dela não é
+  # uma verificação.
+  #
+  # ⚠️ `--with-deps` instala as libs de sistema do Chromium; sem ele o launch
+  # falha com erro de .so que não diz o que falta.
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Instala deps do backend
+        run: npm ci
+        working-directory: server
+      - name: Instala o Chromium do Playwright
+        run: npx playwright install --with-deps chromium
+        working-directory: server
+      - name: Orçamento de requisições do boot (teto 9)
+        run: node tests/boot-requests.js
+      - name: Home + Histórico mobile (cartões, card semanal, cores, geometria)
+        run: node tests/browser-historico-mobile.js
+      - name: Treino IA mobile (as quatro ações de escrita)
+        run: node tests/browser-treino-ia-mobile.js
