@@ -410,6 +410,10 @@ function fmtDuracaoCurta(segundos) {
 function fmtZonaFC(segundos, total) {
   const tempo = fmtDuracaoCurta(segundos);
   const t = Number(total);
+  /* ⚠️ A guarda do `null` aqui é a comparação ao lado, NÃO o `isFinite`:
+     `isFinite(null)` é true, e quem barra é `null` coagir a 0 (#408).
+     Remover a segunda metade por achá-la redundante reabre o defeito, e
+     nenhum teste quebra — não há caso com `null` chegando aqui hoje. */
   if (!isFinite(t) || t <= 0) return tempo;
   const pct = Math.round((Number(segundos) / t) * 100);
   return isFinite(pct) ? `${pct}% · ${tempo}` : tempo;

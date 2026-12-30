@@ -57,6 +57,10 @@
     // Velocidade-base pessoal (km/h): mediana da velocidade média das saídas.
     const speeds = rides
       .map(r => r.distanciaKm / (r.tempoMovS / 3600))
+      /* ⚠️ A guarda do `null` aqui é a comparação ao lado, NÃO o `isFinite`:
+         `isFinite(null)` é true, e quem barra é `null` coagir a 0 (#408).
+         Remover a segunda metade por achá-la redundante reabre o defeito, e
+         nenhum teste quebra — não há caso com `null` chegando aqui hoje. */
       .filter(v => isFinite(v) && v > 0)
       .sort((a, b) => a - b);
     const baseSpeed = percentile(speeds, 50);

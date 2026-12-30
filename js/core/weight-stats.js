@@ -192,6 +192,10 @@
     slopeAlvoPot = Math.min(slopeAlvoPot, capKgDia);
 
     const diasNec = base.faltamAbs / slopeAlvoPot;
+    /* ⚠️ A guarda do `null` aqui é a comparação ao lado, NÃO o `isFinite`:
+       `isFinite(null)` é true, e quem barra é `null` coagir a 0 (#408).
+       Remover a segunda metade por achá-la redundante reabre o defeito, e
+       nenhum teste quebra — não há caso com `null` chegando aqui hoje. */
     if (!isFinite(diasNec) || diasNec <= 0) return { mostra: false };
     const semsNec = Math.ceil(diasNec / 7);
     const previsao = new Date(Date.now() + diasNec * DIA_MS)
