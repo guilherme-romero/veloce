@@ -160,6 +160,60 @@
     };
   }
 
+  /**
+   * Somas da semana corrente e da anterior (DOMINGO como início), por métrica:
+   * km, tempo, elevação, calorias, pedaladas e velocidade média derivada.
+   *
+   * Alimenta o card "Esta semana vs. semana passada" nas DUAS telas. Veio
+   * verbatim do `bucketByWeek` de `js/activities.js`, onde era lógica pura
+   * morando na camada de desenho, sem teste — o mesmo caso de `weekDelta` e
+   * `filtrarPorPeriodo`, e pela mesma razão: o mobile ia precisar da regra, e
+   * copiá-la lá seria a TERCEIRA cópia desta tela livre para envelhecer (as
+   * duas anteriores, a regra de ano e a formatação de duração, já divergiram
+   * em silêncio — é o que `tests/historico-mobile-paridade.test.js` guarda).
+   *
+   * ⚠️ `weekStatsFromActivities` NÃO serve para isto: ela devolve `{atual, pct}`,
+   * só de quilometragem, e descarta as outras cinco métricas. As duas convivem
+   * porque respondem perguntas diferentes — uma é o KPI da Home, esta é o card
+   * comparativo inteiro.
+   *
+   * ⚠️ A data sai de `parseLocalDT`, nunca de `new Date(iso)` cru: um pedal de
+   * 23h30 de sábado escorregaria para domingo e cairia na semana seguinte
+   * (BUG-#88). O desktop usava a sua própria `parseDT`, equivalente linha a
+   * linha — a diferença é que a daqui devolve `null` em data inválida, e por
+   * isso o filtro agora pula essa atividade em vez de compará-la como
+   * `Invalid Date` (que nunca entra em faixa nenhuma: mesmo efeito, dito).
+   */
+  function weekBuckets(items) {
+    const lista = Array.isArray(items) ? items : [];
+    const hoje = new Date();
+    const inicioEsta = new Date(hoje);
+    inicioEsta.setHours(0, 0, 0, 0);
+    inicioEsta.setDate(inicioEsta.getDate() - inicioEsta.getDay());   // domingo
+    const inicioPassada = new Date(inicioEsta);
+    inicioPassada.setDate(inicioPassada.getDate() - 7);
+    const fimEsta = new Date(inicioEsta);
+    fimEsta.setDate(fimEsta.getDate() + 7);                            // exclusivo
+
+    const acc = (ini, fim) => {
+      const r = lista.reduce((a, x) => {
+        const d = parseLocalDT(x.inicio || x.data);
+        if (d && d >= ini && d < fim) {
+          a.km       += (x.distanciaKm || 0);
+          a.time     += (x.tempoMovS   || 0);
+          a.elev     += (x.elevacaoM   || 0);
+          a.calorias += (x.calorias    || 0);
+          a.count    += 1;
+        }
+        return a;
+      }, { km: 0, time: 0, elev: 0, calorias: 0, count: 0 });
+      r.velMedia = r.time > 0 ? r.km / (r.time / 3600) : 0;
+      return r;
+    };
+
+    return { curr: acc(inicioEsta, fimEsta), prev: acc(inicioPassada, inicioEsta) };
+  }
+
   const MESES_CURTOS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun',
                         'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 
@@ -252,6 +306,7 @@
 
   window.ActivityStats = {
     parseLocalDT, weekStatsFromActivities, totals, monthlyVolume, consistencyGrid,
-    weekDelta, filtrarPorPeriodo, rotuloPeriodo, MESES_CURTOS, executionShape,
+    weekDelta, weekBuckets, filtrarPorPeriodo, rotuloPeriodo, MESES_CURTOS,
+    executionShape,
   };
 })();

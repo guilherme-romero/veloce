@@ -10,6 +10,21 @@
   const VIEW_ID = 'm-view-inicio';
   const { esc, fmtDateHora, fmtDuracao, fmtNum } = MShell;
 
+  /* Quantas pedaladas o bloco "Últimas atividades" mostra. Eram 3, com um link
+     "Ver tudo" ao lado do rótulo levando ao Histórico; as duas coisas mudaram
+     juntas, e por isso: com 5 cartões a Home já responde "o que andei fazendo"
+     sem trocar de tela, que era o único trabalho do link.
+
+     ⚠️ O Histórico NÃO ficou inalcançável, mas ficou um toque mais longe: a
+     tabbar leva a `treino-ia` ("Ativid.") e de lá o segmento Treino | Histórico
+     abre `atividades`. Eram dois caminhos para a mesma tela, um deles exclusivo
+     da Home; sobrou o que existe em todas.
+
+     ⚠️ O dado NÃO limita: `buscarDados()` traz 30 dias, então subir o número
+     não custa requisição nenhuma — só altura de página. É a razão de o corte
+     ser uma constante aqui e não um `slice(0, 5)` solto no meio do template. */
+  const RECENTES = 5;
+
   function greeting() {
     const h = new Date().getHours();
     if (h < 6)  return 'Boa madrugada';
@@ -92,7 +107,6 @@
 
       <div class="m-section-head">
         <span class="m-eyebrow">Últimas atividades</span>
-        <button class="m-link" type="button" id="m-home-vertudo">Ver tudo <i class="fa-solid fa-arrow-right"></i></button>
       </div>
       <div id="m-home-recent"><div class="m-empty">Carregando…</div></div>
     `;
@@ -165,7 +179,7 @@
     if (!el) return;
     el.innerHTML = items.length
       ? `<div style="display:flex;flex-direction:column;gap:10px">
-           ${items.slice(0, 3).map(actividadeHTML).join('')}
+           ${items.slice(0, RECENTES).map(actividadeHTML).join('')}
          </div>`
       : `<div class="m-empty">Nenhuma atividade recente.<br>Sincronize Strava ou Garmin.</div>`;
   }
@@ -206,8 +220,6 @@
     const user = (window.Storage && Storage.getUser && Storage.getUser()) || {};
     view.innerHTML = skeleton(user);
 
-    document.getElementById('m-home-vertudo')
-      ?.addEventListener('click', () => MRouter.navigate('atividades'));
     document.getElementById('m-home-registrar')?.addEventListener('click', () => {
       // O modal de registro vive em training-log.js, que é desktop-only por
       // ora: a UI mobile manda para a seção correspondente lá.

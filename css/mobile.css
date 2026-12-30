@@ -339,6 +339,24 @@ img { max-width: 100%; }
 .m-act-metric[data-accent="lime"]  .m-num { color: var(--lime); }
 .m-act-metric[data-accent="green"] .m-num { color: var(--green); }
 
+/* Esta semana vs. semana passada (Histórico) — espelho do .week-grid do
+   desktop em style.css, com duas colunas também no celular: são SEIS métricas,
+   e em três colunas o valor de "vel. média" não cabe sem quebrar. */
+.m-weekgrid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.m-weekstat {
+  background: var(--surface2); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: 10px; text-align: center; min-width: 0;
+}
+.m-weekstat-val { font-size: 20px; font-weight: 700; color: var(--text); }
+.m-weekstat-label {
+  font-size: 10px; color: var(--muted2); text-transform: uppercase;
+  letter-spacing: .5px; margin-top: 2px;
+}
+.m-weekstat-delta { margin-top: 6px; font-size: 11px; font-weight: 600; color: var(--muted2); }
+.m-weekstat-delta.up   { color: var(--green); }
+.m-weekstat-delta.down { color: var(--red); }
+.m-weekstat-prev { color: var(--muted2); font-weight: 500; }
+
 /* Botões */
 .m-btn {
   min-height: var(--touch); border-radius: 12px; padding: 12px 18px;

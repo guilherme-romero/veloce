@@ -75,8 +75,12 @@
         </div>
       </div>
 
-      <div class="m-section-head"><span class="m-eyebrow">Última atividade</span></div>
-      <div id="m-act-last"></div>
+      <div class="m-card" id="m-act-week">
+        <div class="m-card-head">
+          <span class="m-eyebrow">Esta semana vs. semana passada</span>
+        </div>
+        <div class="m-weekgrid" id="m-act-week-grid"></div>
+      </div>
 
       <div class="m-chiprow" id="m-act-chips"></div>
       <div class="m-chiprow" id="m-act-chips-mes" style="display:none;"></div>
@@ -179,38 +183,56 @@
     if (sub) sub.textContent = `${ativos}/${dias} dias · ${Math.round(pct)}%`;
   }
 
-  /* ⚠️ Lê `_all`, NÃO `forPeriodo()` (#334): "última atividade" é a última
-     que você fez, não a última dentro do filtro. Com o filtro valendo aqui,
-     escolher um mês passado fazia o card mostrar uma pedalada de meses atrás
-     sob o rótulo "última" — e, como o rótulo não diz período nenhum, não
-     havia nada na tela denunciando.
+  /* ⚠️ Lê `_all`, NÃO `forPeriodo()` — pelo mesmo motivo que o card da "última
+     atividade" que ocupava este lugar até a v2.12.127 (#334): o rótulo fala de
+     SEMANA, não do período filtrado. Com o filtro valendo aqui, escolher
+     "2024 · março" deixaria o card dizendo "esta semana" sobre uma semana de
+     dois anos atrás, e nada na tela denunciaria.
 
-     É também o que o desktop já fazia: `js/activities.js` tira o card de
-     `combined[0]`, a lista inteira, com o comentário dizendo que ignora o
-     filtro de propósito. O mobile é que tinha divergido. */
-  function renderLast() {
-    const el = document.getElementById('m-act-last');
+     A soma sai de `ActivityStats.weekBuckets`, a MESMA função que o card do
+     desktop consome desde que ela saiu de `js/activities.js` para o core. Era
+     lógica pura morando na camada de desenho, sem teste — repeti-la aqui seria
+     a terceira cópia desta tela livre para envelhecer. */
+  function renderWeek() {
+    const el = document.getElementById('m-act-week-grid');
     if (!el) return;
-    const a = _all[0];
-    if (!a) { el.innerHTML = `<div class="m-empty">Nenhuma atividade registrada.</div>`; return; }
-    const km   = Number.isFinite(a.distanciaKm) ? fmtNum(a.distanciaKm, 1) : '—';
-    const vel  = Number.isFinite(a.velMediaKmh) ? fmtNum(a.velMediaKmh, 1) : '—';
-    const elev = Number.isFinite(a.elevacaoM)   ? String(Math.round(a.elevacaoM)) : '—';
-    el.innerHTML = `<div class="m-act" data-src="${esc(a.fonte || '')}">
-      <div class="m-act-head">
-        <div class="m-act-icon"><i class="fa-solid fa-bicycle"></i></div>
-        <div style="min-width:0">
-          <div class="m-act-title">${esc(a.nome || 'Atividade')}</div>
-          <div class="m-sub">${esc(fmtDateHora(a.inicio || a.data))}</div>
-        </div>
-      </div>
-      <div class="m-act-metrics">
-        <div class="m-act-metric"><span class="m-num">${esc(km)}</span><span class="m-micro">km</span></div>
-        <div class="m-act-metric"><span class="m-num">${esc(fmtDuracao(a.tempoMovS))}</span><span class="m-micro">tempo</span></div>
-        <div class="m-act-metric" data-accent="lime"><span class="m-num">${esc(vel)}</span><span class="m-micro">km/h</span></div>
-        <div class="m-act-metric" data-accent="green"><span class="m-num">${esc(elev)}</span><span class="m-micro">elev m</span></div>
-      </div>
-    </div>`;
+    const { curr, prev } = ActivityStats.weekBuckets(_all);
+
+    const fmtKm   = (v) => fmtNum(v, 1);
+    const fmtVel  = (v) => fmtNum(v, 1) + ' km/h';
+    const fmtKcal = (v) => Math.round(v).toLocaleString('pt-BR') + ' kcal';
+    const fmtElev = (v) => Math.round(v) + ' m';
+
+    /* Os mesmos seis números do desktop, na mesma ordem, e com a unidade no
+       mesmo lugar que lá: `km` e `pedaladas` a deixam para o rótulo, enquanto
+       elevação, velocidade e calorias a carregam no valor — sem isso "1270" e
+       "25,2" ficam sem dizer de quê, e o delta ao lado ("· 470 m") seria a
+       única coisa na célula com unidade.
+
+       O delta vem de
+       `ActivityStats.weekDelta`, que já devolve texto, classe de cor e o valor
+       ABSOLUTO da semana passada formatado — sem ele "▲ 12%" tanto é 111→124 km
+       quanto 8→9 km (v2.12.41). */
+    const linhas = [
+      ['km',         fmtKm(curr.km),               curr.km,       prev.km,       fmtKm],
+      ['tempo',      fmtDuracao(curr.time),        curr.time,     prev.time,     fmtDuracao],
+      ['elevação',   fmtElev(curr.elev),           curr.elev,     prev.elev,     fmtElev],
+      ['pedaladas',  String(curr.count),           curr.count,    prev.count,    (v) => String(v)],
+      ['vel. média', curr.velMedia > 0 ? fmtVel(curr.velMedia) : '—',
+                                                   curr.velMedia, prev.velMedia, fmtVel],
+      ['calorias',   curr.calorias > 0 ? fmtKcal(curr.calorias) : '—',
+                                                   curr.calorias, prev.calorias, fmtKcal],
+    ];
+
+    el.innerHTML = linhas.map(([rotulo, valor, c, p, fmt]) => {
+      const d = ActivityStats.weekDelta(c, p, fmt);
+      return `<div class="m-weekstat">
+        <div class="m-weekstat-val">${esc(valor)}</div>
+        <div class="m-weekstat-label">${esc(rotulo)}</div>
+        <div class="m-weekstat-delta${d.cls ? ' ' + esc(d.cls) : ''}">${esc(d.txt)}${
+          d.prev ? `<span class="m-weekstat-prev"> · ${esc(d.prev)}</span>` : ''}</div>
+      </div>`;
+    }).join('');
   }
 
   function renderVolume() {
@@ -226,15 +248,28 @@
       _year === 'all' ? _all : ActivityStats.filtrarPorPeriodo(_all, _year, 'all'),
       _year === 'all' ? null : _year
     );
-    /* Mesma semântica do desktop desde a #324: a barra NORMAL é um tom médio,
-       e sólido é o realce do mês filtrado. Até aqui era o contrário — todas
-       sólidas e as outras esmaecendo a 0.22 —, o que deixava o estado comum
-       (sem mês escolhido) no tom mais forte que a tela tem, sem significar
-       nada, e tornava o esmaecimento um tranco. */
+    /* ⚠️ DIVERGE DO DESKTOP de propósito, e inverte o que a #324 decidiu AQUI.
+       Agora a barra nasce sólida e o esmaecimento só existe quando há um mês
+       escolhido: as outras onze é que recuam para 0.3.
+
+       A #324 pôs a barra normal num tom médio (0.5) para que o realce tivesse
+       de onde subir. O custo, que só a tela mostra: sem mês escolhido — o
+       estado em que o gráfico passa a maior parte do tempo — as doze barras
+       ficam num lima apagado, e o gráfico inteiro parece desabilitado. O
+       realce é um caso de exceção pagando preço no caso comum.
+
+       Com a inversão o contraste do realce não se perde: ele deixa de ser "uma
+       barra sobe" e passa a ser "as outras recuam", que é o mesmo gesto visual
+       lido do outro lado.
+
+       ⚠️ O desktop (`js/activities.js`) segue na semântica da #324 — a
+       divergência é esta linha, e `tests/historico-mobile-paridade.test.js`
+       guarda as DUAS como deliberadas em vez de exigir que batam. */
     const destaque = _year === 'all' ? null : _month;
     const destacado = (i) => destaque != null && destaque !== 'all' && (i + 1) === destaque;
-    const corBarra  = (i) => destacado(i)
-      ? window.ChartBase.corAlpha('lime', 0.95) : window.ChartBase.corAlpha('lime', 0.5);
+    const temDestaque = destaque != null && destaque !== 'all';
+    const corBarra  = (i) => (!temDestaque || destacado(i))
+      ? window.ChartBase.corAlpha('lime', 0.95) : window.ChartBase.corAlpha('lime', 0.3);
 
     window.ChartBase.destruirEm('m-act-volume'); _chart = null;   // #206
     _chart = mChart(canvas, {
@@ -323,7 +358,7 @@
   function renderAll() {
     renderKpis();
     renderConstancia();
-    renderLast();
+    renderWeek();
     renderVolume();
   }
 

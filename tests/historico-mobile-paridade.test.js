@@ -26,7 +26,11 @@ const DESK = fs.readFileSync(path.join(RAIZ, 'js', 'activities.js'), 'utf8');
    activities-mobile.js). */
 const EQUIVALENTE = {
   '#heatmap-card':          'm-act-const',       // constância 90 dias
-  '.activities-grid':       'm-act-last',        // última atividade
+  /* `.activities-grid` do desktop abriga DOIS cards: a última atividade e o
+     comparativo semanal. O mobile tem só o segundo — o card da última atividade
+     saiu de lá na v2.12.127 (era redundante com as 5 pedaladas que a Home
+     passou a listar), e o comparativo ficou no lugar dele. */
+  '.activities-grid':       'm-act-week',        // esta semana vs. semana passada
   '#volume-training-card':  null,
   '#hist-year-filters':     'm-act-chips',
   '#hist-month-filters':    'm-act-chips-mes',
@@ -72,15 +76,23 @@ test('o seletor Treino IA | Histórico fica no topo', () => {
     'o seletor de tela tem de preceder os painéis');
 });
 
-test('a barra normal é um tom médio e só o mês filtrado é sólido', () => {
-  /* Mesma semântica do desktop (#324). Até a #330 era o contrário aqui —
-     todas sólidas, as outras esmaecendo a 0.22 —, o que punha o estado comum
-     no tom mais forte da tela sem significar nada. */
+test('mobile: a barra nasce sólida e só as NÃO escolhidas esmaecem', () => {
+  /* ⚠️ Divergência DELIBERADA com o desktop, e inversão do que a #324 tinha
+     decidido aqui (v2.12.127). A #324 pôs a barra normal em 0.5 para o realce
+     ter de onde subir; o custo era o caso comum — sem mês escolhido as doze
+     barras ficavam apagadas e o gráfico parecia desabilitado. Agora o realce é
+     "as outras recuam" em vez de "uma sobe".
+
+     Este teste existe para que a divergência seja AFIRMADA, não descoberta: se
+     alguém "consertar" a paridade num dos lados, o outro caso abaixo falha. */
   const corpo = MOB.slice(MOB.indexOf('function renderVolume'), MOB.indexOf('function renderAll'));
   const m = /const corBarra\s*=\s*\(i\) =>([\s\S]*?);/.exec(corpo);
   assert.ok(m, 'o helper de cor da barra sumiu');
-  assert.match(m[1], /destacado\(i\)[\s\S]*0\.95/, 'o mês filtrado tem de ser sólido');
-  assert.match(m[1], /0\.5/, 'a barra normal é o tom médio, não o sólido');
+  assert.match(m[1], /!temDestaque \|\| destacado\(i\)[\s\S]*0\.95/,
+    'sem mês escolhido TODAS as barras são sólidas');
+  assert.match(m[1], /0\.3/, 'com mês escolhido, as outras recuam');
+  assert.doesNotMatch(m[1], /0\.5/,
+    'o tom médio da #324 saiu: ele era o estado comum, não o realce');
 
   // E o guard que o desktop não tinha: `_month` vale a STRING 'all'.
   const d = /const destacado\s*=\s*\(i\) =>([^;]+);/.exec(corpo);
@@ -89,18 +101,41 @@ test('a barra normal é um tom médio e só o mês filtrado é sólido', () => {
     "sem o teste da string 'all', nenhum mês casa e o gráfico inteiro desbota (era a #308 no desktop)");
 });
 
-test('"última atividade" ignora o filtro nas DUAS telas (#334)', () => {
-  /* O rótulo não diz período nenhum, então um card filtrado mostra uma
-     pedalada de meses atrás chamando-a de "última" — sem nada na tela
-     denunciando. O desktop já tirava o card da lista inteira; o mobile é que
-     tinha divergido, lendo `forPeriodo()[0]`. */
-  const corpo = MOB.slice(MOB.indexOf('function renderLast'), MOB.indexOf('function renderVolume'));
-  assert.ok(corpo.length > 50, 'renderLast sumiu do mobile');
-  assert.match(corpo, /const a = _all\[0\]/, 'o card mobile tem de ler a lista INTEIRA');
+test('desktop: segue na semântica da #324, tom médio como barra normal', () => {
+  /* O outro lado da divergência acima. Mudar o desktop é uma decisão de
+     produto, não arrumação de paridade — se for tomada, este caso cai junto. */
+  const m = /const corBarra\s*=\s*\(i\) =>([^;]+);/.exec(DESK);
+  assert.ok(m, 'o helper de cor da barra sumiu do desktop');
+  assert.match(m[1], /destacado\(i\)\s*\?[\s\S]*0\.95[\s\S]*BASE_KM/,
+    'no desktop o sólido continua sendo só o mês filtrado');
+});
+
+test('o comparativo semanal mobile ignora o filtro de período (#334)', () => {
+  /* Mesma armadilha que derrubava o card da "última atividade", herdada pelo
+     card que ocupou o lugar dele: o rótulo fala de SEMANA, não do período
+     filtrado. Lendo `forPeriodo()`, escolher "2024 · março" deixaria o card
+     dizendo "esta semana" sobre uma semana de dois anos atrás — e, como o
+     rótulo não cita período nenhum, nada na tela denunciaria. */
+  const corpo = MOB.slice(MOB.indexOf('function renderWeek'), MOB.indexOf('function renderVolume'));
+  assert.ok(corpo.length > 50, 'renderWeek sumiu do mobile');
+  assert.match(corpo, /weekBuckets\(_all\)/, 'o card tem de somar a lista INTEIRA');
   assert.doesNotMatch(corpo, /forPeriodo\(\)/,
-    'o filtro de período não pode decidir qual é a última atividade');
-  assert.match(DESK, /const last = combined\[0\]/,
-    'o desktop deixou de usar a lista inteira — a paridade quebrou do outro lado');
+    'o filtro de período não pode decidir o que é "esta semana"');
+});
+
+test('a soma semanal é UMA só, no core, consumida pelas duas telas', () => {
+  /* O `bucketByWeek` era lógica pura morando em js/activities.js, sem teste —
+     o mesmo caso de `weekDelta` e `filtrarPorPeriodo`, que já tinham divergido
+     em silêncio nesta tela. Quando o mobile precisou da regra ela foi para o
+     core em vez de ser copiada. */
+  assert.match(DESK, /window\.ActivityStats\.weekBuckets\(/,
+    'o desktop voltou a ter cópia própria da soma semanal');
+  assert.doesNotMatch(DESK, /a\.calorias\s*\+=|calorias:\s*0,\s*count:\s*0/,
+    'o corpo da soma reapareceu no desktop — são duas cópias de novo');
+  const CORE = fs.readFileSync(path.join(RAIZ, 'js', 'core', 'activity-stats.js'), 'utf8');
+  assert.match(CORE, /function weekBuckets/, 'weekBuckets sumiu do core');
+  assert.match(CORE, /parseLocalDT\(x\.inicio \|\| x\.data\)/,
+    'a data tem de sair de parseLocalDT — new Date() cru joga pedal de 23h30 para o dia seguinte (BUG-#88)');
 });
 
 test('o volume mensal mobile tem a linha de altimetria em magenta', () => {
