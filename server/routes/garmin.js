@@ -534,7 +534,7 @@ async function routes(fastify) {
     let usou = false;
     for (const z of zs) {
       const idx = (z.zona || 0) - 1;
-      if (idx >= 0 && idx < 5 && isFinite(z.segundos)) {
+      if (idx >= 0 && idx < 5 && Number.isFinite(z.segundos)) {
         seg[idx] += z.segundos;
         usou = true;
       }

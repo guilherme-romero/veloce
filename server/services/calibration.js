@@ -103,7 +103,7 @@ function calcularCalibracao(db, fcMax) {
         const arr = zonaPorDia[r.data_inicio] || (zonaPorDia[r.data_inicio] = [0, 0, 0, 0, 0]);
         for (const z of zs) {
           const idx = (z.zona || 0) - 1;
-          if (idx >= 0 && idx < 5 && isFinite(z.segundos)) arr[idx] += z.segundos;
+          if (idx >= 0 && idx < 5 && Number.isFinite(z.segundos)) arr[idx] += z.segundos;
         }
       }
     }
