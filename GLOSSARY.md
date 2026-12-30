@@ -296,3 +296,16 @@ Sobre quanto a marca é medida — um passeio, 40 km, uma semana, um mês, todo 
 metade da identidade. "Maior elevação num passeio" e "maior elevação numa semana" têm o mesmo tema e
 **não** são a mesma marca: o que as separa é a janela.
 _Avoid_: "período" (sugere só tempo; "40 km" é uma janela de distância).
+
+**peso visual** (de uma cor, num gráfico):
+O quanto uma cor da paleta se destaca num gráfico **específico**, que depende da densidade daquele
+gráfico e não só da cor. A paleta do projeto é uma só e não se negocia por tela; o que varia é qual
+cor dela carrega qual papel, e com que opacidade, em cada gráfico. Dois casos vivos, ambos no
+Histórico: a linha de altimetria é **âmbar** no desktop, onde há três séries e o contraste vem da
+quantidade de elementos, e **magenta** no mobile, onde são duas e o âmbar se dissolve na barra lima;
+e a barra do volume mensal nasce **sólida** no mobile, com as não escolhidas recuando, enquanto no
+desktop nasce em tom médio e o mês escolhido é que sobe. As duas telas usam as mesmas cores — não o
+mesmo uso delas.
+_Avoid_: "divergência de paleta" (a paleta não diverge; o uso é que é calibrado), "inconsistência
+visual" (descreve como descuido o que é decisão medida), "paridade de cor" (paridade desktop⇄mobile
+vale para ordem e dados, não para cor e opacidade — ver `docs/adr/0006-peso-visual-por-densidade.md`).
