@@ -1238,6 +1238,10 @@
           const base = m.querySelector('input[name="iv-base"]:checked')?.value || 'km';
           const intervalo = parseFloat(m.querySelector('#iv-intervalo').value);
           if (!nome) { toast('Informe o nome do serviço', { kind: 'error' }); return; }
+          /* ⚠️ A guarda do `null` aqui é a comparação ao lado, NÃO o `isFinite`:
+             `isFinite(null)` é true, e quem barra é `null` coagir a 0 (#408).
+             Remover a segunda metade por achá-la redundante reabre o defeito, e
+             nenhum teste quebra — não há caso com `null` chegando aqui hoje. */
           if (!isFinite(intervalo) || intervalo <= 0) { toast('Informe um intervalo válido', { kind: 'error' }); return; }
           try {
             if (isEdit) {

@@ -32,7 +32,13 @@
 
     let atual = 0, anterior = 0;
     (items || []).forEach(a => {
-      if (!isFinite(a.distanciaKm)) return;
+      /* `Number.isFinite`, não `isFinite` (#408). `isFinite(null)` é TRUE, porque
+         `Number(null)` é 0 — e `distanciaKm` é explicitamente `null` quando a
+         fonte não tem distância (`server/routes/garmin.js:42`), o que acontece em
+         2 atividades hoje. Com o `isFinite` cru elas não eram puladas: entravam
+         na contagem somando 0, aparecendo como passeio sem distância em vez de
+         ficarem de fora. As linhas 52/78/102 escapam por usarem `|| 0`. */
+      if (!Number.isFinite(a.distanciaKm)) return;
       const d = parseLocalDT(a.inicio || a.data);
       if (!d) return;
       const day = new Date(d); day.setHours(0, 0, 0, 0);

@@ -173,6 +173,9 @@
 
   function fmtDataBr(raw) {
     const d = parseIsoDate(raw);
+    /* ⚠️ `isFinite` CRU de propósito (#408): `d` é um Date. `isFinite(dateObj)`
+       coage para timestamp e vale; `Number.isFinite(dateObj)` é SEMPRE false,
+       então a troca mecânica desligaria esta validação por inteiro. */
     return d && isFinite(d)
       ? d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' })
       : '—';
@@ -204,6 +207,9 @@
    * `activity_type`, que as calculadas não têm. "Novo!" depende só de data. */
   function _idade(raw, agora) {
     const d = parseIsoDate(raw);
+    /* ⚠️ `isFinite` CRU de propósito (#408): `d` é um Date. `isFinite(dateObj)`
+       coage para timestamp e vale; `Number.isFinite(dateObj)` é SEMPRE false,
+       então a troca mecânica desligaria esta validação por inteiro. */
     return (d && isFinite(d)) ? (agora - d.getTime()) : null;
   }
 

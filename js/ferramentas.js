@@ -92,6 +92,10 @@ function calcPSI() {
   // Distribuição de peso "frente/trás" (ex.: "40/60"). Valida 2 números que
   // somem ~100; senão, fallback 40/60 para não exibir "NaN psi".
   const parts    = distribRaw.split('/').map(Number);
+  /* ⚠️ A guarda do `null` aqui é a comparação ao lado, NÃO o `isFinite`:
+     `isFinite(null)` é true, e quem barra é `null` coagir a 0 (#408).
+     Remover a segunda metade por achá-la redundante reabre o defeito, e
+     nenhum teste quebra — não há caso com `null` chegando aqui hoje. */
   const distribOk = parts.length === 2 && parts.every(n => isFinite(n) && n > 0)
                     && Math.abs(parts[0] + parts[1] - 100) < 0.5;
   const frontPct = distribOk ? parts[0] / 100 : 0.40;
