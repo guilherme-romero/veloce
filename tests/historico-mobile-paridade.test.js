@@ -9,6 +9,14 @@
  * Em vez de repetir aqui uma lista literal da ordem — que seria uma TERCEIRA
  * cópia, livre para envelhecer —, este teste DERIVA a ordem esperada dos
  * `order:` do CSS do desktop. Mudar a ordem lá e esquecer o mobile falha aqui.
+ *
+ * ⚠️ A paridade vale para ORDEM e DADOS, não para COR e OPACIDADE
+ * (`docs/adr/0006-peso-visual-por-densidade.md`, verbete "peso visual" no
+ * GLOSSARY.md). A paleta é uma só; o que é calibrado por tela é qual cor carrega
+ * qual papel e com que intensidade, porque o peso visual de uma cor depende de
+ * quantos elementos competem com ela naquele gráfico. Por isso os dois casos de
+ * cor abaixo são SEPARADOS, um por tela: se você veio aqui para "consertar" a
+ * divergência, leia o ADR antes — ela foi medida, não esquecida.
  */
 const test = require('node:test');
 const assert = require('node:assert');
